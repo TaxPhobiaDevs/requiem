@@ -56,7 +56,7 @@ Automatic updates download in the background and install when you quit, never mi
 
 Open the `.dmg` and drag HasteClip to Applications.
 
-The app is signed with HasteClip's own certificate, not by Apple, so macOS blocks the first launch. Open it once, then go to *System Settings → Privacy & Security* and click *Open Anyway*. You can also run `xattr -dr com.apple.quarantine /Applications/HasteClip.app` instead. Updates don't ask again.
+The app isn't signed by Apple, so macOS blocks the first launch. Open it once, then go to *System Settings → Privacy & Security* and click *Open Anyway*. You can also run `xattr -dr com.apple.quarantine /Applications/HasteClip.app` instead. Updates don't ask again.
 
 On first launch, HasteClip shows what it needs macOS to allow: **Screen & System Audio Recording**, and **Input Monitoring** so your shortcuts work in games that take over the whole screen. Allow them, then restart HasteClip. macOS keeps them through updates. You can see and change them later in *Settings → Permissions*.
 </details>
@@ -243,7 +243,7 @@ Downloads of the installers on GitHub, counted once a day. Updates and update ch
 
 ## Star history
 
-<a href="https://www.star-history.com/?repos=hasteclip%2Fhasteclip&type=date&legend=bottom-right">
+<a href="https://www.star-history.com/?repos=TaxPhobiaDevs%2Frequiem&type=date&legend=bottom-right">
  <picture>
    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=TaxPhobiaDevs/requiem&type=date&theme=dark&legend=bottom-right" />
    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=TaxPhobiaDevs/requiem&type=date&legend=bottom-right" />

@@ -167,7 +167,9 @@ fn main() -> eframe::Result<()> {
     #[cfg(windows)]
     logfile::log_cursor();
     // The installer's hooks (install, update, uninstall) run the app with special
-    // arguments and exit here. The updater validates pending package IDs.
+    // arguments and exit here (uninstalled, it no longer starts with
+    // Windows: nothing would be there to start). An update left downloaded
+    // isn't put in place now: the updater does it, once it's sure it's ours.
     #[cfg(windows)]
     velopack::VelopackApp::build()
         .set_auto_apply_on_startup(false)
@@ -1789,8 +1791,8 @@ impl eframe::App for App {
     }
 
     /// What runs every frame whether the window shows or not (it's hidden
-    /// in the tray): shortcuts, voice, capture events, saves,
-    /// and once a second the library, the game, Discord and the settings.
+    /// in the tray): shortcuts, voice, capture events, saves, and once a
+    /// second the library, the game, Discord and the settings.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         // From the first frame, so the press that starts a drag out is heard.
         #[cfg(target_os = "linux")]
@@ -2086,6 +2088,7 @@ impl App {
         // below (and the boxes refitted), never mid-change on a page.
         self.apply_switch();
 
+        // The phrase was said: saved already, as it was heard.
         for _ in 0..self.voice.as_ref().map_or(0, voice::Voice::heard) {
             self.clip_saving();
         }
@@ -2648,8 +2651,7 @@ impl App {
 
     /// A viewer for this clip: its "Saving your edit" screen while an edit
     /// of it is still being written (what was handed over goes: the clip's
-    /// file is about to be replaced),
-    /// the clip otherwise.
+    /// file is about to be replaced), the clip otherwise.
     fn viewer_for(&mut self, clip: &std::path::Path, resume: Option<viewer::Resume>, handoff: Handoff) -> viewer::Viewer {
         if self.renders.iter().any(|j| !j.as_new && j.source == clip) {
             viewer::Viewer::saving(clip, resume)

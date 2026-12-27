@@ -1,6 +1,6 @@
-
-# Check startup recovery with a pending package in the isolated Linux test image.
-# Two "releases": 1.0.0 installed, 1.1.0 on the fake server. Built without ffmpeg (not what's tested).
+# The app was killed after downloading an update: the next launch installs it.
+cd /src
+# Two "releases": 1.0.0 installed, 1.1.0 downloaded beside it. Built without ffmpeg (not what's tested).
 build() {
   v=$1; out=/tmp/rel-$v/HasteClip-linux-x64; mkdir -p $out
   sed -E "s/^version = \"[^\"]*\"/version = \"$v\"/" Cargo.toml > /tmp/Cargo.toml.$v
@@ -23,5 +23,5 @@ sleep 2
 export DISPLAY=:99; openbox >/dev/null 2>&1 & sleep 1
 export DISPLAY=:99 XDG_SESSION_TYPE=x11 HOME=/root HASTECLIP_LOG=1
 echo "--- after a crash: $(head -1 /root/apps/HasteClip/README.txt), pending: $(ls /root/apps/.requiem-update 2>/dev/null)"
-/root/apps/HasteClip/hasteclip > /tmp/run4.txt 2>&1 &
-sleep 6; echo "--- next launch:"; grep -E "installing|^HasteClip 1" /tmp/run4.txt; echo "installed: $(head -1 /root/apps/HasteClip/README.txt)"; pgrep -a hasteclip | head -2; pkill -TERM hasteclip
+/root/apps/HasteClip/hasteclip > /tmp/run.txt 2>&1 &
+sleep 6; echo "--- next launch:"; grep -E "installing|^HasteClip 1" /tmp/run.txt; echo "installed: $(head -1 /root/apps/HasteClip/README.txt)"; pgrep -a hasteclip | head -2; pkill -TERM hasteclip

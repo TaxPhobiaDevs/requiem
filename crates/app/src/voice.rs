@@ -13,18 +13,16 @@ use capture::mixer::LiveAudio;
 
 use crate::service::QuickSave;
 
+/// A wake phrase: how it's said, and the ONNX classifier trained for it
+/// (`tools/wake`).
 pub struct Phrase {
     pub words: &'static str,
     pub classifier: &'static [u8],
 }
 
+/// The phrase that saves a clip. None yet: nothing listens, no model is
+/// loaded, and Settings doesn't show voice.
 pub const PHRASE: Option<Phrase> = None;
-
-#[test]
-fn no_phrase_skips_startup() {
-    let voice = Voice::start(|| panic!("unexpected voice initialization"), LiveAudio::new(), egui::Context::default());
-    assert!(voice.is_none());
-}
 
 /// What the app tells the detector.
 enum Cmd {
@@ -46,6 +44,7 @@ pub struct Voice {
 }
 
 impl Voice {
+    /// Start listening for [`PHRASE`]; nothing at all without one.
     pub fn start(quick: impl FnOnce() -> QuickSave, live: Arc<LiveAudio>, ctx: egui::Context) -> Option<Self> {
         let phrase = PHRASE?;
         let quick = quick();
@@ -95,6 +94,20 @@ impl Voice {
     /// Clips saved by voice since the last call.
     pub fn heard(&self) -> usize {
         self.heard.try_iter().filter(|saved| *saved).count()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Without a phrase nothing is asked for, so no thread, model or
+    /// microphone.
+    #[test]
+    fn asleep_without_a_phrase() {
+        if PHRASE.is_none() {
+            assert!(Voice::start(|| panic!("started without a phrase"), LiveAudio::new(), egui::Context::default()).is_none());
+        }
     }
 }
 
@@ -623,10 +636,10 @@ mod detector {
             assert!(wrong.is_empty(), "wrong: {}", wrong.join(", "));
         }
 
-        #[cfg(windows)]
         /// Feed `samples` to a detector that keeps snippets, as live sound
         /// arrives; whether it fired. `by_hand_at`: a clip is saved by hand
         /// that many seconds in.
+        #[cfg(windows)]
         fn collect_from(models: &Models, samples: &[f32], rate: u32, by_hand_at: Option<f64>) -> bool {
             let (_tx, rx) = channel();
             let mut l = Listening::new(String::new(), rx);

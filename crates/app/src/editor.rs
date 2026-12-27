@@ -89,13 +89,11 @@ fn load(source: &Path, kept: &mut Kept) -> Result<Loaded, String> {
     Ok(Loaded { info, pcm })
 }
 
-const COULDNT_OPEN: &str = "Couldn't open this clip";
-
 enum State {
     /// Being read (what's kept comes back with it).
     Loading(Receiver<(Result<Loaded, String>, Kept)>),
-    /// What couldn't be done, and why.
-    Failed(&'static str, String),
+    /// It couldn't be opened, and why.
+    Failed(String),
     Ready(Box<Ready>),
 }
 
@@ -300,7 +298,7 @@ impl Editor {
                 Ok(l) => State::Ready(Box::new(Ready::new(ctx, &target, l, snap, from, &mut handoff, output))),
                 Err(e) => {
                     handoff.let_go();
-                    State::Failed(COULDNT_OPEN, e)
+                    State::Failed(e)
                 }
             }
         } else {
@@ -406,7 +404,7 @@ impl Editor {
                     Ok(l) => State::Ready(Box::new(Ready::new(ui.ctx(), &self.target, l, self.snap, self.from, &mut self.handoff, self.output))),
                     Err(e) => {
                         self.handoff.let_go();
-                        State::Failed(COULDNT_OPEN, e)
+                        State::Failed(e)
                     }
                 };
             }
@@ -417,9 +415,8 @@ impl Editor {
         self.waiting_ui(ui)
     }
 
-    /// Until the clip's open (being read, or it
-    /// couldn't be): its name and back, and what's going on. Back and Esc
-    /// leave.
+    /// Until the clip's open (being read, or it couldn't be): its name and
+    /// back, and what's going on. Back and Esc leave.
     fn waiting_ui(&self, ui: &mut egui::Ui) -> EditorOutcome {
         let stem = self.target.clip.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         let (back, rename) = crate::transport::header(ui, &crate::clips::title_for_stem(&stem), false, 0.0, |_, _| {});
@@ -437,11 +434,11 @@ impl Editor {
                 ui.put(Rect::from_min_size(at.min, Vec2::splat(spinner)), egui::Spinner::new().size(spinner));
                 ui.put(Rect::from_min_size(Pos2::new(at.min.x + spinner + gap, at.min.y), Vec2::new(galley.size().x, size.y)), egui::Label::new(text));
             }
-            State::Failed(what, e) => {
+            State::Failed(e) => {
                 let p = crate::theme::pal(ui);
                 ui.scope_builder(egui::UiBuilder::new().max_rect(Rect::from_center_size(rect.center(), Vec2::new(rect.width().min(460.0), 60.0))), |ui| {
                     ui.vertical_centered(|ui| {
-                        ui.label(crate::theme::text(*what, 15.0, crate::theme::W::Semibold).color(p.text));
+                        ui.label(crate::theme::text("Couldn't open this clip", 15.0, crate::theme::W::Semibold).color(p.text));
                         ui.add_space(4.0);
                         ui.label(crate::theme::text(e.as_str(), 13.0, crate::theme::W::Regular).color(p.text3));
                     });

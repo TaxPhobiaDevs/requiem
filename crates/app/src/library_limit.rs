@@ -3,10 +3,11 @@
 //! then, and as soon as the size is chosen (which asks first, saying what
 //! goes, when that's any).
 //!
-//! The oldest eligible videos are deleted permanently.
-//! - **What stays, always**: clips in a collection or
-//!   edited (time was put into them), screenshots (they're small), the
-//!   clip open in the player or the editor, and one still saving an edit.
+//! - **What goes**: the oldest videos first, deleted for good: the Recycle
+//!   Bin or Trash would keep their room.
+//! - **What stays, always**: clips in a collection or edited (time was put
+//!   into them), screenshots (they're small), the clip open in the player or
+//!   the editor, and one still saving an edit.
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -73,7 +74,8 @@ impl App {
             return plan;
         }
         let open: Vec<PathBuf> = self.viewer.as_ref().map(|v| v.clip().to_path_buf()).into_iter().chain(self.editor.as_ref().map(|e| e.clip().to_path_buf())).collect();
-        let mut oldest: Vec<&Clip> = self.clips
+        let mut oldest: Vec<&Clip> = self
+            .clips
             .iter()
             .filter(|c| !c.is_image() && c.id.is_none() && c.original.is_none())
             .filter(|c| !self.collections.list().iter().any(|k| self.collections.contains(&k.id, &c.path)))

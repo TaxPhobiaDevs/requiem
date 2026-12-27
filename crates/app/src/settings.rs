@@ -5074,9 +5074,18 @@ mod scene_tests {
 
     #[test]
     fn legacy_settings_json_defaults_to_h264() {
-        let s = RecordSettings::from_json(br#"{"fps":60,"video_bitrate_mbps":20,"keep_local_days":30,"link_export":{}}"#).expect("legacy json loads");
-        assert_eq!(s.fps, 60);
-        assert!(!s.to_json().contains("keep_local_days"));
+        let s = RecordSettings::from_json(br#"{"fps":60,"video_bitrate_mbps":20}"#).expect("legacy json loads");
         assert_eq!(s.codec, VideoCodec::H264);
+    }
+
+    /// Saved when there were share links and cloud storage: what's left of
+    /// it loads, and those fields go.
+    #[test]
+    fn removed_settings_are_ignored() {
+        let old = br#"{"fps":120,"cloud_backup":true,"keep_local_days":30,"link_export":{"height":720}}"#;
+        let s = RecordSettings::from_json(old).expect("old settings load");
+        assert_eq!(s.fps, 120);
+        let new = s.to_json();
+        assert!(["cloud_backup", "keep_local_days", "link_export"].iter().all(|k| !new.contains(k)), "{new}");
     }
 }

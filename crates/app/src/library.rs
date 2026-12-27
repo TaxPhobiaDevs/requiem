@@ -83,8 +83,8 @@ impl Filter {
     }
 
     /// Back to all clips once there's nothing left to show: the last clip of a
-    /// game moved or deleted, or the collection
-    /// deleted. (An emptied collection stays: you may be about to fill it.)
+    /// game moved or deleted, or the collection deleted. (An emptied
+    /// collection stays: you may be about to fill it.)
     pub fn retain(&mut self, clips: &[clips::Clip], cols: &Collections) {
         let gone = match self {
             Filter::Collection(id) => cols.get(id).is_none(),
@@ -271,7 +271,9 @@ pub(crate) enum Action {
 }
 
 impl App {
-    /// Delete clips the way the setting says: to the Recycle Bin, or for good.
+    /// Delete clips the way the setting says: for good, which asks first, or
+    /// to the Recycle Bin at once, as a file manager does, the toast offering
+    /// Undo.
     pub(crate) fn delete_clips(&mut self, paths: &[PathBuf]) {
         if paths.is_empty() {
             return;
@@ -283,6 +285,8 @@ impl App {
         }
     }
 
+    /// "Delete ... for good?" (or "Move to the Recycle Bin?") while clips wait
+    /// for it, with the clip's picture and name when it's one. Enter confirms.
     pub(crate) fn delete_dialog(&mut self, ctx: &egui::Context) {
         let Some(paths) = self.confirm_delete.clone() else { return };
         let permanently = self.settings.delete_permanently;
@@ -327,10 +331,13 @@ impl App {
         }
     }
 
+    /// Delete clips now. The player moves on to the next clip if it was
+    /// showing one of them.
     pub(crate) fn delete_now(&mut self, paths: &[PathBuf]) {
         self.delete_as(paths, Deleting::User);
     }
 
+    /// Delete clips: as Settings says, or for good to make room.
     pub(crate) fn delete_as(&mut self, paths: &[PathBuf], how: Deleting) {
         let permanently = how != Deleting::User || self.settings.delete_permanently;
         // Where the player goes if its clip goes: the next clip it steps to
@@ -428,6 +435,8 @@ impl App {
         }
     }
 
+    /// What deleting these clips says: "Move to Recycle Bin", or "Delete..."
+    /// for good (it asks first).
     pub(crate) fn delete_word(&self, paths: &[PathBuf]) -> String {
         let n = paths.len();
         match (self.settings.delete_permanently, n) {
@@ -460,11 +469,14 @@ impl App {
         self.selection.clear();
     }
 
+    /// Delete collection `id`. Its clips stay in the library.
     pub(crate) fn commit_collection_delete(&mut self, id: &str) {
         self.collections.delete(id);
         self.library_filter.retain(&self.clips, &self.collections);
     }
 
+    /// Rename collection `id` to `name` (checked by
+    /// [`crate::collections::check_name`]).
     pub(crate) fn commit_collection_rename(&mut self, id: &str, name: &str) {
         self.collections.rename(id, name);
     }
@@ -608,8 +620,8 @@ impl App {
         self.refresh_clips();
     }
 
-    /// A clip's file moved (renamed, or to another folder): the player, the
-    /// editor and the "new" highlight follow it.
+    /// Move or rename a clip's file. Everything that goes by its place
+    /// follows it.
     pub(crate) fn place_clip(&mut self, ctx: &egui::Context, from: &Path, to: &Path) -> std::io::Result<()> {
         clips::rename(from, to)?;
         self.follow_rename(ctx, from, to);
@@ -617,6 +629,8 @@ impl App {
         Ok(())
     }
 
+    /// A clip's file moved (renamed, or to another folder): its collections
+    /// and markers, the player, the editor and the "new" highlight follow it.
     pub(crate) fn follow_rename(&mut self, ctx: &egui::Context, from: &Path, to: &Path) {
         self.collections.follow(from, to);
         crate::moments::follow(from, to);
@@ -898,6 +912,7 @@ pub struct Binned {
 /// How clips are deleted.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Deleting {
+    /// As the person asked: to the Bin, or for good, as Settings says.
     User,
     /// For good, to keep the library under its size (`library_limit`),
     /// which says so itself.
