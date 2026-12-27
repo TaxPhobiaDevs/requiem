@@ -5,9 +5,8 @@ save clips, start and stop clipping, recording and streaming, switch scenes
 and presets, show and hide sources, and mute or turn sounds up and down.
 HasteClip tells them what it's doing as it changes.
 
-The [Stream Deck plugin](https://github.com/hasteclip/hasteclip-streamdeck)
-works this way, and anything else can too (Touch Portal, Bitfocus Companion,
-a script).
+Anything that can open a TCP connection can do it: a Stream Deck plugin,
+Touch Portal, Bitfocus Companion, a script.
 
 The code is `crates/app/src/control.rs`.
 

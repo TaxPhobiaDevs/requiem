@@ -104,7 +104,7 @@ you add one (about 107 MB, kept in ~/.local/share/hasteclip). If it doesn't star
 run it from a terminal: it says what's missing. Its log is in
 ~/.local/share/hasteclip/logs.
 
-https://github.com/hasteclip/hasteclip
+https://github.com/TaxPhobiaDevs/requiem
 EOF
 
 tar -C "$work" -czf "$out/$name.tar.gz" "$name"

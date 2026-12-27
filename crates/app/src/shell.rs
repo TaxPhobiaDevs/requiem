@@ -336,16 +336,10 @@ pub enum ToastAction {
     Show(std::path::PathBuf),
     /// Put clips just moved to the Bin back.
     Undelete(crate::library::Binned),
-    /// Copy the clip's share link.
-    CopyLink(std::path::PathBuf),
     /// Undo the last change to the Sources page's sources (one removed).
     UndoSources,
     /// Stop the import from other apps that's running.
     CancelTransfer,
-    /// Bring these clips, only in the cloud, to this computer.
-    Download(Vec<std::path::PathBuf>),
-    /// Bring these cloud clips back out of Recently deleted (by id).
-    Restore(Vec<String>),
     /// Open Settings at this pane.
     Settings(crate::settings_ui::Pane),
 }
@@ -917,16 +911,8 @@ impl App {
                     self.open_viewer(clip);
                 }
                 ToastAction::Undelete(binned) => self.undelete(binned),
-                ToastAction::CopyLink(clip) => self.copy_link(&clip),
                 ToastAction::UndoSources => self.undo_arrangement(),
                 ToastAction::CancelTransfer => self.cancel_transfer(),
-                ToastAction::Download(clips) => self.download_clips(&clips),
-                ToastAction::Restore(ids) => {
-                    let ctx = self.ctx();
-                    for id in ids {
-                        self.restore(&ctx, id);
-                    }
-                }
                 ToastAction::Settings(pane) => self.open_settings(pane),
             }
         }

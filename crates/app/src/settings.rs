@@ -1708,14 +1708,14 @@ pub struct RecordSettings {
     pub discord_presence: bool,
     /// Going live: where to, and how.
     pub stream: StreamCfg,
-    /// Saying "HasteClip that" saves a clip (while the replay buffer runs).
+    /// Saying the wake phrase saves a clip (while the replay buffer runs).
     /// Off until turned on: listening is yours to choose. (Every settings
     /// file has it, from the first version on, so a choice saved stays.)
     pub voice_clip: bool,
     /// Keep short snippets of the microphone around what the voice detector fires on or
     /// nearly fires on, to listen through and label (never sent anywhere by itself).
     pub voice_samples: bool,
-    /// The microphone "HasteClip that" is heard through: a sound source's
+    /// The microphone the wake phrase is heard through: a sound source's
     /// id. `None`, or one that isn't on the Sources page now (another
     /// preset's): the first microphone there.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1762,12 +1762,6 @@ pub struct RecordSettings {
     /// Deleting a clip removes it for good instead of moving it to the
     /// Recycle Bin / Trash (then it asks first).
     pub delete_permanently: bool,
-    /// With a plan: clips go up to cloud storage by themselves, and an edited
-    /// one again as its new version.
-    pub cloud_backup: bool,
-    /// With a plan: clips not opened (nor saved) in this many days go to the
-    /// cloud only, freeing their room here. `None`: every clip stays.
-    pub keep_local_days: Option<u32>,
     /// Name clips after what happened in the game ("3 kills on Mirage"), for
     /// games that report it (CS2, Dota 2, League of Legends, osu!).
     pub game_details: bool,
@@ -1821,10 +1815,6 @@ pub struct RecordSettings {
     /// How the editor last saved an edit (its size, frame rate, quality,
     /// sound): a clip never edited starts with it.
     pub export: ExportKept,
-    /// How a clip last went up to a link, when that wasn't the usual (see
-    /// `links::default_output`): the next one starts with it.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub link_export: Option<ExportKept>,
     /// Asking for a star on GitHub: what's counted, and whether it was
     /// answered (see `star.rs`).
     pub star: crate::star::Ask,
@@ -1889,13 +1879,10 @@ impl Default for RecordSettings {
             delete_permanently: false,
             run_as_admin: false,
             library_limit_gb: None,
-            cloud_backup: true,
-            keep_local_days: None,
             library_sort: LibrarySort::Newest,
             sound_layout: SoundLayout::Rows,
             sources_layout: SourcesLayout::default(),
             export: ExportKept::default(),
-            link_export: None,
             theme: Theme::System,
             clock: Clock::System,
             close_to_tray: true,
@@ -5089,5 +5076,16 @@ mod scene_tests {
     fn legacy_settings_json_defaults_to_h264() {
         let s = RecordSettings::from_json(br#"{"fps":60,"video_bitrate_mbps":20}"#).expect("legacy json loads");
         assert_eq!(s.codec, VideoCodec::H264);
+    }
+
+    /// Saved when there were share links and cloud storage: what's left of
+    /// it loads, and those fields go.
+    #[test]
+    fn removed_settings_are_ignored() {
+        let old = br#"{"fps":120,"cloud_backup":true,"keep_local_days":30,"link_export":{"height":720}}"#;
+        let s = RecordSettings::from_json(old).expect("old settings load");
+        assert_eq!(s.fps, 120);
+        let new = s.to_json();
+        assert!(["cloud_backup", "keep_local_days", "link_export"].iter().all(|k| !new.contains(k)), "{new}");
     }
 }

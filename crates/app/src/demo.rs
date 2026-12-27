@@ -1,5 +1,5 @@
-//! Demo recordings: the real app, driven by a script and recorded to a video,
-//! for the website. Only in a build with the `demo` feature, and only on when
+//! Demo recordings: the real app, driven by a script and recorded to a
+//! video. Only in a build with the `demo` feature, and only on when
 //! `HASTECLIP_DEMO_SCRIPT=<script.json>` is set
 //! (with `HASTECLIP_LIBRARY` pointing at a copy of a library, so nothing real
 //! changes); otherwise every call here is one cheap check.

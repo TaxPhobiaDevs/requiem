@@ -34,11 +34,7 @@ use anyhow::{Context, Result, bail};
 use sha2::{Digest, Sha256};
 
 const ZIP: &str = "HasteClip-mac-arm64.zip";
-/// GitHub's API for the repo's releases, newest first.
-const RELEASES: &str = "https://api.github.com/repos/hasteclip/hasteclip/releases?per_page=10";
-/// What the new app's signature must say: our identifier, our certificate
-/// (`codesign -dr -` on a release). Anything else isn't put in place.
-const REQUIREMENT: &str = r#"=identifier "io.github.kaillr.HasteClip" and certificate root = H"57f24a68cb31a35998890f8b6f9b94b74918c2ea""#;
+const IDENTIFIER: &str = "io.github.kaillr.HasteClip";
 
 /// The installed app bundle, if it's one we can update: signed as a release
 /// is, and somewhere that isn't a disk image or a build folder.
@@ -82,10 +78,38 @@ fn can_write(path: &Path) -> bool {
     CString::new(path.as_os_str().as_bytes()).is_ok_and(|p| unsafe { libc::access(p.as_ptr(), libc::W_OK) } == 0)
 }
 
-/// Whether `app` is signed with HasteClip's certificate and sealed whole.
+/// Pin updates to the installed release's self-signed certificate. An ad hoc
+/// build has no certificate. Never take the requirement from the download.
+fn installed_requirement() -> Option<String> {
+    let exe = std::env::current_exe().ok()?;
+    let bundle = exe.parent()?.parent()?.parent()?;
+    if bundle.extension().is_none_or(|e| e != "app") {
+        return None;
+    }
+    let output = Command::new("/usr/bin/codesign").args(["-dr", "-"]).arg(bundle).output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    [output.stdout, output.stderr].iter().find_map(|bytes| requirement(&String::from_utf8_lossy(bytes)))
+}
+
+fn requirement(text: &str) -> Option<String> {
+    let rule = text.lines().find_map(|line| line.strip_prefix("designated => identifier "))?;
+    let (id, cert) = rule.split_once(" and ")?;
+    if id.trim_matches('"') != IDENTIFIER {
+        return None;
+    }
+    let hash = cert.strip_prefix("certificate root = H\"").or_else(|| cert.strip_prefix("anchor = H\""))?.strip_suffix('"')?;
+    if hash.len() != 40 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    Some(format!(r#"=identifier "{IDENTIFIER}" and certificate root = H"{hash}""#))
+}
+
 fn signed_by_us(app: &Path) -> bool {
-    Command::new("codesign")
-        .args(["--verify", "--deep", "--strict", "-R", REQUIREMENT])
+    let Some(requirement) = installed_requirement() else { return false };
+    Command::new("/usr/bin/codesign")
+        .args(["--verify", "--deep", "--strict", "-R", &requirement])
         .arg(app)
         .stderr(std::process::Stdio::null())
         .status()
@@ -101,30 +125,8 @@ pub struct Release {
 
 /// The newest release that has a macOS app, if it's newer than `current`.
 pub fn check(current: &str) -> Result<Option<Release>> {
-    #[derive(serde::Deserialize)]
-    struct Asset {
-        name: String,
-        browser_download_url: String,
-    }
-    #[derive(serde::Deserialize)]
-    struct GhRelease {
-        tag_name: String,
-        draft: bool,
-        prerelease: bool,
-        assets: Vec<Asset>,
-    }
-    // `HASTECLIP_RELEASES=<url>`: another list in GitHub's form, to try an update.
-    let url = std::env::var("HASTECLIP_RELEASES").unwrap_or_else(|_| RELEASES.to_owned());
-    let releases: Vec<GhRelease> = ureq::get(&url)
-        .header("User-Agent", "HasteClip-updater")
-        .header("Accept", "application/vnd.github+json")
-        .call()
-        .context("GitHub didn't answer")?
-        .body_mut()
-        .read_json()
-        .context("GitHub's answer didn't make sense")?;
-    let newest = releases.into_iter().filter(|r| !r.draft && !r.prerelease).find_map(|r| {
-        let url = |name: &str| r.assets.iter().find(|a| a.name == name).map(|a| a.browser_download_url.clone());
+    let newest = crate::update::releases(10)?.into_iter().find_map(|r| {
+        let url = |name: &str| r.asset(name);
         Some(Release { version: r.tag_name.trim_start_matches('v').to_owned(), zip: url(ZIP)?, checksum: url(&format!("{ZIP}.sha256"))? })
     });
     Ok(newest.filter(|r| newer(&r.version, current)))
@@ -146,7 +148,7 @@ fn staging(app: &Path) -> Option<PathBuf> {
     {
         return Some(cache.join("requiem").join("update"));
     }
-    Some(app.parent()?.join(".hasteclip-update"))
+    Some(app.parent()?.join(".requiem-update"))
 }
 
 /// Download `release` for `app`, check it, unzip it and check its
@@ -316,6 +318,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn release_identity() {
+        let hash = "ab".repeat(20);
+        let rule = format!(r#"identifier "{IDENTIFIER}" and certificate root = H"{hash}""#);
+        assert_eq!(requirement(&format!("designated => {rule}")), Some(format!("={rule}")));
+        assert!(requirement(&format!(r#"designated => identifier "other" and certificate root = H"{hash}""#)).is_none());
+        assert!(requirement("designated => cdhash H\"1234\"").is_none());
+    }
+
+    #[test]
     fn versions_compare_by_number() {
         assert!(newer("1.10.0", "1.9.2"));
         assert!(!newer("1.7.0", "1.7.0"));
@@ -335,7 +346,7 @@ mod tests {
         assert!(Command::new("codesign").args(["--force", "--sign", "-"]).arg(&app).status().unwrap().success());
         assert!(!signed_by_us(&app));
         // Waiting as an update, it isn't taken for one.
-        let staged = dir.join("Apps").join(".hasteclip-update").join("HasteClip.app");
+        let staged = dir.join("Apps").join(".requiem-update").join("HasteClip.app");
         std::fs::create_dir_all(staged.parent().unwrap()).unwrap();
         std::fs::rename(&app, &staged).unwrap();
         assert_eq!(bundle_version(&staged).as_deref(), Some("99.0.0"));

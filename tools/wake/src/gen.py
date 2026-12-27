@@ -21,10 +21,11 @@ import text as T
 from pick import EN, ACCENT
 
 SKIP = {"lt_LT-reginute1-medium", "zh_CN-chaowen-medium"}  # not espeak phonemes
-# Voices that don't say a plain "HasteClip that" recognizably (mean phoneme
+# Voices that don't say the phrase recognizably (mean phoneme
 # error > 0.45 in voice_qa.py; vctk is kept: its 109 speakers vary, bad
 # takes are dropped one by one).
-QUALITY = json.load(open(os.path.join(HERE, "voices", "quality.json")))
+quality_path = os.path.join(HERE, "voices", "quality.json")
+QUALITY = json.load(open(quality_path)) if os.path.exists(quality_path) else {}
 SKIP |= {k for k, v in QUALITY.items() if v > 0.45 and k != "en_GB-vctk-medium" and not k.startswith("kokoro:")}
 KOKORO_SKIP = {k.split(":")[1] for k, v in QUALITY.items() if v > 0.45 and k.startswith("kokoro:")}
 TEST_VOICES = {"en_US-norman-medium", "en_GB-alba-medium", "de_DE-thorsten_emotional-medium", "fr_FR-siwis-medium",
@@ -67,7 +68,6 @@ class Piper:
         self.name, self.ids = name, self.config.phoneme_id_map
         self.speakers = self.config.num_speakers
         self.rate = self.config.sample_rate
-        self.accent = name not in EN
 
     def phonemes_of(self, text):
         from piper.voice import EspeakPhonemizer
@@ -171,7 +171,7 @@ def worker(kind, n, split, seed, gpu, out):
     kok = None
     clips, spans, meta = [], [], []
     t0, fails = time.time(), 0
-    batch = []  # (say, accent, who) for the voice in use: ~25 takes, then the next voice
+    batch = []  # (say, who) for the voice in use: ~25 takes, then the next voice
     while len(clips) < n:
         if not batch:
             if random.random() < KOKORO_SHARE:
@@ -181,8 +181,7 @@ def worker(kind, n, split, seed, gpu, out):
                     who, style = kok.voice(split)
                     fast = random.random() < 0.45
                     speed = random.uniform(1.1, 1.5) if fast else random.uniform(0.8, 1.1)
-                    accent = who.split("+")[0][:1] not in "ab"
-                    batch.append((lambda segs, st=style, sp=speed: kok.say(segs, st, sp), accent, "kokoro:" + who))
+                    batch.append((lambda segs, st=style, sp=speed: kok.say(segs, st, sp), "kokoro:" + who))
             else:
                 # Native English voices about twice as often as accented ones.
                 pool = [v for v in (EN if random.random() < 0.65 else ACCENT) if v not in SKIP]
@@ -199,9 +198,9 @@ def worker(kind, n, split, seed, gpu, out):
                     if v.speakers > 1:
                         sp = random.choice([s for s in range(v.speakers) if (s % 10 == 0) == (split == "test")])
                     ls = random.uniform(0.6, 0.85) if random.random() < 0.45 else random.uniform(0.85, 1.3)
-                    batch.append((lambda segs, v=v, sp=sp, ls=ls: v.say(segs, sp, ls), v.accent, f"{name}#{sp}"))
-        say, accent, who = batch.pop()
-        segs = T.positive(accent) if kind == "pos" else T.negative(accent)
+                    batch.append((lambda segs, v=v, sp=sp, ls=ls: v.say(segs, sp, ls), f"{name}#{sp}"))
+        say, who = batch.pop()
+        segs = T.positive() if kind == "pos" else T.negative()
         try:
             audio, rate, sp_ = say(segs)
         except Exception as e:

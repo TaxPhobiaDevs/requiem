@@ -38,13 +38,6 @@ pub fn sample_peaks(samples: &[f32], per: usize) -> Vec<[f32; 3]> {
 }
 
 /// RGBA pixels (`width` x `height`, alpha ignored) as a JPEG.
-/// Whether `source` is a link (a clip played from the cloud) rather than a
-/// file: ffmpeg reads it as it reads a file, but what reads files itself
-/// can't, and what reads a whole clip shouldn't.
-pub fn is_url(source: &Path) -> bool {
-    source.to_str().is_some_and(|s| s.starts_with("http://") || s.starts_with("https://"))
-}
-
 pub fn encode_jpeg(rgba: &[u8], width: u16, height: u16, quality: u8) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(64 * 1024);
     jpeg_encoder::Encoder::new(&mut out, quality).encode(rgba, width, height, jpeg_encoder::ColorType::Rgba).ok()?;
@@ -145,11 +138,8 @@ const MAC_CERTIFICATES: &str = "/etc/ssl/cert.pem";
 /// The ffmpeg shipped with the Mac app is a static build: its OpenSSL looks
 /// for the certificates it trusts where it was built
 /// (`/Volumes/ffmpeg_arm64/…`), which no Mac has, so it trusted no https
-/// address. A clip played from the cloud failed ("couldn't read this video")
-/// until its copy had come down. It's pointed at the system's; a choice of
-/// the user's own (`SSL_CERT_FILE` set) stays. Windows' build checks with
-/// Windows' own certificates (GnuTLS), and Linux's looks in /etc/ssl, where
-/// distributions keep them.
+/// address. Point it at the system's certificates unless the user
+/// has set `SSL_CERT_FILE`.
 #[cfg(target_os = "macos")]
 fn trust_system_certificates(cmd: &mut Command) {
     if std::env::var_os("SSL_CERT_FILE").is_none() && Path::new(MAC_CERTIFICATES).is_file() {
@@ -1133,60 +1123,6 @@ pub fn decode_audio(source: &Path, stream: usize) -> Result<Vec<f32>> {
     child.stdout.take().context("no ffmpeg output")?.read_to_end(&mut bytes)?;
     child.wait()?;
     Ok(bytes.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect())
-}
-
-/// A stream's sound summarised in `points` stretches of equal length (the
-/// clip is `duration` seconds long): each one's lowest and highest sample
-/// and mean square, both channels together, as [`sample_peaks`] gives them.
-/// Read from ffmpeg as it decodes, so a long recording is never held whole.
-/// From the file's start, as it's played ([`IN_PLACE`]).
-pub fn audio_summary(source: &Path, stream: usize, duration: f64, points: usize) -> Result<Vec<[f32; 3]>> {
-    let frames = (duration.max(0.0) * PREVIEW_RATE as f64).ceil().max(1.0) as usize;
-    // Samples (two a frame) in each stretch.
-    let per = frames.div_ceil(points.max(1)).max(1) * 2;
-    let mut child = ffmpeg()
-        .args(["-hide_banner", "-loglevel", "error", "-i"])
-        .arg(source)
-        .args(["-map", &format!("0:a:{stream}"), "-af", IN_PLACE, "-ac", "2", "-ar", &PREVIEW_RATE.to_string()])
-        .args(["-f", "f32le", "-"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .context("failed to run ffmpeg")?;
-    let mut out = child.stdout.take().context("no ffmpeg output")?;
-    let mut summary = Vec::with_capacity(points + 1);
-    let (mut lo, mut hi, mut sq, mut n) = (f32::MAX, f32::MIN, 0.0f64, 0usize);
-    let mut buf = vec![0u8; 1 << 16];
-    let mut carry: Vec<u8> = Vec::new();
-    loop {
-        let got = out.read(&mut buf)?;
-        if got == 0 {
-            break;
-        }
-        carry.extend_from_slice(&buf[..got]);
-        let whole = carry.len() / 4 * 4;
-        for b in carry[..whole].chunks_exact(4) {
-            let v = f32::from_le_bytes([b[0], b[1], b[2], b[3]]);
-            lo = lo.min(v);
-            hi = hi.max(v);
-            sq += f64::from(v * v);
-            n += 1;
-            if n == per {
-                summary.push([lo, hi, (sq / n as f64) as f32]);
-                (lo, hi, sq, n) = (f32::MAX, f32::MIN, 0.0, 0);
-            }
-        }
-        carry.drain(..whole);
-    }
-    if n > 0 {
-        summary.push([lo, hi, (sq / n as f64) as f32]);
-    }
-    let status = child.wait()?;
-    if !status.success() && summary.is_empty() {
-        bail!("ffmpeg couldn't read the sound");
-    }
-    Ok(summary)
 }
 
 /// An RGBA frame.
@@ -2265,9 +2201,8 @@ pub(crate) mod test_clips {
 
 #[cfg(test)]
 mod tests {
-    /// The ffmpeg shipped with the Mac app reads https addresses (a clip
-    /// played from the cloud) trusting the system's certificates, in the
-    /// background too; one from elsewhere is left to its own.
+    /// The shipped ffmpeg trusts the system's certificates in the
+    /// background too. Other builds keep their defaults.
     #[cfg(target_os = "macos")]
     #[test]
     fn the_shipped_ffmpeg_trusts_the_macs_certificates() {
@@ -2286,34 +2221,6 @@ mod tests {
             assert_eq!(certificates(&background), system);
         }
         assert_eq!(certificates(&super::command(Path::new("ffprobe"), false)), None);
-    }
-
-    #[test]
-    fn a_sound_is_summarised_as_it_decodes() {
-        // A second of a tone at half the full scale (both sides: a clip's
-        // sound is stereo), then a second of silence.
-        let dir = std::env::temp_dir().join(format!("hasteclip-summary-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let file = dir.join("tone.m4a");
-        let made = super::ffmpeg()
-            .args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "aevalsrc=if(lt(t\\,1)\\,0.5*sin(2*PI*440*t)\\,0)|if(lt(t\\,1)\\,0.5*sin(2*PI*440*t)\\,0):d=2:s=48000", "-c:a", "aac"])
-            .arg(&file)
-            .stdin(std::process::Stdio::null())
-            .status()
-            .unwrap();
-        assert!(made.success());
-        let points = super::audio_summary(&file, 0, 2.0, 4).unwrap();
-        let _ = std::fs::remove_dir_all(&dir);
-        // Four stretches (a fifth, partial, if the decoder adds a little).
-        assert!((4..=5).contains(&points.len()), "{}", points.len());
-        for &[lo, hi, ms] in &points[..2] {
-            // Where it stops, the encoder overshoots a little.
-            assert!(hi > 0.4 && hi < 0.7 && lo < -0.4 && lo > -0.7, "{lo} {hi}");
-            assert!((ms.sqrt() - 0.5 / 2f32.sqrt()).abs() < 0.05, "{points:?}");
-        }
-        for &[lo, hi, _] in &points[2..4] {
-            assert!(lo.abs() < 0.05 && hi.abs() < 0.05, "{lo} {hi}");
-        }
     }
 
     #[test]
@@ -2500,7 +2407,7 @@ mod tests {
     /// would starve it ([`carries`]).
     #[test]
     fn a_size_never_lowers_the_frame_rate() {
-        // As a link goes up: under 100 MB, with the mix.
+        // Limit the export to 100 MB with only the mix.
         let up = Output { max_mb: Some(100), mix_only: true, ..Default::default() };
         // Half a minute of 240 fps (150 MB as recorded): all its frames and
         // its whole picture, at the bitrate that fits.
@@ -2904,9 +2811,8 @@ mod cut_render_tests {
 
     /// Sound that starts after its picture in the file (as most of our
     /// clips' does: up to 21 ms) plays where the file puts it, with its
-    /// picture: decoded, summarised for the web's waveform, and saved whole,
-    /// from before where it starts, with a cut, and smaller with the mix
-    /// alone, as a link's copy is made (every frame made again: on the
+    /// picture, decoded and saved whole, from before where it starts,
+    /// with a cut, and smaller with the mix alone (encoded on the
     /// graphics card where there is one). Taken from its first sample on,
     /// it came a whole start early (79 ms here).
     #[test]
@@ -2932,32 +2838,20 @@ mod cut_render_tests {
         at("decoded", burst_at(&decode_audio(&src, 0).unwrap()), 1.0);
 
         // Saved: whole; from a frame in (before the sound starts, at 79
-        // ms); with 0.5 to 0.8 s cut out; and as a link's copy.
+        // ms), with 0.5 to 0.8 s cut out, and with just the mix.
         let whole = Edit::new(&info);
         let mut from_a_frame_in = whole.clone();
         from_a_frame_in.set_parts(&[(1.0 / 30.0, 2.5)]);
         let mut with_a_cut = whole.clone();
         with_a_cut.set_parts(&[(0.0, 0.5), (0.8, 2.5)]);
-        let link_copy = Edit { output: Output { height: Some(144), mix_only: true, ..Output::default() }, ..whole.clone() };
-        for (what, edit, flash) in [("saved whole", whole, 1.0), ("saved from a frame in", from_a_frame_in, 29.0 / 30.0), ("saved with a cut", with_a_cut, 0.7), ("a link's copy", link_copy, 1.0)] {
+        let mix_only = Edit { output: Output { height: Some(144), mix_only: true, ..Output::default() }, ..whole.clone() };
+        for (what, edit, flash) in [("saved whole", whole, 1.0), ("saved from a frame in", from_a_frame_in, 29.0 / 30.0), ("saved with a cut", with_a_cut, 0.7), ("mix only", mix_only, 1.0)] {
             render_to(&src, &info, &edit, &out, None).unwrap();
             assert!(flashes(&out, flash), "{what}: the flash at {flash}");
-            // The mix, then the track it's made of (a link's copy: the mix).
+            // The mix, then any individual tracks.
             for stream in 0..probe(&out).unwrap().audio.len() {
                 at(&format!("{what}, sound {stream}"), burst_at(&decode_audio(&out, stream).unwrap()), flash);
             }
-        }
-        // The web's waveform, a point every 0.1 s: the burst in the one
-        // from 1 s, next to none of it in the one before. By loudness (the
-        // burst's mean square is 0.125), not peaks: the file can put its
-        // sound a fraction of a millisecond early (Linux's ffmpeg 8 wrote
-        // this one's start as whole milliseconds: 0.6 ms), and the burst's
-        // first quarter cycle already peaks. 79 ms early, it was 0.1.
-        let points = audio_summary(&src, 0, 3.0, 30).unwrap();
-        let (before, from) = (points[9][2], points[10][2]);
-        println!("the web's waveform at 0.9 and 1.0 s: loudness {before:.4}, {from:.4}");
-        if !(before < 0.01 && from > 0.1) {
-            off.push("the web's waveform".into());
         }
         std::fs::remove_dir_all(&dir).unwrap();
         assert!(off.is_empty(), "the sound off its picture: {}", off.join(", "));

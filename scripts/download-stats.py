@@ -4,8 +4,7 @@
   download-stats.py <folder>
 
 GitHub counts every download of every file in a release, and that's the only
-record there is: the website's buttons and the README link straight to the
-releases. Most of those downloads aren't people getting HasteClip, though. On
+record there is: the README links straight to the releases. Most of those downloads aren't people getting HasteClip, though. On
 Windows, every update check (at launch, then every half hour) fetches each
 recent release's releases.win.json, and an update fetches a .nupkg. On macOS
 and Linux, an update fetches the .zip or the tarball, after its .sha256. So
@@ -36,7 +35,7 @@ import urllib.request
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-REPO = "HasteClip/hasteclip"
+REPO = "TaxPhobiaDevs/requiem"
 PLATFORMS = {"windows": "Windows", "macos": "macOS", "linux": "Linux"}
 COLUMNS = ["date", *PLATFORMS, "windows_update_checks", "estimated"]
 # A Windows update check fetches the feed of each of this many newest
@@ -416,9 +415,9 @@ def draw(rows, theme, now):
 STATS_README = """\
 # Download stats
 
-The numbers behind the downloads graph and badge in [HasteClip's README](https://github.com/HasteClip/hasteclip#download-history).
-[`download-stats.yml`](https://github.com/HasteClip/hasteclip/blob/main/.github/workflows/download-stats.yml)
-adds each day's once a day, with [`scripts/download-stats.py`](https://github.com/HasteClip/hasteclip/blob/main/scripts/download-stats.py).
+The numbers behind the downloads graph and badge in [HasteClip's README](https://github.com/TaxPhobiaDevs/requiem#download-history).
+[`download-stats.yml`](https://github.com/TaxPhobiaDevs/requiem/blob/main/.github/workflows/download-stats.yml)
+adds each day's once a day, with [`scripts/download-stats.py`](https://github.com/TaxPhobiaDevs/requiem/blob/main/scripts/download-stats.py).
 Nothing here is edited by hand.
 
 ## What counts as a download
@@ -504,7 +503,8 @@ def main():
     folder.mkdir(parents=True, exist_ok=True)
     releases = fetch_releases()
     if not releases:
-        sys.exit("No releases yet.")
+        print("No releases yet: nothing to count.")
+        return
     for tag, release in releases.items():
         for name in release["files"]:
             if platform_of(name) is None and not left_out(name):

@@ -22,7 +22,7 @@ tests go to `target/linux-tests/`.
 | `x11-game`, `sway-game`, `gnome-game`, `kde-game` | The game in front is known: a native Steam game, a Proton `.exe`, a normal app |
 | `kde-tray` | The tray icon, its menu, quitting from it |
 | `no-tray` | Without a tray, the window opens from autostart and closing quits |
-| `update` | Updating 1.0.0 → 1.1.0 from a local "GitHub", on quit and after a crash |
+| `update` | A downloaded 1.1.0 is installed over 1.0.0 at the next launch, after a crash |
 
 The machines: `ubuntu.Dockerfile` (X11 with a dummy driver for several
 monitors, Sway, PipeWire), `gnome.Dockerfile` and `kde.Dockerfile` (Fedora).

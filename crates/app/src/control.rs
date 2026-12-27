@@ -1,6 +1,6 @@
-//! Control from other apps on this computer: HasteClip's Stream Deck
-//! plugin, or anything else that speaks it (`docs/control.md` says what's
-//! said, line by line).
+//! Control from other apps on this computer: a Stream Deck plugin, or
+//! anything else that speaks it (`docs/control.md` says what's said, line by
+//! line).
 //!
 //! It comes in on the app's own port (see `tray::claim`): a connection
 //! that opens with the word `ctrl`, where a later launch says `show` or
@@ -759,7 +759,7 @@ mod tests {
         }
     }
 
-    /// A client, as the Stream Deck plugin is: through the app's port.
+    /// A client, as a Stream Deck plugin is: through the app's port.
     struct Client {
         out: TcpStream,
         lines: BufReader<TcpStream>,

@@ -24,9 +24,6 @@ use super::web_host::ENGINE_ENV;
 /// folder are named.
 pub(crate) const CEF_VERSION: &str = "156.0.26";
 
-/// GitHub's API for the repo's releases, newest first.
-const RELEASES: &str = "https://api.github.com/repos/hasteclip/hasteclip/releases?per_page=30";
-
 /// The engine's download, as a release has it.
 pub(crate) fn asset() -> String {
     format!("HasteClip-web-engine-linux-x64-{CEF_VERSION}.tar.xz")
@@ -163,10 +160,7 @@ fn fetch_into() -> Result<PathBuf> {
 /// The engine's download and its checksum, from the newest release that
 /// has this version of it.
 fn find_download() -> Result<(String, String)> {
-    // `HASTECLIP_RELEASES=<url>`: another list in GitHub's form (as the
-    // updater takes), to try it.
-    let url = std::env::var("HASTECLIP_RELEASES").unwrap_or_else(|_| RELEASES.to_owned());
-    let text = ureq::get(&url)
+    let text = ureq::get(&crate::releases_url(30))
         .header("User-Agent", AGENT)
         .header("Accept", "application/vnd.github+json")
         .call()

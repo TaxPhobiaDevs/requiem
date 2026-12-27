@@ -15,7 +15,7 @@ usage:
 
 Window labels (scenes): 1 the whole phrase is in the window; 2 "cut": the
 phrase has started but > 0.2 s of its end isn't heard yet; 3 "late": its
-start (> 0.25 s) is gone, the end is there ("...clip that"); 0 other speech
+start (> 0.25 s) is gone, the end is there; 0 other speech
 (talk around it, near misses); 4 background only; -1 don't train (edges).
 -9: the row can't end a window (fewer than 16 rows of its scene before it).
 """

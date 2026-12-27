@@ -76,10 +76,6 @@ pub struct Shown {
     /// Whether the library has any screenshots (then clips or screenshots
     /// can be chosen).
     pub any_shots: bool,
-    /// How many of the library's clips are shared with a link.
-    pub shared: usize,
-    /// How many are only in the cloud (the rest are on this computer).
-    pub cloud_only: usize,
     /// The clips shown, in order (indices into the library's list).
     pub clips: Vec<usize>,
     pub groups: Vec<Group>,
@@ -101,7 +97,6 @@ struct ShownKey {
     collections: u64,
     filter: Filter,
     kind: ShowKind,
-    links: u64,
     query: String,
     sort: LibrarySort,
     lengths: u64,
@@ -118,7 +113,6 @@ pub struct Inputs<'a> {
     pub collections: &'a Collections,
     pub filter: &'a Filter,
     pub kind: ShowKind,
-    pub links: &'a crate::links::Links,
     pub query: &'a str,
     pub sort: LibrarySort,
     pub lengths_version: u64,
@@ -142,7 +136,6 @@ impl Shown {
             collections: inp.collections.version(),
             filter: inp.filter.clone(),
             kind: inp.kind,
-            links: inp.links.changes,
             query: query.clone(),
             sort: inp.sort,
             lengths: if inp.sort == LibrarySort::Longest { inp.lengths_version } else { 0 },
@@ -157,7 +150,7 @@ impl Shown {
         let sets = inp.collections.sets();
         let in_place = |c: &Clip| match inp.filter {
             Filter::Collection(id) => sets.get(id).is_some_and(|s| s.contains(&c.path)),
-            f => f.matches(c, inp.collections, inp.links),
+            f => f.matches(c, inp.collections),
         };
         let in_filter = |c: &Clip| inp.kind.matches(c) && in_place(c);
         let matches = |c: &Clip| query.is_empty() || c.title().to_lowercase().contains(&query) || c.folder.as_ref().is_some_and(|f| f.to_lowercase().contains(&query));
@@ -189,8 +182,6 @@ impl Shown {
         self.shots_in_filter = filtered.iter().filter(|&&i| clips[i].is_image()).count();
         self.found = (found_clips, found_shots);
         self.any_shots = clips.iter().any(Clip::is_image);
-        self.shared = clips.iter().filter(|c| inp.links.get(&c.path).is_some()).count();
-        self.cloud_only = clips.iter().filter(|c| c.cloud_only()).count();
         self.clips = shown;
         let (games, collections) = views(clips, inp.collections, &sets);
         self.games = games;
@@ -652,14 +643,13 @@ mod tests {
             original: None,
             folder: Some(folder.into()),
             kept_bytes: 0,
-            cloud: None,
         }
     }
 
     fn layout_of(clips: &[Clip], filter: &Filter, width: f32) -> (Shown, Layout) {
         let cols = Collections::default();
         let mut shown = Shown::default();
-        shown.update(Inputs { clips, library_version: 1, collections: &cols, filter, kind: ShowKind::All, links: &crate::links::Links::default(), query: "", sort: LibrarySort::Newest, lengths_version: 0, placeholders: 0, new_renders: Vec::new(), renders: &[], render_sources: &[] }, false, |_| None);
+        shown.update(Inputs { clips, library_version: 1, collections: &cols, filter, kind: ShowKind::All, query: "", sort: LibrarySort::Newest, lengths_version: 0, placeholders: 0, new_renders: Vec::new(), renders: &[], render_sources: &[] }, false, |_| None);
         let l = Layout::new(&shown.groups, Metrics::for_width(width), |_| 1.0, |it| key_for(it, clips, &[]));
         (shown, l)
     }
@@ -675,7 +665,7 @@ mod tests {
         let (renders, sources) = ([PathBuf::from("/lib/osu!/new.mp4")], [clips[12].path.clone()]);
         let items = |sort, sources: &[PathBuf]| {
             let mut shown = Shown::default();
-            let inp = Inputs { clips: &clips, library_version: 1, collections: &cols, filter: &Filter::All, kind: ShowKind::All, links: &crate::links::Links::default(), query: "", sort, lengths_version: 0, placeholders: 0, new_renders: vec![0], renders: &renders, render_sources: sources };
+            let inp = Inputs { clips: &clips, library_version: 1, collections: &cols, filter: &Filter::All, kind: ShowKind::All, query: "", sort, lengths_version: 0, placeholders: 0, new_renders: vec![0], renders: &renders, render_sources: sources };
             shown.update(inp, false, |_| None);
             shown.groups.iter().map(|g| g.items.clone()).collect::<Vec<_>>()
         };
@@ -857,9 +847,8 @@ mod tests {
         clips.extend((5..8).map(|i| Clip { path: PathBuf::from(format!("/lib/osu!/screenshot_2026-01-01_12-00-{i:02}.png")), ..clip(i, "osu!") }));
         clips.push(clip(9, "CS2"));
         let cols = Collections::default();
-        let links = crate::links::Links::default();
         let osu = Filter::Folder("osu!".into());
-        let inp = |kind, q: &'static str| Inputs { clips: &clips, library_version: 1, collections: &cols, filter: &osu, kind, links: &links, query: q, sort: LibrarySort::Newest, lengths_version: 0, placeholders: 0, new_renders: Vec::new(), renders: &[], render_sources: &[] };
+        let inp = |kind, q: &'static str| Inputs { clips: &clips, library_version: 1, collections: &cols, filter: &osu, kind, query: q, sort: LibrarySort::Newest, lengths_version: 0, placeholders: 0, new_renders: Vec::new(), renders: &[], render_sources: &[] };
         let mut shown = Shown::default();
         for kind in [ShowKind::All, ShowKind::Clips, ShowKind::Screenshots] {
             shown.update(inp(kind, ""), false, |_| None);
@@ -876,8 +865,7 @@ mod tests {
         let clips: Vec<Clip> = (0..50).map(|i| clip(i, "osu!")).collect();
         let cols = Collections::default();
         let mut shown = Shown::default();
-        let links = crate::links::Links::default();
-        let inp = |q: &'static str| Inputs { clips: &clips, library_version: 1, collections: &cols, filter: &Filter::All, kind: ShowKind::All, links: &links, query: q, sort: LibrarySort::Newest, lengths_version: 0, placeholders: 0, new_renders: Vec::new(), renders: &[], render_sources: &[] };
+        let inp = |q: &'static str| Inputs { clips: &clips, library_version: 1, collections: &cols, filter: &Filter::All, kind: ShowKind::All, query: q, sort: LibrarySort::Newest, lengths_version: 0, placeholders: 0, new_renders: Vec::new(), renders: &[], render_sources: &[] };
         assert!(shown.update(inp(""), false, |_| None));
         assert!(!shown.update(inp(""), false, |_| None));
         assert!(shown.update(inp("12"), false, |_| None));
@@ -896,10 +884,9 @@ mod tests {
         let clips: Vec<Clip> = (0..5).map(|i| Clip { size_bytes: sizes[i], ..clip(i, if i < 3 { "osu!" } else { "CS2" }) }).collect();
         let length = |c: &Clip| lengths[clips.iter().position(|d| d.path == c.path).unwrap()].map(std::time::Duration::from_secs);
         let cols = Collections::default();
-        let links = crate::links::Links::default();
         let steps = |sort, filter: &Filter, query: &str, playing: usize| {
             let mut shown = Shown::default();
-            shown.update(Inputs { clips: &clips, library_version: 1, collections: &cols, filter, kind: ShowKind::All, links: &links, query, sort, lengths_version: 0, placeholders: 0, new_renders: Vec::new(), renders: &[], render_sources: &[] }, false, length);
+            shown.update(Inputs { clips: &clips, library_version: 1, collections: &cols, filter, kind: ShowKind::All, query, sort, lengths_version: 0, placeholders: 0, new_renders: Vec::new(), renders: &[], render_sources: &[] }, false, length);
             shown.steps(&clips, &clips[playing].path, length)
         };
         let (all, cs2) = (Filter::All, Filter::Folder("CS2".into()));

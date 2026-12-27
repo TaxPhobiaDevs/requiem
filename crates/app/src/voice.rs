@@ -1,25 +1,9 @@
-//! "HasteClip that": say it and a clip is saved, like pressing the save
-//! shortcut.
-//!
-//! A detector trained for this one phrase (`assets/wake`, 6.5 MB, built into
-//! the app) listens to the microphone on the Sources page, on this computer,
-//! only while the replay buffer runs and the setting is on. It knows nothing
-//! but the phrase, so talking doesn't save clips.
-//!
-//! General speech models don't know the made-up word "HasteClip", so this one
-//! learned the phrase's sound from ~35 000 synthetic takes (Piper and Kokoro
-//! voices, native and accented English, fast, slurred, deep, mid-sentence)
-//! heard through simulated mics and rooms, against ~35 000 near misses and
-//! ~390 h of speech in 8 languages, music and noise (tools/wake). On voices
-//! it never trained on, through harsh mics: 86 % of takes saved, 0.08 false
-//! saves an hour of everyday audio; none of 71 real snippets the old detector
-//! fired on. Only the whole phrase counts: "HasteClip", "clip that" and "hey,
-//! clip that" don't save clips; rhymes ("paste clip that") sometimes do.
+//! Local wake phrase detector. Without a classifier the worker never starts.
 //!
 //! How: every 80 ms of sound becomes a frame of openWakeWord's speech features
 //! (a mel spectrogram, then Google's speech embedding); the last 16 frames
 //! (~2 s) go to our classifier. The phrase is heard when it's sure
-//! ([`THRESHOLD`]) for [`NEED`] frames in a row. A few % of one core.
+//! (`THRESHOLD`) for `NEED` frames in a row.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -28,6 +12,17 @@ use std::sync::{Arc, Mutex};
 use capture::mixer::LiveAudio;
 
 use crate::service::QuickSave;
+
+/// A wake phrase: how it's said, and the ONNX classifier trained for it
+/// (`tools/wake`).
+pub struct Phrase {
+    pub words: &'static str,
+    pub classifier: &'static [u8],
+}
+
+/// The phrase that saves a clip. None yet: nothing listens, no model is
+/// loaded, and Settings doesn't show voice.
+pub const PHRASE: Option<Phrase> = None;
 
 /// What the app tells the detector.
 enum Cmd {
@@ -49,7 +44,10 @@ pub struct Voice {
 }
 
 impl Voice {
-    pub fn new(quick: QuickSave, live: Arc<LiveAudio>, ctx: egui::Context) -> Self {
+    /// Start listening for [`PHRASE`]; nothing at all without one.
+    pub fn start(quick: impl FnOnce() -> QuickSave, live: Arc<LiveAudio>, ctx: egui::Context) -> Option<Self> {
+        let phrase = PHRASE?;
+        let quick = quick();
         let (listen, rx) = channel();
         let (heard_tx, heard) = channel();
         let problem: Arc<Mutex<Option<String>>> = Default::default();
@@ -64,10 +62,10 @@ impl Voice {
                 // computer it hears the phrase a moment later, and the clip
                 // ends that much later.
                 crate::video::lower_priority();
-                detector::run(rx, heard_tx, quick, live, ctx, p, c)
+                detector::run((rx, heard_tx), phrase.classifier, quick, live, ctx, p, c)
             })
             .expect("spawn voice thread");
-        Self { listen, collect, heard, wanted: None, problem }
+        Some(Self { listen, collect, heard, wanted: None, problem })
     }
 
     /// Listen to this microphone source, or not (cheap to call every frame).
@@ -99,6 +97,20 @@ impl Voice {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Without a phrase nothing is asked for, so no thread, model or
+    /// microphone.
+    #[test]
+    fn asleep_without_a_phrase() {
+        if PHRASE.is_none() {
+            assert!(Voice::start(|| panic!("started without a phrase"), LiveAudio::new(), egui::Context::default()).is_none());
+        }
+    }
+}
+
 mod detector {
     use std::collections::VecDeque;
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -116,13 +128,9 @@ mod detector {
     /// The models, built into the app (`assets/wake`, see its README).
     const MELSPECTROGRAM: &[u8] = include_bytes!("../assets/wake/melspectrogram.onnx");
     const EMBEDDING: &[u8] = include_bytes!("../assets/wake/embedding_model.onnx");
-    const CLASSIFIER: &[u8] = include_bytes!("../assets/wake/hasteclip.onnx");
 
     /// How sure the classifier must be, frame by frame, and for how many
-    /// frames (80 ms each) in a row. Picked on held-out voices and 25 h of
-    /// held-out everyday audio (tools/wake/src/choose.py): 0.6 x 4 saves 86 %
-    /// of takes at 0.08 false saves an hour; 0.5 x 4 saves 88.5 % but fires
-    /// on more near misses (18 % against 14 %) and twice the false saves.
+    /// frames (80 ms each) in a row. Tune with tools/wake/src/choose.py.
     pub(super) const THRESHOLD: f32 = 0.6;
     pub(super) const NEED: usize = 4;
     /// After a clip is saved, the phrase isn't heard again for this long: one
@@ -156,8 +164,8 @@ mod detector {
     type Model = Arc<TypedRunnableModel>;
 
     pub(super) fn run(
-        rx: Receiver<Cmd>,
-        heard: Sender<bool>,
+        (rx, heard): (Receiver<Cmd>, Sender<bool>),
+        classifier: &'static [u8],
         quick: QuickSave,
         live: Arc<LiveAudio>,
         ctx: egui::Context,
@@ -183,7 +191,7 @@ mod detector {
                             // plays): saving would clip the clip, again
                             // and again.
                             if crate::player::heard_lately(PLAYED_LATELY) {
-                                log::info!("voice: heard “HasteClip that” while HasteClip was playing sound: not saved, it may be the clip");
+                                log::info!("voice: ignored the phrase during playback");
                             } else {
                                 let _ = heard.send(quick.save());
                                 ctx.request_repaint();
@@ -206,7 +214,7 @@ mod detector {
             }
             let Some(mic) = wanted else { continue };
             if models.is_none() {
-                match Models::load() {
+                match Models::load(classifier) {
                     Ok(m) => {
                         models = Some(m);
                         *problem.lock().unwrap() = None;
@@ -234,7 +242,7 @@ mod detector {
     }
 
     impl Models {
-        pub(super) fn load() -> Result<Self, String> {
+        pub(super) fn load(classifier: &[u8]) -> Result<Self, String> {
             let started = std::time::Instant::now();
             let load = |bytes: &[u8], shape: &[usize]| -> TractResult<Model> {
                 tract_onnx::onnx()
@@ -247,11 +255,11 @@ mod detector {
                 Ok(Self {
                     mel: load(MELSPECTROGRAM, &[1, MEL_INPUT])?,
                     embedding: load(EMBEDDING, &[1, MEL_FRAMES, MEL_BINS, 1])?,
-                    classifier: load(CLASSIFIER, &[1, EMBEDDINGS, EMBEDDING_SIZE])?,
+                    classifier: load(classifier, &[1, EMBEDDINGS, EMBEDDING_SIZE])?,
                 })
             })()
             .map_err(|e| format!("the voice model didn't load: {e}"))?;
-            log::info!("voice: listening for \"HasteClip that\" (model loaded in {} ms)", started.elapsed().as_millis());
+            log::info!("voice: listening (model loaded in {} ms)", started.elapsed().as_millis());
             Ok(models)
         }
 
@@ -486,7 +494,7 @@ mod detector {
                 return false;
             }
             self.said_at = Some(self.clock);
-            log::info!("voice: heard \"HasteClip that\"");
+            log::info!("voice: heard the phrase");
             self.note(Kind::Fired, self.burst.unwrap_or(p));
             true
         }
@@ -607,26 +615,15 @@ mod detector {
         #[cfg(windows)]
         #[test]
         fn hears_the_phrase_and_nothing_else() {
-            let models = Models::load().expect("load the model");
+            let Some(phrase) = crate::voice::PHRASE else { return };
+            let models = Models::load(phrase.classifier).expect("load the model");
             let dir = std::env::temp_dir().join(format!("hc-voice-{}", std::process::id()));
             std::fs::create_dir_all(&dir).unwrap();
             let mut wrong = Vec::new();
             for (text, wanted) in [
-                ("HasteClip that", true),
-                ("okay that was insane. HasteClip that!", true),
+                (phrase.words, true),
                 ("I love this game, let's go again", false),
-                ("can you clip that for me", false),
                 ("that was a nice clip", false),
-                ("hey, clip that", false),
-                // Rhymes one sound away ("paste clip that", "taste clip
-                // that") can save a clip: telling them apart cost a third of
-                // the real takes when tried (tools/wake/README.md).
-                ("haste makes waste", false),
-                ("he has to clip through the wall", false),
-                // Parts of the phrase: only the whole of it counts.
-                ("HasteClip", false),
-                ("clip that", false),
-                ("HasteClip is recording", false),
             ] {
                 let file = dir.join("speech.wav");
                 speak(text, &file);
@@ -642,6 +639,7 @@ mod detector {
         /// Feed `samples` to a detector that keeps snippets, as live sound
         /// arrives; whether it fired. `by_hand_at`: a clip is saved by hand
         /// that many seconds in.
+        #[cfg(windows)]
         fn collect_from(models: &Models, samples: &[f32], rate: u32, by_hand_at: Option<f64>) -> bool {
             let (_tx, rx) = channel();
             let mut l = Listening::new(String::new(), rx);
@@ -663,12 +661,13 @@ mod detector {
         #[test]
         fn keeps_snippets_to_review() {
             use crate::voice_samples::{self as vs, Label};
+            let Some(phrase) = crate::voice::PHRASE else { return };
             let dir = std::env::temp_dir().join(format!("hc-snippets-{}", std::process::id()));
             *vs::TEST_DIR.lock().unwrap() = Some(dir.clone());
-            let models = Models::load().expect("load the model");
+            let models = Models::load(phrase.classifier).expect("load the model");
             let file = dir.join("speech.wav");
             std::fs::create_dir_all(&dir).unwrap();
-            speak("okay that was insane. HasteClip that!", &file);
+            speak(phrase.words, &file);
             let (samples, rate) = read(&file);
             assert!(collect_from(&models, &samples, rate, None), "fired");
             let kept = vs::list();
@@ -703,7 +702,7 @@ mod detector {
         #[test]
         #[ignore]
         fn counts_a_session() {
-            let models = Models::load().expect("load the model");
+            let models = Models::load(crate::voice::PHRASE.expect("configure a phrase first").classifier).expect("load the model");
             let file = std::env::var("HASTECLIP_VOICE_SESSION").expect("HASTECLIP_VOICE_SESSION");
             let (samples, rate) = read(std::path::Path::new(&file));
             let t = std::time::Instant::now();
@@ -737,7 +736,7 @@ mod detector {
         #[test]
         #[ignore]
         fn hears_real_takes() {
-            let models = Models::load().expect("load the model");
+            let models = Models::load(crate::voice::PHRASE.expect("configure a phrase first").classifier).expect("load the model");
             let takes = std::env::var("HASTECLIP_VOICE_TAKES").expect("HASTECLIP_VOICE_TAKES");
             for file in takes.split(';') {
                 let (samples, rate) = read(std::path::Path::new(file));

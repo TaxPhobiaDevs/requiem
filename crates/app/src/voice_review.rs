@@ -177,6 +177,9 @@ fn when(s: &Sample) -> String {
 
 impl App {
     pub(crate) fn open_voice_review(&mut self) {
+        if self.voice.is_none() {
+            return;
+        }
         self.voice_review.open();
         self.page = Page::VoiceReview;
     }
