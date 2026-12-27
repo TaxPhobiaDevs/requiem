@@ -898,10 +898,9 @@ fn follow_apps(
                 active = None;
             }
         }
-        let listed = |id: &str| config.ids.iter().find(|a| a.eq_ignore_ascii_case(id)).cloned();
-        if let Some((_, id)) = windows::frontmost() {
-            if let Some(app) = listed(&id) {
-                active = Some(app);
+        if let Some((pid, id)) = windows::frontmost() {
+            if let Some(app) = config.ids.iter().find(|a| crate::running::matches(a, pid as u32, &id)) {
+                active = Some(app.clone());
             }
         }
         let all = windows::windows(false);

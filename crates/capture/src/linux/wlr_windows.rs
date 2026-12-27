@@ -23,6 +23,7 @@ pub(crate) struct Window {
     pub title: String,
     pub active: bool,
     pub minimized: bool,
+    pub fullscreen: bool,
 }
 
 /// What a `done` brings: the changes since the last.
@@ -30,7 +31,7 @@ pub(crate) struct Window {
 struct Pending {
     app_id: Option<String>,
     title: Option<String>,
-    state: Option<(bool, bool)>,
+    state: Option<(bool, bool, bool)>,
 }
 
 /// Each window, by its handle; the pending changes are applied on `done`,
@@ -109,7 +110,7 @@ impl Dispatch<handle::ZwlrForeignToplevelHandleV1, ()> for State {
             handle::Event::State { state } => {
                 // An array of native-endian u32 states.
                 let has = |s: handle::State| state.chunks_exact(4).any(|c| u32::from_ne_bytes([c[0], c[1], c[2], c[3]]) == s as u32);
-                k.pending.entry(h.id()).or_default().state = Some((has(handle::State::Activated), has(handle::State::Minimized)));
+                k.pending.entry(h.id()).or_default().state = Some((has(handle::State::Activated), has(handle::State::Minimized), has(handle::State::Fullscreen)));
             }
             handle::Event::Done => {
                 if let Some(p) = k.pending.remove(&h.id()) {
@@ -120,9 +121,10 @@ impl Dispatch<handle::ZwlrForeignToplevelHandleV1, ()> for State {
                     if let Some(title) = p.title {
                         entry.title = title;
                     }
-                    if let Some((active, minimized)) = p.state {
+                    if let Some((active, minimized, fullscreen)) = p.state {
                         entry.active = active;
                         entry.minimized = minimized;
+                        entry.fullscreen = fullscreen;
                     }
                 }
             }

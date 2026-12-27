@@ -37,6 +37,8 @@ pub(crate) struct Window {
     pub app_id: String,
     pub active: bool,
     pub minimized: bool,
+    pub fullscreen: bool,
+    pub area: u64,
     /// Not in the taskbar: a panel, a popup, a tooltip.
     pub skip_taskbar: bool,
 }
@@ -77,7 +79,11 @@ impl Source {
             Self::Kde => kwin_windows::windows()
                 .unwrap_or_default()
                 .into_iter()
-                .map(|w| Window { id: w.uuid, pid: w.pid, title: w.title, app_id: w.app_id, active: w.active, minimized: w.minimized, skip_taskbar: w.skip_taskbar })
+                .map(|w| Window {
+                    id: w.uuid, pid: w.pid, title: w.title, app_id: w.app_id, active: w.active, minimized: w.minimized,
+                    skip_taskbar: w.skip_taskbar, fullscreen: w.fullscreen,
+                    area: w.frame.map_or(0, |r| u64::from(r.width) * u64::from(r.height)),
+                })
                 .collect(),
             Self::Wlr => wlr_listed(),
             Self::X11 => x11_windows::windows(),
@@ -118,6 +124,8 @@ fn wlr_listed() -> Vec<Window> {
                 app_id: w.app_id,
                 active: state.is_some_and(|s| s.active),
                 minimized: state.is_some_and(|s| s.minimized),
+                fullscreen: state.is_some_and(|s| s.fullscreen),
+                area: 0,
                 skip_taskbar: false,
             }
         })
@@ -129,6 +137,65 @@ fn wlr_listed() -> Vec<Window> {
 /// (an X11 session, or XWayland's on any Wayland desktop).
 pub(crate) fn available() -> bool {
     source().is_some()
+}
+
+pub(crate) fn running(scan: &mut crate::running::Scan, needs_title: fn(&str, &std::path::Path) -> bool) -> Vec<crate::running::Process> {
+    use crate::running::Process;
+    let mut apps = HashMap::new();
+    let mut wine = HashMap::new();
+    for pid in focus::our_processes() {
+        if pid == std::process::id() {
+            continue;
+        }
+        // The exe symlink follows exec(). Only Wine needs file contents
+        // (cmdline and sometimes environ), once per live process.
+        let Ok(mut path) = std::fs::read_link(format!("/proc/{pid}/exe")) else { continue };
+        let Some(file) = path.file_name() else { continue };
+        let file = file.to_string_lossy().to_ascii_lowercase();
+        if file.starts_with("wine") || file.contains("preloader") {
+            path = scan.wine.remove(&pid).or_else(|| focus::windows_program(pid)).unwrap_or(path);
+            wine.insert(pid, path.clone());
+        }
+        let Some(id) = path.file_name().map(|s| s.to_string_lossy().into_owned()) else { continue };
+        apps.insert(pid, Process { pid, id, path, ..Default::default() });
+    }
+    scan.wine = wine;
+    // A compositor may offer its window list without offering capture.
+    let capture = source();
+    let mut windows = Vec::new();
+    if capture == Some(Source::X11) {
+        let titles = apps.values().filter(|p| needs_title(&p.id, &p.path)).map(|p| p.pid).collect();
+        windows.extend(x11_windows::list(Some(&titles)).into_iter().map(|w| (w, true)));
+    }
+    if kwin_windows::following() {
+        windows.extend(Source::Kde.windows().into_iter().map(|w| (w, capture == Some(Source::Kde))));
+    } else if std::env::var_os("WAYLAND_DISPLAY").is_some() && let Some(states) = wlr_windows::windows() {
+        // The compositor gives app ids, without pids. Reuse this pass
+        // instead of reading /proc once for every window.
+        let mut ids = HashMap::new();
+        for app in apps.values() {
+            let pid = ids.entry(app.id.to_ascii_lowercase()).or_insert(0u32);
+            *pid = (*pid).max(app.pid);
+        }
+        for w in states {
+            let id = w.app_id.to_ascii_lowercase();
+            let pid = ids.get(&id).or_else(|| ids.get(id.rsplit('.').next()?)).copied();
+            let window = Window { pid, title: w.title, active: w.active, minimized: w.minimized, fullscreen: w.fullscreen, ..Default::default() };
+            windows.push((window, capture == Some(Source::Wlr)));
+        }
+    }
+    for (w, capturable) in windows {
+        let Some(app) = w.pid.and_then(|pid| apps.get_mut(&pid)) else { continue };
+        app.foreground |= w.active;
+        let area = if w.minimized { 0 } else { w.area };
+        if w.skip_taskbar || app.window.as_ref().is_some_and(|old| {
+            (old.capturable && !capturable) || (!w.active && (old.area >= area || app.foreground))
+        }) {
+            continue;
+        }
+        app.window = Some(crate::running::Window { area, fullscreen: !w.minimized && w.fullscreen, capturable, title: w.title });
+    }
+    apps.into_values().collect()
 }
 
 /// Running programs with a window in the taskbar (not ours), by program,
@@ -366,12 +433,22 @@ fn follow(shared: &Shared, stop: &AtomicBool) {
     while !stop.load(Ordering::Relaxed) {
         let windows = source.windows();
         let ids = shared.ids.lock().unwrap().clone();
-        let mut program = |w: &Window| programs.of(w.pid).filter(|p| ids.iter().any(|i| i.eq_ignore_ascii_case(p)));
+        let mut program = |w: &Window| {
+            let pid = w.pid?;
+            programs.of(Some(pid)).filter(|p| ids.iter().any(|i| crate::running::matches(i, pid, p)))
+        };
         let current = shared.now.lock().unwrap().window.as_ref().map(|(uuid, _, s)| (uuid.clone(), s.latest.ended().is_some()));
         // Its window, if it's still there (and its stream still runs) and still picked.
         let kept = current.as_ref().and_then(|(uuid, ended)| windows.iter().find(|w| &w.id == uuid && !ended)).filter(|w| program(w).is_some());
         // One of theirs in focus takes over.
-        let focused = windows.iter().find(|w| w.active && !w.skip_taskbar && w.pid != Some(me)).and_then(|w| Some((w, program(w)?)));
+        let focused = windows.iter().find(|w| w.active && !w.skip_taskbar && w.pid != Some(me)).and_then(|w| Some((w, program(w)?)))
+            .or_else(|| {
+                // A manual choice can be behind the picker and never get focus.
+                if kept.is_some() || ids.len() != 1 || crate::running::split(&ids[0]).0.is_none() {
+                    return None;
+                }
+                windows.iter().filter(|w| !w.skip_taskbar && !w.minimized && w.pid != Some(me)).find_map(|w| Some((w, program(w)?)))
+            });
         let minimized = kept.is_some_and(|w| w.minimized);
         match focused {
             Some((w, id)) if current.as_ref().is_none_or(|(uuid, _)| uuid != &w.id) && failed.get(&w.id).is_none_or(|t| t.elapsed() > RETRY_AFTER) => {

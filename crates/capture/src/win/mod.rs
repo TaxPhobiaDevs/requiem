@@ -64,8 +64,8 @@ pub fn elevated() -> bool {
 /// Windows then keeps every key from HasteClip: the registered shortcuts
 /// and the key hook alike (tried: real presses in an elevated window reach
 /// neither).
-pub fn front_above_us() -> bool {
-    !system::elevated() && system::foreground_window().is_some_and(|w| system::runs_elevated(system::window_pid(w)) == Some(true))
+pub fn front_above_us(pid: u32) -> bool {
+    system::foreground_window().map(system::window_pid) == Some(pid) && !system::elevated() && system::runs_elevated(pid) == Some(true)
 }
 
 pub fn av1_support() -> crate::Av1Support {
@@ -933,7 +933,7 @@ impl WindowCapture {
 /// (`frozen`); and not while the hook failed on the window lately, nor once
 /// the game kept it out each time it was tried (`failures`).
 fn window_plan(app: &str, window: windows::Win32::Foundation::HWND, hook: &crate::GameHook, frozen: bool, failures: &HookFailures) -> (hook::Plan, String) {
-    let (mut plan, mut why) = hook::plan(app, window, hook);
+    let (mut plan, mut why) = hook::plan(crate::running::split(app).1, window, hook);
     if plan == hook::Plan::Watch && frozen {
         plan = hook::Plan::Hook;
     }
@@ -1594,9 +1594,12 @@ impl Video {
                         active = None;
                     }
                 }
-                let listed = |exe: &str| config.ids.iter().find(|a| a.eq_ignore_ascii_case(exe)).cloned();
                 let foreground = system::foreground_app();
-                let focused = foreground.as_ref().and_then(|f| Some((f.hwnd, listed(&f.exe)?, f.main)));
+                let focused = foreground.as_ref().and_then(|f| {
+                    let pid = system::window_pid(f.hwnd);
+                    let app = config.ids.iter().find(|a| crate::running::matches(a, pid, &f.exe))?;
+                    Some((f.hwnd, app.clone(), f.main))
+                });
                 if let Some((_, app, _)) = &focused {
                     active = Some(app.clone());
                 }
