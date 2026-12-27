@@ -1,4 +1,4 @@
-//! The tray icon (Windows, Linux) / menu bar icon (macOS): HasteClip keeps
+//! The tray icon (Windows, Linux) / menu bar icon (macOS): Requiem keeps
 //! running there when its window is closed, so the replay buffer and
 //! shortcuts keep working. Its menu: open the window, save a clip, start or
 //! stop the replay buffer, quit. Clicking the icon opens the window.
@@ -105,10 +105,10 @@ impl Tray {
             use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
             use tray_icon::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 
-            let open = MenuItem::new("Open HasteClip", true, None);
+            let open = MenuItem::new("Open Requiem", true, None);
             let save = MenuItem::new("Save clip", false, None);
             let buffer = MenuItem::new("Start clipping", true, None);
-            let quit = MenuItem::new("Quit HasteClip", true, None);
+            let quit = MenuItem::new("Quit Requiem", true, None);
             let menu = Menu::new();
             menu.append_items(&[&open, &PredefinedMenuItem::separator(), &save, &buffer, &PredefinedMenuItem::separator(), &quit]).ok()?;
             let image = tray_image(Status::Idle)?;
@@ -297,7 +297,7 @@ mod mac {
         // SAFETY: NSObject has no subclassing requirements; the class has
         // no Drop impl (its ivars do, which is fine).
         #[unsafe(super(NSObject))]
-        #[name = "HasteClipReopen"]
+        #[name = "RequiemReopen"]
         #[ivars = Ivars]
         pub struct Reopen;
 
@@ -417,7 +417,7 @@ mod linux {
             crate::portal_shortcuts::APP_ID.into()
         }
         fn title(&self) -> String {
-            "HasteClip".into()
+            "Requiem".into()
         }
         fn icon_pixmap(&self) -> Vec<ksni::Icon> {
             self.icons[self.status as usize].clone()
@@ -435,12 +435,12 @@ mod linux {
                 StandardItem { label: label.into(), enabled, activate: Box::new(move |this: &mut Self| this.send(cmd)), ..Default::default() }.into()
             };
             vec![
-                item("Open HasteClip", true, Cmd::Open),
+                item("Open Requiem", true, Cmd::Open),
                 ksni::MenuItem::Separator,
                 item("Save clip", self.buffering, Cmd::SaveClip),
                 item(if self.buffering { "Stop clipping" } else { "Start clipping" }, true, Cmd::ToggleBuffer),
                 ksni::MenuItem::Separator,
-                item("Quit HasteClip", true, Cmd::Quit),
+                item("Quit Requiem", true, Cmd::Quit),
             ]
         }
         /// The desktop stopped showing tray icons (its panel restarted, say):
@@ -482,7 +482,7 @@ mod linux {
     }
 }
 
-/// One HasteClip at a time: opening it again (a shortcut, a second click)
+/// One Requiem at a time: opening it again (a shortcut, a second click)
 /// shows the one already running, in the tray maybe. The first listens on a
 /// local port; a later one tells it to show itself and exits. A build of
 /// your own takes over instead (see [`take_over`]).
@@ -497,7 +497,7 @@ pub fn claim() -> Option<Option<std::net::TcpListener>> {
 /// (nothing special).
 const PORT: u16 = 52141;
 
-/// Another HasteClip runs (or something else has its port): asked before
+/// Another Requiem runs (or something else has its port): asked before
 /// [`claim`], which may then show that one and exit.
 pub fn another_running() -> bool {
     std::net::TcpListener::bind(("127.0.0.1", PORT)).is_err()
@@ -512,7 +512,7 @@ fn claim_on(port: u16) -> Option<Option<std::net::TcpListener>> {
             Ok(running) if from_build_folder() => take_over(running, port),
             Ok(mut running) => {
                 let _ = running.write_all(b"show");
-                log::warn!("HasteClip is already running: showed that one instead");
+                log::warn!("Requiem is already running: showed that one instead");
                 None
             }
             // Something else has the port: run anyway, alone.
@@ -522,7 +522,7 @@ fn claim_on(port: u16) -> Option<Option<std::net::TcpListener>> {
 }
 
 /// Run from Cargo's build folder (`cargo run`, with `--release` or not): a
-/// build of your own, not an installed HasteClip.
+/// build of your own, not an installed Requiem.
 fn from_build_folder() -> bool {
     build_folder().is_some()
 }
@@ -542,7 +542,7 @@ pub(crate) fn build_folder() -> Option<std::path::PathBuf> {
     up().find(|dir| cargos(dir)).or_else(|| up().find(|dir| dir.join(".fingerprint").is_dir()).and_then(Path::parent)).map(Path::to_path_buf)
 }
 
-/// A build of your own, started while another HasteClip runs (the installed
+/// A build of your own, started while another Requiem runs (the installed
 /// one, in the tray): that one is asked to quit (finishing a recording
 /// first, as when it's quit from the tray), and this one runs once it has.
 /// It used to be shown instead, as for a second launch of the same app,
@@ -561,12 +561,12 @@ fn take_over(mut running: std::net::TcpStream, port: u16) -> Option<Option<std::
         while Instant::now() < until {
             std::thread::sleep(Duration::from_millis(100));
             if let Ok(listener) = std::net::TcpListener::bind(("127.0.0.1", port)) {
-                log::info!("HasteClip was already running: it quit, so this one runs");
+                log::info!("Requiem was already running: it quit, so this one runs");
                 return Some(Some(listener));
             }
         }
     }
-    log::error!("HasteClip is already running, and this build of your own can't start beside it. Quit HasteClip from the tray, then run this again.");
+    log::error!("Requiem is already running, and this build of your own can't start beside it. Quit Requiem from the tray, then run this again.");
     None
 }
 
@@ -622,7 +622,7 @@ mod tests {
     use std::net::{TcpListener, TcpStream};
     use std::time::{Duration, Instant};
 
-    /// A port of the test's own, for a HasteClip "already running" on it.
+    /// A port of the test's own, for a Requiem "already running" on it.
     /// A listener on a port no one else has, and its port: the system picks
     /// it, and it stays taken (a port found free and let go of, then taken
     /// again, can be another test's by then).

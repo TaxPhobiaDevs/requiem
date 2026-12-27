@@ -22,7 +22,7 @@ never scales one (that made them blurred):
   Shown as a template image, which macOS tints. While capturing the app colours
   it (tray_badge.rs) and needs to know which part is the dot: tray-mac-dot.png.
 - macOS's app icon: icon-mac.svg, the mark on Apple's plate, icon-1024.png and
-  hasteclip.icns from it.
+  requiem.icns from it.
 - The empty library page (glyph.png): 512 px in the middle of a 768 canvas,
   tinted by the theme.
 """
@@ -191,7 +191,7 @@ def main() -> None:
     mac = mac_svg()
     write("icon-mac.svg", mac.encode())
     write("icon-1024.png", png(mac, 1024))
-    write("hasteclip.icns", icns(mac))
+    write("requiem.icns", icns(mac))
     print("icons made")
 
 

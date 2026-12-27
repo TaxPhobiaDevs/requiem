@@ -1,5 +1,5 @@
 //! Clips from other clipping apps, brought into the library (#75): for
-//! someone switching to HasteClip, so all their clips are in one place.
+//! someone switching to Requiem, so all their clips are in one place.
 //!
 //! Each app is found by where it keeps its clips: its own settings say
 //! where (the registry, a JSON, INI or VDF file, Discord's local storage),
@@ -13,7 +13,7 @@
 //! apps that keep a folder per game), its file name (each app's pattern,
 //! see [`parse_stem`]).
 //!
-//! Its date, as HasteClip's own: a clip's when it was saved, a recording's
+//! Its date, as Requiem's own: a clip's when it was saved, a recording's
 //! when it started. From the app's list (Medal), the time in its name
 //! (measured against real clips: NVIDIA's and OBS's names are within a
 //! second or two of when the file was made; a Discord id within half a
@@ -53,7 +53,7 @@
 //! more about them than is brought over (Medal, Outplayed, Moments), and a
 //! clip with a file beside it that belongs with it (a LosslessCut project,
 //! AMD's microphone track). An import stops when the disk fills up. What's been imported is noted after each clip
-//! (`.hasteclip/imported.json`), so importing again only brings what's new.
+//! (`.requiem/imported.json`), so importing again only brings what's new.
 
 use std::collections::{HashMap, HashSet};
 use std::hash::Hasher as _;
@@ -553,7 +553,7 @@ fn parse_name(stem: &str) -> Parsed {
     Parsed { game: None, at: None, pattern: Pattern::None, title: None, made: Made::Unknown }
 }
 
-/// Our own names (from another HasteClip library): `clip_` or
+/// Our own names (from another Requiem library): `clip_` or
 /// `recording_`, the time, a number when saved in the same second (`-2`),
 /// then a title after ` - `.
 fn own_name(stem: &str) -> Option<Parsed> {
@@ -1765,7 +1765,7 @@ mod tests {
         let root = test_dir("folders");
         // (Windows drops a folder name's last dot.)
         std::fs::create_dir_all(root.join("R.E.P.O")).unwrap();
-        std::fs::create_dir_all(root.join(".hasteclip")).unwrap();
+        std::fs::create_dir_all(root.join(".requiem")).unwrap();
         assert_eq!(folder_for(&root, Some("Repo"), true).as_deref(), Some("R.E.P.O"));
         assert_eq!(folder_for(&root, Some("Phasmophobia"), true).as_deref(), Some("Phasmophobia"));
         assert_eq!(folder_for(&root, None, true), None);
@@ -1896,7 +1896,7 @@ mod tests {
         std::fs::write(app.join("temp-capture").join("x.mp4"), b"v").unwrap();
         std::fs::write(app.join(".hidden.mp4"), b"v").unwrap();
         // The library inside the app's folder is never looked in.
-        let lib = app.join("HasteClip");
+        let lib = app.join("Requiem");
         std::fs::create_dir_all(lib.join("Apex Legends")).unwrap();
         std::fs::write(lib.join("Apex Legends").join("Apex Legends_replay_2024.03.04-21.05.34.mp4"), b"v").unwrap();
         let src = Source { kind: AppKind::Amd, folders: vec![app.clone()] };
@@ -1976,7 +1976,7 @@ mod tests {
     /// app's folders, its clips by game and the library folder they'd go
     /// in, where their dates came from, and a few names as read. For
     /// checking the scan on a real machine (any OS):
-    /// `cargo test -p hasteclip dry_run_here -- --ignored --nocapture`.
+    /// `cargo test -p requiem dry_run_here -- --ignored --nocapture`.
     #[test]
     #[ignore]
     fn dry_run_here() {

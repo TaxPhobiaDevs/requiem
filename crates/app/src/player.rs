@@ -62,8 +62,8 @@ impl Video {
     fn set_skips(&self, _: Vec<(u64, u64)>) { match *self {} }
 }
 
-/// Whether what playback does is logged (`HASTECLIP_LOG=player=debug`, or
-/// `HASTECLIP_DEBUG_VIDEO=1`).
+/// Whether what playback does is logged (`REQUIEM_LOG=player=debug`, or
+/// `REQUIEM_DEBUG_VIDEO=1`).
 fn debug() -> bool {
     log::log_enabled!(log::Level::Debug)
 }
@@ -139,7 +139,7 @@ pub enum Window {
 #[cfg(hw_decode)]
 const UNSEEN: std::time::Duration = std::time::Duration::from_secs(1);
 
-/// Debug log (`HASTECLIP_DEBUG_VIDEO`): `what` took more than 15 ms since
+/// Debug log (`REQUIEM_DEBUG_VIDEO`): `what` took more than 15 ms since
 /// `since` (on the UI thread, that's a frame or more held up).
 pub fn slow(what: &str, since: std::time::Instant) {
     let took = since.elapsed();
@@ -472,10 +472,10 @@ fn uptime_us() -> f64 {
 }
 
 /// When a player last put sound out on the speakers ([`uptime`] in ms, 0:
-/// never), after the volume and mute: what HasteClip plays itself.
+/// never), after the volume and mute: what Requiem plays itself.
 static LAST_HEARD_MS: AtomicU64 = AtomicU64::new(0);
 
-/// Whether a clip played by HasteClip was heard on the speakers in the last
+/// Whether a clip played by Requiem was heard on the speakers in the last
 /// `secs`: a microphone near them, or a "microphone" that's really what the
 /// computer plays (an audio interface's loopback), hears it too.
 pub fn heard_lately(secs: f64) -> bool {
@@ -719,10 +719,10 @@ impl Player {
         let use_proxy = crate::proxy::needs_proxy(&info);
         let video = if use_proxy { None } else { open_video(ctx, source, info.fps) };
         let proxy = video.is_none().then(|| Proxy::build(ctx, source, info.fps, total_frames(&info)));
-        // `HASTECLIP_SCRUB_ENGINE=0`: scrub through the playback decoder
+        // `REQUIEM_SCRUB_ENGINE=0`: scrub through the playback decoder
         // instead, to compare (as it does where the engine can't start).
         #[cfg(hw_decode)]
-        let engine_wanted = video.is_some() && scrubs && !use_proxy && std::env::var_os("HASTECLIP_SCRUB_ENGINE").is_none_or(|v| v != "0");
+        let engine_wanted = video.is_some() && scrubs && !use_proxy && std::env::var_os("REQUIEM_SCRUB_ENGINE").is_none_or(|v| v != "0");
         #[cfg(not(hw_decode))]
         let _ = scrubs;
         Self {
@@ -964,11 +964,11 @@ impl Player {
         self.gpu_frames = Default::default();
         #[cfg(windows)]
         self.engine_pools.clear();
-        // Dev aid: `HASTECLIP_DEV_DROP_PICTURE=1` lets go of the picture on
+        // Dev aid: `REQUIEM_DEV_DROP_PICTURE=1` lets go of the picture on
         // screen too (what draws it holds its texture; it comes back from the
         // playback decoder as the window does), to see whether that's what
         // keeps a clip's memory held.
-        if dev_flag("HASTECLIP_DEV_DROP_PICTURE") && matches!(self.display, Some(Display::Gpu(..))) {
+        if dev_flag("REQUIEM_DEV_DROP_PICTURE") && matches!(self.display, Some(Display::Gpu(..))) {
             self.display = None;
             self.shown_frame = None;
             self.screen_index = None;
@@ -1429,8 +1429,8 @@ impl Player {
     /// The picture's colours, blurred very wide, over `cover` (clipped to
     /// `painter`): the light the stage around it takes. `id`: which stage.
     pub fn paint_glow(&self, painter: &egui::Painter, cover: egui::Rect, id: egui::Id) -> bool {
-        // Dev aid: `HASTECLIP_DEV_NO_GLOW=1` draws no light, to measure its cost.
-        if dev_flag("HASTECLIP_DEV_NO_GLOW") {
+        // Dev aid: `REQUIEM_DEV_NO_GLOW=1` draws no light, to measure its cost.
+        if dev_flag("REQUIEM_DEV_NO_GLOW") {
             return false;
         }
         match &self.display {
@@ -1759,7 +1759,7 @@ impl Player {
         let wanted = p.index;
         #[cfg(target_os = "linux")]
         let got = {
-            if self.uploader.is_none() && !dev_flag("HASTECLIP_DEV_NO_UPLOADER") {
+            if self.uploader.is_none() && !dev_flag("REQUIEM_DEV_NO_UPLOADER") {
                 self.uploader = self.scrub.as_ref().and_then(|e| crate::scrub::Uploader::new(e, p.width, p.height));
             }
             let near = (speed.abs() * self.redraw_secs / 2.0).floor() as u64;
@@ -1864,9 +1864,9 @@ impl Player {
     #[cfg_attr(not(windows), allow(dead_code))]
     fn put_picture(&mut self, ctx: &egui::Context, p: Picture) {
         let idx = p.index;
-        // Dev aid: `HASTECLIP_DEV_NO_UPLOAD=1` keeps the picture on screen
+        // Dev aid: `REQUIEM_DEV_NO_UPLOAD=1` keeps the picture on screen
         // as it is, to measure what showing a new one costs.
-        if dev_flag("HASTECLIP_DEV_NO_UPLOAD") {
+        if dev_flag("REQUIEM_DEV_NO_UPLOAD") {
             let _ = ctx;
             self.shown_frame = Some(idx);
             self.screen_index = Some(idx);
@@ -2020,11 +2020,11 @@ fn open_engine(ctx: &egui::Context, source: &Path, info: &ClipInfo) -> Receiver<
     rx
 }
 
-/// The in-process decoder for `source` (unless `HASTECLIP_NO_HW_DECODE` is
+/// The in-process decoder for `source` (unless `REQUIEM_NO_HW_DECODE` is
 /// set, to compare with the ffmpeg path).
 fn open_video(ctx: &egui::Context, source: &Path, fps: f64) -> Option<Video> {
     #[cfg(hw_decode)]
-    if std::env::var_os("HASTECLIP_NO_HW_DECODE").is_none() {
+    if std::env::var_os("REQUIEM_NO_HW_DECODE").is_none() {
         return Some(Video::open(ctx, source, fps));
     }
     let _ = (ctx, source, fps);
@@ -2351,7 +2351,7 @@ fn start_audio(shared: Arc<Shared>, errors: impl FnMut(cpal::Error) + Send + 'st
     trace!("audio output: {} Hz, {} channels, buffer {:?}", out_rate, channels, supported.buffer_size());
     let mut mix = mixer(shared, out_rate, channels);
     let muted = dev_muted();
-    // Recorded like any other app's sound (desktop capture leaves HasteClip
+    // Recorded like any other app's sound (desktop capture leaves Requiem
     // out, see `capture::sources::own_sound`).
     let mut recorded = capture::sources::own_sound::Playing::at(out_rate as u32);
     let stream = device
@@ -2575,11 +2575,11 @@ fn dev_flag(name: &'static str) -> bool {
     }
 }
 
-/// Dev aid: `HASTECLIP_MUTE=1` plays everything silently, with the same
+/// Dev aid: `REQUIEM_MUTE=1` plays everything silently, with the same
 /// timing (test instances that play and scrub clips).
 pub(crate) fn dev_muted() -> bool {
     static MUTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *MUTED.get_or_init(|| std::env::var_os("HASTECLIP_MUTE").is_some())
+    *MUTED.get_or_init(|| std::env::var_os("REQUIEM_MUTE").is_some())
 }
 
 /// Only the sound of a short clip, through the same engine as the editor's

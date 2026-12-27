@@ -24,7 +24,7 @@ body:
   - type: input
     id: version
     attributes:
-      label: HasteClip version
+      label: Requiem version
       description: You'll find it in Settings → App.
       placeholder: "0.4.0"
     validations:
@@ -56,10 +56,10 @@ body:
       description: |
         Drag the log file in here, if you can (Feedback → Report a bug shows it in a folder).
 
-        - Windows: `%LOCALAPPDATA%\hasteclip\logs\hasteclip.log`
-        - macOS: `~/Library/Logs/HasteClip/hasteclip.log`
-        - Linux: `~/.local/share/hasteclip/logs/hasteclip.log`
+        - Windows: `%LOCALAPPDATA%\requiem\logs\requiem.log`
+        - macOS: `~/Library/Logs/Requiem/requiem.log`
+        - Linux: `~/.local/share/requiem/logs/requiem.log`
 
-        It's from the HasteClip running now. If the problem was in an earlier one (it crashed, or you've restarted it since), send the one from then too: `hasteclip.previous.log` is the one before, `hasteclip.previous-2.log` to `-4` the ones before that. Your home folder shows as `~` in them, and stream keys and tokens are never in them.
+        It's from the Requiem running now. If the problem was in an earlier one (it crashed, or you've restarted it since), send the one from then too: `requiem.previous.log` is the one before, `requiem.previous-2.log` to `-4` the ones before that. Your home folder shows as `~` in them, and stream keys and tokens are never in them.
     validations:
       required: false

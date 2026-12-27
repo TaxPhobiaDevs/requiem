@@ -631,10 +631,10 @@ mod tests {
     fn tosu_v2() {
         let v = serde_json::json!({
             "state": {"number": 2, "name": "play"},
-            "profile": {"name": "Kaillr"},
+            "profile": {"name": "Player"},
             "beatmap": {"artist": "xi", "title": "FREEDOM DiVE", "version": "FOUR DIMENSIONS", "stats": {"stars": {"total": 7.83}},
                         "time": {"live": 50000.0, "firstObject": 0.0, "lastObject": 100000.0}},
-            "play": {"playerName": "Kaillr", "failed": false, "accuracy": 98.5, "hits": {"0": 2, "sliderBreaks": 1},
+            "play": {"playerName": "Player", "failed": false, "accuracy": 98.5, "hits": {"0": 2, "sliderBreaks": 1},
                      "combo": {"current": 321, "max": 400}, "pp": {"current": 200.0}, "mods": {"name": "HD"}},
             "resultsScreen": {"accuracy": 0.0}
         });

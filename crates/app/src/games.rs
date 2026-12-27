@@ -58,10 +58,10 @@ struct State {
     watching: bool,
     /// A game on the list was open at the last look.
     listed_open: bool,
-    /// The game in front keeps its keys from HasteClip (it runs as
-    /// administrator and HasteClip doesn't), as the last look found.
+    /// The game in front keeps its keys from Requiem (it runs as
+    /// administrator and Requiem doesn't), as the last look found.
     keeps_keys: Option<String>,
-    /// Such games, to be told about once HasteClip's window is looked at.
+    /// Such games, to be told about once Requiem's window is looked at.
     keeping_keys: Vec<String>,
     /// The games already told about, once each a session.
     told_keeps_keys: Vec<String>,
@@ -219,8 +219,8 @@ impl Tracker {
         self.state.lock().unwrap().listed_open
     }
 
-    /// A game that kept HasteClip's shortcuts from it while in front (it runs
-    /// as administrator and HasteClip doesn't), not told about before: once
+    /// A game that kept Requiem's shortcuts from it while in front (it runs
+    /// as administrator and Requiem doesn't), not told about before: once
     /// each a session.
     pub fn take_keeping_keys(&self) -> Option<String> {
         let mut s = self.state.lock().unwrap();
@@ -265,7 +265,7 @@ fn sample(tracker: &Tracker, poll: detection::Poll) {
     }
 }
 
-/// Note a game in front that keeps keys from HasteClip: no shortcut can be
+/// Note a game in front that keeps keys from Requiem: no shortcut can be
 /// heard while it's there (Windows keeps a program that runs as
 /// administrator from the ones that don't), so it's said in the log and,
 /// once, to the person.
@@ -275,13 +275,13 @@ fn keys_kept(s: &mut State, game: Option<String>) {
     }
     match &game {
         Some(g) => {
-            log::warn!("shortcuts: the game in front runs as administrator: Windows keeps every key from HasteClip until it isn't (Run as administrator in Settings)");
+            log::warn!("shortcuts: the game in front runs as administrator: Windows keeps every key from Requiem until it isn't (Run as administrator in Settings)");
             if !s.told_keeps_keys.contains(g) {
                 s.told_keeps_keys.push(g.clone());
                 s.keeping_keys.push(g.clone());
             }
         }
-        None => log::info!("shortcuts: the game that runs as administrator isn't in front any more: shortcuts reach HasteClip again"),
+        None => log::info!("shortcuts: the game that runs as administrator isn't in front any more: shortcuts reach Requiem again"),
     }
     s.keeps_keys = game;
 }

@@ -622,7 +622,7 @@ fn make_audio_stream(
         // app: under `cargo run`, sounds played from the same terminal are muted too.
         config.setExcludesCurrentProcessAudio(true);
         let stream = SCStream::initWithFilter_configuration_delegate(SCStream::alloc(), &filter, &config, Some(ProtocolObject::from_ref(watch)));
-        let queue = DispatchQueue::new("hasteclip.sck.audio", None);
+        let queue = DispatchQueue::new("requiem.sck.audio", None);
         stream
             .addStreamOutput_type_sampleHandlerQueue_error(ProtocolObject::from_ref(output), SCStreamOutputType::Audio, Some(&queue))
             .map_err(|e| anyhow::anyhow!("can't capture audio: {}", e.localizedDescription()))?;
@@ -1332,7 +1332,7 @@ mod tests {
             }
             t.elapsed()
         };
-        let app = AudioSource { id: "app".into(), name: "No such app".into(), kind: SourceKind::App { bundle_id: "io.github.hasteclip.no-such-app".into() }, in_mix: true, own_track: false };
+        let app = AudioSource { id: "app".into(), name: "No such app".into(), kind: SourceKind::App { bundle_id: "io.github.requiem.no-such-app".into() }, in_mix: true, own_track: false };
         system.add(app, SourceFeed::new(mixer::RATE, Arc::new(Clock::default())), channel.clone());
         let took = until(&|s| s != SourceStatus::Off);
         assert!(took < Duration::from_millis(500), "added: taken up after {took:?}");
@@ -1414,7 +1414,7 @@ mod tests {
         let mut rec = SckRecorder::new(live.clone());
         let mic_name = crate::audio::list_audio_devices().default_input.expect("a microphone");
         let desktop = AudioSource { id: "desktop".into(), name: "Desktop".into(), kind: SourceKind::Desktop { exclude_app_sources: false, leave_out: Vec::new() }, in_mix: true, own_track: true };
-        let app = AudioSource { id: "app".into(), name: "No such app".into(), kind: SourceKind::App { bundle_id: "io.github.hasteclip.no-such-app".into() }, in_mix: true, own_track: true };
+        let app = AudioSource { id: "app".into(), name: "No such app".into(), kind: SourceKind::App { bundle_id: "io.github.requiem.no-such-app".into() }, in_mix: true, own_track: true };
         let mic = AudioSource { id: "mic".into(), name: "Mic".into(), kind: SourceKind::Microphone { device: mic_name }, in_mix: true, own_track: true };
         let screen = crate::list_screens().into_iter().next().expect("a screen");
         let dir = std::env::temp_dir().join(format!("hc-added-track-{}", std::process::id()));
@@ -1452,7 +1452,7 @@ mod tests {
         let durations: Vec<f64> = streams.lines().filter_map(|l| l.split(',').nth(1)?.parse().ok()).collect();
         let (shortest, longest) = durations.iter().fold((f64::MAX, 0f64), |(a, b), d| (a.min(*d), b.max(*d)));
         assert!(longest - shortest < 0.1, "{durations:?}");
-        assert!(probe("format_tags=comment").contains("hasteclip:mix=1,2"));
+        assert!(probe("format_tags=comment").contains("requiem:mix=1,2"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

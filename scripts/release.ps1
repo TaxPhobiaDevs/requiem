@@ -1,6 +1,6 @@
 # Builds the Windows release into Releases/: the app with a pinned ffmpeg and
 # OBS Studio's game capture hook next to it, packed by Velopack into an
-# installer (HasteClip-win-Setup.exe), a portable zip, and the full + delta
+# installer (Requiem-win-Setup.exe), a portable zip, and the full + delta
 # packages the installed app updates from.
 #
 # The release workflow runs this with the version semantic-release picked, and
@@ -34,12 +34,12 @@ $cargo = Get-Content Cargo.toml -Raw
 $lock = Get-Content Cargo.lock -Raw
 ($cargo -replace '(?m)^version = "[^"]*"', "version = `"$Version`"") | Set-Content Cargo.toml -NoNewline
 try {
-    cargo build --release -p hasteclip
+    cargo build --release -p requiem
 } finally {
     Set-Content Cargo.toml $cargo -NoNewline
     Set-Content Cargo.lock $lock -NoNewline
 }
-Copy-Item target\release\hasteclip.exe $stage
+Copy-Item target\release\requiem.exe $stage
 
 $zip = Join-Path $work "ffmpeg-$ffmpegVersion.zip"
 if (-not (Test-Path $zip) -or (Get-FileHash $zip -Algorithm SHA256).Hash -ne $ffmpegSha256) {
@@ -69,12 +69,12 @@ if ($env:GITHUB_TOKEN) {
 }
 
 vpk pack `
-    --packId HasteClip `
+    --packId Requiem `
     --packVersion $Version `
     --packDir $stage `
-    --mainExe hasteclip.exe `
+    --mainExe requiem.exe `
     --runtime win-x64 `
-    --packTitle HasteClip `
-    --packAuthors Kaillr `
+    --packTitle Requiem `
+    --packAuthors TaxPhobiaDevs `
     --icon crates\app\assets\icon.ico `
     --outputDir $out

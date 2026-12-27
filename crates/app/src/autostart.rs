@@ -1,4 +1,4 @@
-//! Starting HasteClip with the computer: the user's startup list on Windows
+//! Starting Requiem with the computer: the user's startup list on Windows
 //! (the registry's Run key, no admin needed), a login item (LaunchAgent) on
 //! macOS, an autostart entry on Linux. It starts in the tray (`--background`),
 //! or with its window open if Settings' Start in the tray is off: that's read
@@ -21,7 +21,7 @@ pub fn label() -> &'static str {
     }
 }
 
-/// Whether HasteClip starts with the computer now.
+/// Whether Requiem starts with the computer now.
 pub fn is_on() -> bool {
     imp::is_on()
 }
@@ -46,13 +46,13 @@ fn not_installed(exe: &std::path::Path) -> Option<&'static str> {
         return Some("only the installed app can start with the computer");
     }
     if cfg!(target_os = "macos") && (exe.starts_with("/Volumes") || exe.components().any(|c| c.as_os_str() == "AppTranslocation")) {
-        return Some("move HasteClip to Applications first");
+        return Some("move Requiem to Applications first");
     }
     None
 }
 
 /// A new install's first launch (see `RecordSettings::autostart_pending`):
-/// HasteClip starts with the computer from now on, in the tray, as a clipper
+/// Requiem starts with the computer from now on, in the tray, as a clipper
 /// only saves what happens while it runs. It's the one time the entry changes
 /// without the switch being flipped, besides uninstalling on Windows (the
 /// installer's hook, in `main`, takes it away). Not on a Linux desktop without a
@@ -155,7 +155,7 @@ mod imp {
         // KDE gives its screencast and window list to the first entry it finds
         // whose Exec is us, so this one asks for them too, like the app's own.
         let desktop = format!(
-            "[Desktop Entry]\nType=Application\nName=HasteClip\nExec=\"{}\" {}\nX-GNOME-Autostart-enabled=true\nX-KDE-Wayland-Interfaces=zkde_screencast_unstable_v1,org_kde_plasma_window_management\n",
+            "[Desktop Entry]\nType=Application\nName=Requiem\nExec=\"{}\" {}\nX-GNOME-Autostart-enabled=true\nX-KDE-Wayland-Interfaces=zkde_screencast_unstable_v1,org_kde_plasma_window_management\n",
             exe.display(),
             super::BACKGROUND
         );
@@ -173,13 +173,13 @@ mod tests {
     /// own, nor a Mac app opened from its disk image or from Downloads.
     #[test]
     fn only_the_installed_app_starts_with_the_computer() {
-        assert!(not_installed(Path::new("/home/me/hasteclip/target/release/hasteclip")).is_some());
-        assert!(not_installed(Path::new(r"C:\Users\me\AppData\Local\HasteClip\current\hasteclip.exe")).is_none());
-        assert!(not_installed(Path::new("/Applications/HasteClip.app/Contents/MacOS/hasteclip")).is_none());
-        assert!(not_installed(Path::new("/home/me/Apps/HasteClip/hasteclip")).is_none());
+        assert!(not_installed(Path::new("/home/me/requiem/target/release/requiem")).is_some());
+        assert!(not_installed(Path::new(r"C:\Users\me\AppData\Local\Requiem\current\requiem.exe")).is_none());
+        assert!(not_installed(Path::new("/Applications/Requiem.app/Contents/MacOS/requiem")).is_none());
+        assert!(not_installed(Path::new("/home/me/Apps/Requiem/requiem")).is_none());
         let mac = cfg!(target_os = "macos");
-        assert_eq!(not_installed(Path::new("/Volumes/HasteClip/HasteClip.app/Contents/MacOS/hasteclip")).is_some(), mac);
-        let downloaded = "/private/var/folders/x1/abc/T/AppTranslocation/0F1E/d/HasteClip.app/Contents/MacOS/hasteclip";
+        assert_eq!(not_installed(Path::new("/Volumes/Requiem/Requiem.app/Contents/MacOS/requiem")).is_some(), mac);
+        let downloaded = "/private/var/folders/x1/abc/T/AppTranslocation/0F1E/d/Requiem.app/Contents/MacOS/requiem";
         assert_eq!(not_installed(Path::new(downloaded)).is_some(), mac);
     }
 }

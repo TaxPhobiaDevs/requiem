@@ -101,7 +101,7 @@ struct State {
     size: Option<(u32, u32)>,
 }
 
-/// `$XDG_STATE_HOME/hasteclip/screencast` (`~/.local/state/…`).
+/// `$XDG_STATE_HOME/requiem/screencast` (`~/.local/state/…`).
 fn state_file() -> Option<PathBuf> {
     let base = std::env::var_os("XDG_STATE_HOME")
         .map(PathBuf::from)

@@ -113,7 +113,7 @@ mod platform {
     }
 
     pub(super) fn more() -> Vec<String> {
-        crate::win::system::elevated().then(|| "HasteClip runs as administrator".to_owned()).into_iter().collect()
+        crate::win::system::elevated().then(|| "Requiem runs as administrator".to_owned()).into_iter().collect()
     }
 }
 
@@ -167,7 +167,7 @@ mod platform {
         }
         // SAFETY: no arguments.
         if unsafe { libc::geteuid() } == 0 {
-            out.push("HasteClip runs as root".to_owned());
+            out.push("Requiem runs as root".to_owned());
         }
         out
     }

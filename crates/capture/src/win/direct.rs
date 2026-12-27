@@ -582,7 +582,7 @@ unsafe fn try_open_decoder(
             attrs.SetUINT32(&MF_TRANSFORM_ASYNC_UNLOCK, 1)?;
         }
         mft.ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER, manager.as_raw() as usize)?;
-        if low_latency && !reordered && std::env::var_os("HASTECLIP_SCRUB_NORMAL_DECODE").is_none_or(|v| v == "0") {
+        if low_latency && !reordered && std::env::var_os("REQUIEM_SCRUB_NORMAL_DECODE").is_none_or(|v| v == "0") {
             let set = mft.cast::<ICodecAPI>().and_then(|api| {
                 api.SetValue(&CODECAPI_AVLowLatencyMode, &windows::Win32::System::Variant::VARIANT::from(1u32))
             });

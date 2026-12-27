@@ -1196,8 +1196,8 @@ mod track_tests {
         assert_eq!(clip_tracks(&roles, &[false, false, true, true, true, false]), [0, 2, 4], "silent ones left out, the mix never");
         assert_eq!(clip_tracks(&roles, &[true, false, false, true, true, false]), [0], "no own track: the mix alone");
         assert_eq!(recording_tracks(&roles), [0, 1, 2, 3]);
-        assert_eq!(mix_tag(&[MIX, GAME, ALONE, Role::ClipRest]), "hasteclip:mix=1,3");
-        assert_eq!(mix_tag(&[MIX]), "hasteclip:mix=");
+        assert_eq!(mix_tag(&[MIX, GAME, ALONE, Role::ClipRest]), "requiem:mix=1,3");
+        assert_eq!(mix_tag(&[MIX]), "requiem:mix=");
         assert_eq!(mix_tag(&[]), "");
     }
 
