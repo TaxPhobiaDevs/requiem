@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="#fff">
+  <!-- glyph.svg redrawn for 24 px: one unit is one pixel, and the stem, the
+       crown and the open end sit on whole ones. 1 px clear for the ground's edge. -->
+  <path id="ground" fill="none" d="M1 23V12C1 5 5.5 1 12.25 1C19 1 23 5.5 23 14V23Z"/>
+  <path id="hold" d="M1 23V12C1 5 5.5 1 12.25 1C19 1 23 5.5 23 14H21C19.5 8.5 16.75 6 13 6C8.75 6 6 8.5 6 13V23Z"/>
+  <circle id="moment" cx="14.5" cy="18.75" r="4.3"/>
+</svg>

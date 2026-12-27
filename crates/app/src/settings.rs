@@ -1939,7 +1939,7 @@ pub struct SaveSound {
 
 impl Default for SaveSound {
     fn default() -> Self {
-        Self { enabled: true, sound: "horse".into(), volume: 0.5, custom: Vec::new(), recorded: true }
+        Self { enabled: true, sound: "chime".into(), volume: 0.5, custom: Vec::new(), recorded: true }
     }
 }
 
@@ -3362,7 +3362,7 @@ impl RecordSettings {
         }
     }
 
-    /// A built-in sound that's gone (Silverfish) becomes the default, so the
+    /// A built-in sound that's gone (Silverfish, Horse) becomes the default, so the
     /// picker names what plays.
     fn upgrade_save_sound(&mut self) {
         let s = &self.save_sound.sound;

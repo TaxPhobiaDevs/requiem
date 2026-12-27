@@ -9,7 +9,7 @@
 //! app's sound, it's in the clips saved after it.
 
 use std::collections::HashMap;
-use std::io::{Read, Write};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -20,9 +20,8 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use crate::settings::{CustomSound, SaveSound};
 
 /// Built-in sounds: id and name.
-pub const BUILTIN: [(&str, &str); 2] = [("horse", "Horse"), ("chime", "Chime")];
+pub const BUILTIN: [(&str, &str); 1] = [("chime", "Chime")];
 
-const HORSE: &[u8] = include_bytes!("../assets/sounds/horse.ogg");
 /// Decoded sounds are stereo f32 at this rate.
 const RATE: u32 = 48_000;
 /// Longer sounds are cut off: it's a cue, not a song.
@@ -73,7 +72,7 @@ pub fn gain(volume: f32) -> f32 {
 /// Add a sound file: check it plays, then copy it into HasteClip' sounds
 /// folder so it keeps working if the original is moved.
 pub fn add_custom(from: &Path, existing: &[CustomSound]) -> Result<CustomSound, String> {
-    decode(Source::File(from)).map_err(|e| format!("Couldn't read that sound: {e}"))?;
+    decode(from).map_err(|e| format!("Couldn't read that sound: {e}"))?;
     let dir = sounds_dir().ok_or("No settings folder")?;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let stem = from.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "Sound".into());
@@ -112,22 +111,13 @@ fn sounds_dir() -> Option<PathBuf> {
     dirs::config_dir().map(|d| d.join("requiem").join("sounds"))
 }
 
-enum Source<'a> {
-    Bytes(&'a [u8]),
-    File(&'a Path),
-}
-
 fn pcm(sound: &str) -> Result<Pcm, String> {
     if let Some(p) = cache().lock().ok().and_then(|c| c.get(sound).cloned()) {
         return Ok(p);
     }
-    let pcm = Arc::new(match sound {
-        "chime" => chime(),
-        "horse" => decode(Source::Bytes(HORSE))?,
-        s => match s.strip_prefix("file:") {
-            Some(path) => decode(Source::File(Path::new(path)))?,
-            None => decode(Source::Bytes(HORSE))?, // an id from a newer or older version: the default
-        },
+    let pcm = Arc::new(match sound.strip_prefix("file:") {
+        Some(path) => decode(Path::new(path))?,
+        None => chime(), // the only built-in, and what an id from a newer or older version plays
     });
     if let Ok(mut c) = cache().lock() {
         c.insert(sound.to_owned(), pcm.clone());
@@ -136,36 +126,19 @@ fn pcm(sound: &str) -> Result<Pcm, String> {
 }
 
 /// Any audio ffmpeg reads, as stereo f32 at [`RATE`], at most [`MAX_SECONDS`].
-fn decode(src: Source) -> Result<Vec<f32>, String> {
+fn decode(file: &Path) -> Result<Vec<f32>, String> {
     let mut cmd = media::ffmpeg();
-    cmd.args(["-hide_banner", "-loglevel", "error", "-i"]);
-    match src {
-        Source::Bytes(_) => cmd.arg("pipe:0"),
-        Source::File(p) => cmd.arg(p),
-    };
+    cmd.args(["-hide_banner", "-loglevel", "error", "-i"]).arg(file);
     let mut child = cmd
         .args(["-vn", "-t", &MAX_SECONDS.to_string(), "-ac", "2", "-ar", &RATE.to_string(), "-f", "f32le", "-"])
-        .stdin(if matches!(src, Source::Bytes(_)) { Stdio::piped() } else { Stdio::null() })
+        .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
         .map_err(|e| format!("ffmpeg: {e}"))?;
-    let writer = match src {
-        Source::Bytes(b) => {
-            let mut stdin = child.stdin.take().ok_or("no ffmpeg input")?;
-            let bytes = b.to_vec();
-            Some(std::thread::spawn(move || {
-                let _ = stdin.write_all(&bytes);
-            }))
-        }
-        Source::File(_) => None,
-    };
     let mut out = Vec::new();
     child.stdout.take().ok_or("no ffmpeg output")?.read_to_end(&mut out).map_err(|e| e.to_string())?;
     let _ = child.wait();
-    if let Some(w) = writer {
-        let _ = w.join();
-    }
     if out.len() < 8 {
         return Err("no audio in it".into());
     }
@@ -245,11 +218,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn builtins_decode() {
-        let h = decode(Source::Bytes(HORSE)).unwrap();
-        let secs = h.len() as f64 / 2.0 / RATE as f64;
-        assert!((1.4..1.7).contains(&secs), "{secs}");
-        assert!(h.iter().any(|x| x.abs() > 0.05), "not silent");
-        assert!(chime().iter().all(|x| x.abs() <= 1.0));
+    fn unknown_id_plays_the_chime() {
+        let old = pcm("horse").unwrap();
+        assert_eq!(*old, chime());
+        assert!(old.iter().any(|x| x.abs() > 0.05), "not silent");
+        assert!(old.iter().all(|x| x.abs() <= 1.0));
     }
 }

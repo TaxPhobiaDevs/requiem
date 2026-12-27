@@ -12,10 +12,10 @@ use std::path::{Path, PathBuf};
 use crate::portal_shortcuts::APP_ID;
 
 const DESKTOP_FILE: &str = include_str!("../assets/io.github.kaillr.HasteClip.desktop");
-/// The glyph without the macOS plate, as on Windows, at each size of the
+/// The app icon without the room macOS leaves around it, at each size of the
 /// icon theme's (made by scripts/icons.sh). PNGs, not an SVG: KDE draws an
-/// SVG icon with Qt, which ignores paint-order (the glyph's keyline covered
-/// it), and the bigger sizes' soft shadow is a blur no SVG icon can count on.
+/// SVG icon with Qt, scaled from one drawing, and the small sizes have their
+/// own, on the pixels.
 const ICONS: [(u32, &[u8]); 10] = [
     (16, include_bytes!("../assets/glyph-icon/16.png")),
     (22, include_bytes!("../assets/glyph-icon/22.png")),

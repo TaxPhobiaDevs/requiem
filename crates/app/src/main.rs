@@ -515,14 +515,14 @@ pub(crate) fn quit_now() {
 
 /// The app icon (`assets/icon-mac.svg` rendered to PNG), shown in the Dock and taskbar
 /// while running. Release bundles use `assets/hasteclip.icns` instead. On
-/// Windows and Linux, where app icons aren't drawn on a plate, the glyph
-/// without the macOS one: with the plate, it looked small.
+/// Windows and Linux, where icons fill their square, one without the room
+/// macOS leaves around the plate: with it, it looked small.
 pub(crate) fn app_icon() -> egui::IconData {
     // Linux: the icon the desktop has for the app (scripts/icons.sh).
     #[cfg(not(any(windows, target_os = "macos")))]
     let png = include_bytes!("../assets/glyph-icon/256.png");
     // Windows: as the .exe's icon has it at the sizes a window's icon is
-    // shown (the taskbar's, 24-48 px): the glyph with its keyline.
+    // shown (the taskbar's, 24-48 px): the glyph on its own dark ground.
     #[cfg(windows)]
     let png = include_bytes!("../assets/tray/glyph-64.png");
     #[cfg(target_os = "macos")]
