@@ -32,9 +32,9 @@ const KEPT: usize = 5;
 
 pub fn dir() -> Option<PathBuf> {
     #[cfg(target_os = "macos")]
-    return dirs::home_dir().map(|h| h.join("Library").join("Logs").join("HasteClip"));
+    return dirs::home_dir().map(|h| h.join("Library").join("Logs").join("Requiem"));
     #[allow(unreachable_code)]
-    dirs::data_local_dir().map(|d| d.join("hasteclip").join("logs"))
+    dirs::data_local_dir().map(|d| d.join("requiem").join("logs"))
 }
 
 /// The file of the session `back` sessions ago (0: this one).

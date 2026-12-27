@@ -168,7 +168,7 @@ fn run(url: &str, width: u32, height: u32, css: &str, out: &AtomicIsize, stop: &
 /// WebView2's environment, its data (cookies, a page's storage) kept with
 /// the app's (`%LOCALAPPDATA%\HasteClip\Browser`), not beside it.
 fn environment() -> Result<ICoreWebView2Environment> {
-    let data = std::env::var_os("LOCALAPPDATA").map(|d| std::path::PathBuf::from(d).join("HasteClip").join("Browser")).context("no local app data folder")?;
+    let data = std::env::var_os("LOCALAPPDATA").map(|d| std::path::PathBuf::from(d).join("requiem").join("Browser")).context("no local app data folder")?;
     let _ = std::fs::create_dir_all(&data);
     let data = HSTRING::from(data.as_os_str());
     let options = CoreWebView2EnvironmentOptions::default();

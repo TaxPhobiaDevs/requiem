@@ -47,7 +47,7 @@ mod imp {
     use std::process::Command;
 
     /// The task's name, in the Task Scheduler's library.
-    const TASK: &str = "HasteClip (administrator)";
+    const TASK: &str = "Requiem (administrator)";
     /// No console window for `schtasks`.
     const NO_WINDOW: u32 = 0x0800_0000;
     /// How long a start passed on to the task may still say to start in
@@ -66,7 +66,7 @@ mod imp {
         if on {
             let exe = std::env::current_exe().map_err(|e| format!("can't find HasteClip's program: {e}"))?;
             let xml = task_xml(&exe);
-            let file = std::env::temp_dir().join(format!("hasteclip-admin-task-{}.xml", std::process::id()));
+            let file = std::env::temp_dir().join(format!("requiem-admin-task-{}.xml", std::process::id()));
             // Windows' Task Scheduler reads its XML as UTF-16.
             let mut bytes = vec![0xFF, 0xFE];
             bytes.extend(xml.encode_utf16().flat_map(u16::to_le_bytes));
@@ -125,7 +125,7 @@ mod imp {
     }
 
     fn background_marker() -> PathBuf {
-        std::env::temp_dir().join("hasteclip-admin-start-in-tray")
+        std::env::temp_dir().join("requiem-admin-start-in-tray")
     }
 
     /// The task: HasteClip, as this user, with the highest rights, when

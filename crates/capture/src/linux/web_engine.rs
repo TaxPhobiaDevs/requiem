@@ -55,7 +55,7 @@ pub(crate) fn data_dir() -> Option<PathBuf> {
 
 /// The folder engines are unpacked in.
 fn root() -> Option<PathBuf> {
-    Some(data_dir()?.join("hasteclip").join("web-engine"))
+    Some(data_dir()?.join("requiem").join("web-engine"))
 }
 
 /// The engine's folder, if it's here.

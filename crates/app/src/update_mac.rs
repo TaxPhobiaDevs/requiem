@@ -144,7 +144,7 @@ fn staging(app: &Path) -> Option<PathBuf> {
     if let Some(cache) = dirs::cache_dir()
         && disk(&cache).is_some_and(|d| disk(app) == Some(d))
     {
-        return Some(cache.join("hasteclip").join("update"));
+        return Some(cache.join("requiem").join("update"));
     }
     Some(app.parent()?.join(".hasteclip-update"))
 }

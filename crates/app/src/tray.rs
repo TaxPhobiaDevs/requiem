@@ -495,7 +495,7 @@ pub fn claim() -> Option<Option<std::net::TcpListener>> {
 
 /// Where the first one listens. Fixed, so a later one knows where to knock
 /// (nothing special).
-const PORT: u16 = 52131;
+const PORT: u16 = 52141;
 
 /// Another HasteClip runs (or something else has its port): asked before
 /// [`claim`], which may then show that one and exit.

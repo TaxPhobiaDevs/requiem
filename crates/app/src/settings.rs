@@ -2228,11 +2228,11 @@ pub fn default_output_dir() -> PathBuf {
     dirs::video_dir()
         .or_else(dirs::home_dir)
         .unwrap_or_else(|| PathBuf::from("."))
-        .join("hasteclip")
+        .join("requiem")
 }
 
 fn settings_path() -> Option<PathBuf> {
-    dirs::config_dir().map(|d| d.join("hasteclip").join("settings.json"))
+    dirs::config_dir().map(|d| d.join("requiem").join("settings.json"))
 }
 
 /// Dev aid: `HASTECLIP_SETTINGS=<file>` loads the settings from that file

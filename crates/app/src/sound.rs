@@ -109,7 +109,7 @@ pub fn id_of(sound: &CustomSound) -> String {
 }
 
 fn sounds_dir() -> Option<PathBuf> {
-    dirs::config_dir().map(|d| d.join("hasteclip").join("sounds"))
+    dirs::config_dir().map(|d| d.join("requiem").join("sounds"))
 }
 
 enum Source<'a> {

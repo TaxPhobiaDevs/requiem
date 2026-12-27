@@ -83,7 +83,7 @@ mod imp {
     use windows::core::HSTRING;
 
     const KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
-    const NAME: &str = "HasteClip";
+    const NAME: &str = "Requiem";
 
     pub fn is_on() -> bool {
         let (key, name) = (HSTRING::from(KEY), HSTRING::from(NAME));
@@ -109,7 +109,7 @@ mod imp {
 #[cfg(target_os = "macos")]
 mod imp {
     fn plist() -> Option<std::path::PathBuf> {
-        Some(dirs::home_dir()?.join("Library").join("LaunchAgents").join("com.hasteclip.app.plist"))
+        Some(dirs::home_dir()?.join("Library").join("LaunchAgents").join("com.requiem.app.plist"))
     }
 
     pub fn is_on() -> bool {
@@ -137,7 +137,7 @@ mod imp {
 #[cfg(not(any(windows, target_os = "macos")))]
 mod imp {
     fn entry() -> Option<std::path::PathBuf> {
-        Some(dirs::config_dir()?.join("autostart").join("hasteclip.desktop"))
+        Some(dirs::config_dir()?.join("autostart").join("requiem.desktop"))
     }
 
     pub fn is_on() -> bool {
