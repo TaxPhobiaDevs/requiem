@@ -29,10 +29,9 @@
 //! Everything is timestamped on CLOCK_MONOTONIC, the clock PipeWire uses: the
 //! first video frame is t=0.
 //!
-//! Recording games and apps by their windows isn't offered: Wayland doesn't
-//! let an app see which window is in front, or capture one without asking.
+//! Window capture follows KWin, wlroots or X11 (including XWayland).
 
-mod apps;
+pub(crate) mod apps;
 pub mod audio;
 mod blend;
 mod camera;
@@ -227,7 +226,7 @@ pub(crate) fn shutdown() {
     screen::shutdown();
 }
 
-/// Whether games and apps can be recorded (KDE Plasma, so far).
+/// Whether games and apps can be recorded here.
 pub(crate) fn app_capture() -> bool {
     apps::available()
 }

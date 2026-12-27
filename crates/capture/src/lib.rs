@@ -43,6 +43,7 @@ pub mod layers;
 pub mod logging;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 mod rates;
+pub mod running;
 pub mod preview;
 pub mod webcam;
 pub mod sources;
@@ -1074,13 +1075,14 @@ pub fn foreground_exe() -> Option<String> {
 
 /// Whether the app in focus keeps HasteClip's shortcuts from it: on Windows,
 /// one that runs as administrator while HasteClip doesn't. Elsewhere, never.
-pub fn front_keeps_keys() -> bool {
+pub fn front_keeps_keys(pid: u32) -> bool {
     #[cfg(target_os = "windows")]
     {
-        win::front_above_us()
+        win::front_above_us(pid)
     }
     #[cfg(not(target_os = "windows"))]
     {
+        let _ = pid;
         false
     }
 }
@@ -1110,13 +1112,6 @@ pub fn foreground_app_path() -> Option<(String, PathBuf)> {
     {
         None
     }
-}
-
-/// The file name of a running app's bundle (`World of Warcraft.app`), by
-/// its id (bundle id, or executable for an app without one).
-#[cfg(target_os = "macos")]
-pub fn app_file_name(id: &str) -> Option<String> {
-    mac::windows::bundle_file_name(id)
 }
 
 /// Whether [`list_screens`] lists the actual screens, to pick from in the

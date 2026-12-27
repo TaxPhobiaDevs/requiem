@@ -80,7 +80,7 @@ pub fn stop_all_and_wait(timeout: Duration) {
 #[derive(Clone)]
 pub struct QuickSave {
     tx: Sender<Cmd>,
-    /// What's in focus, for the folder the clip goes in.
+    /// The active game, for the folder the clip goes in.
     games: crate::games::Tracker,
     /// While the replay buffer runs: how to save.
     armed: Arc<Mutex<Option<Armed>>>,
@@ -139,11 +139,11 @@ impl QuickSave {
         }
     }
 
-    /// Take a screenshot now, into the folder of the game in focus. Whether
+    /// Take a screenshot now, into the active game's folder. Whether
     /// it was asked for.
     pub fn screenshot(&self) -> bool {
         let Some(a) = self.shot.lock().ok().and_then(|a| a.clone()) else { return false };
-        let game = self.games.focused().map(|(_, g)| g.name);
+        let game = self.games.active().map(|g| g.game.name);
         let dir = crate::games::folder_for(&a.library, a.folder_per_game, &a.game_folders, game.as_deref());
         if self.tx.send(Cmd::Screenshot(dir, a.video, a.options)).is_err() {
             return false;
@@ -166,8 +166,8 @@ impl QuickSave {
             self.mark(true);
             return false;
         };
-        let dir = crate::games::folder_for(&a.library, a.folder_per_game, &a.game_folders, self.games.clip_game().as_deref());
-        if self.tx.send(Cmd::SaveClip(dir, self.games.clip_details(), secs)).is_err() {
+        let dir = crate::games::folder_for(&a.library, a.folder_per_game, &a.game_folders, self.games.clip_game(secs).as_deref());
+        if self.tx.send(Cmd::SaveClip(dir, self.games.clip_details(secs), secs)).is_err() {
             return false;
         }
         crate::sound::play_saved(&a.sound);

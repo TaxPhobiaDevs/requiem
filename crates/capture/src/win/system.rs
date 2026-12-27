@@ -27,9 +27,10 @@ use windows::Win32::System::Threading::{
     GetCurrentProcess, GetProcessTimes, OpenProcess, OpenProcessToken, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
     QueryFullProcessImageNameW,
 };
-use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
+use windows::Win32::Graphics::Dwm::{DWM_CLOAKED_SHELL, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
 use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext};
+use windows::Win32::UI::Shell::{IVirtualDesktopManager, VirtualDesktopManager};
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GW_OWNER, GWL_EXSTYLE, GetClientRect, GetWindow, GetWindowLongW, GetWindowRect, InternalGetWindowText,
     GetForegroundWindow, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, WS_EX_TOOLWINDOW,
@@ -515,6 +516,14 @@ impl ProcessTree {
 /// Processes that have an audio session on any output device — the ones that
 /// play (or have played) sound.
 pub(crate) fn audio_session_pids() -> Vec<u32> {
+    session_pids(false)
+}
+
+pub(crate) fn playing_pids() -> Vec<u32> {
+    session_pids(true)
+}
+
+fn session_pids(active_only: bool) -> Vec<u32> {
     let mut pids = Vec::new();
     let result = (|| -> windows::core::Result<()> {
         let enumerator: IMMDeviceEnumerator = unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)? };
@@ -525,6 +534,9 @@ pub(crate) fn audio_session_pids() -> Vec<u32> {
             let Ok(sessions) = (unsafe { manager.GetSessionEnumerator() }) else { continue };
             for k in 0..unsafe { sessions.GetCount()? } {
                 let Ok(session) = (unsafe { sessions.GetSession(k) }) else { continue };
+                if active_only && unsafe { session.GetState() }.ok() != Some(windows::Win32::Media::Audio::AudioSessionStateActive) {
+                    continue;
+                }
                 let Ok(session) = session.cast::<IAudioSessionControl2>() else { continue };
                 // S_OK (0) means it *is* the system sounds session.
                 if unsafe { session.IsSystemSoundsSession() }.0 == 0 {
@@ -539,7 +551,7 @@ pub(crate) fn audio_session_pids() -> Vec<u32> {
         }
         Ok(())
     })();
-    if let Err(e) = result {
+    if let Err(e) = result && !active_only {
         log::warn!("couldn't list audio sessions: {e}");
     }
     pids.sort_unstable();
@@ -603,8 +615,23 @@ const NOT_APPS: [&str; 9] = [
 /// unowned, titled, not a tool window, and not cloaked (hidden by Windows
 /// without being minimized: suspended Store apps, other virtual desktops).
 fn app_windows() -> Vec<(HWND, u32)> {
+    top_level(true)
+}
+
+fn top_level(titled: bool) -> Vec<(HWND, u32)> {
+    let mut out: Vec<(HWND, u32)> = with_cloaked().into_iter().filter(|w| w.2 == 0).map(|(hwnd, pid, _)| (hwnd, pid)).collect();
+    if titled {
+        // Read without waiting for the window's thread.
+        out.retain(|(hwnd, _)| unsafe { InternalGetWindowText(*hwnd, &mut [0u16; 2]) } > 0);
+    }
+    out
+}
+
+/// The same with the cloaked ones: each window, its process, and what
+/// cloaked it (0: nothing).
+fn with_cloaked() -> Vec<(HWND, u32, u32)> {
     unsafe extern "system" fn collect(hwnd: HWND, out: LPARAM) -> BOOL {
-        let out = unsafe { &mut *(out.0 as *mut Vec<(HWND, u32)>) };
+        let out = unsafe { &mut *(out.0 as *mut Vec<(HWND, u32, u32)>) };
         unsafe {
             let ex_style = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
             let owned = GetWindow(hwnd, GW_OWNER).is_ok_and(|o| !o.is_invalid());
@@ -612,22 +639,65 @@ fn app_windows() -> Vec<(HWND, u32)> {
             let _ = DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &mut cloaked as *mut _ as *mut _, 4);
             if IsWindowVisible(hwnd).as_bool()
                 && !owned
-                && cloaked == 0
                 && ex_style & WS_EX_TOOLWINDOW.0 == 0
-                // Has a title. Read without asking the window (which waits
-                // for it: one of ours, busy, held up the capture for as long).
-                && InternalGetWindowText(hwnd, &mut [0u16; 2]) > 0
             {
                 let mut pid = 0;
                 GetWindowThreadProcessId(hwnd, Some(&mut pid));
-                out.push((hwnd, pid));
+                out.push((hwnd, pid, cloaked));
             }
         }
         true.into()
     }
-    let mut out = Vec::new();
+    let mut out: Vec<(HWND, u32, u32)> = Vec::new();
     let _ = unsafe { EnumWindows(Some(collect), LPARAM(&mut out as *mut _ as isize)) };
     out
+}
+
+pub(crate) fn running(needs_title: fn(&str, &std::path::Path) -> bool) -> Vec<crate::running::Process> {
+    use crate::running::{Process, Window};
+    // Tells a window on another virtual desktop, still open, from a
+    // suspended Store app's: both are cloaked by the shell.
+    let desktops = std::cell::LazyCell::new(|| {
+        unsafe { CoCreateInstance::<_, IVirtualDesktopManager>(&VirtualDesktopManager, None, CLSCTX_ALL) }.ok()
+    });
+    let elsewhere = |hwnd| desktops.as_ref().is_some_and(|d| unsafe { d.IsWindowOnCurrentVirtualDesktop(hwnd) }.is_ok_and(|here| !here.as_bool()));
+    let mut main = HashMap::new();
+    for (hwnd, pid, cloaked) in with_cloaked() {
+        let mut r = RECT::default();
+        if unsafe { GetWindowRect(hwnd, &mut r) }.is_err() {
+            continue;
+        }
+        let (w, h) = (r.right - r.left, r.bottom - r.top);
+        let minimized = window_minimized(hwnd);
+        if !minimized && (w < 320 || h < 240) {
+            continue;
+        }
+        if cloaked != 0 && (cloaked != DWM_CLOAKED_SHELL || !elsewhere(hwnd)) {
+            continue;
+        }
+        let area = if minimized || cloaked != 0 { 0 } else { w as u64 * h as u64 };
+        let best = main.entry(pid).or_insert((area, hwnd));
+        if area > best.0 {
+            *best = (area, hwnd);
+        }
+    }
+    let front = foreground_window().map(window_pid);
+    processes().into_iter()
+        .filter(|p| p.pid != 0 && p.pid != std::process::id() && !NOT_APPS.iter().any(|a| a.eq_ignore_ascii_case(&p.exe)))
+        .map(|p| {
+            let mut app = Process { pid: p.pid, id: p.exe, foreground: front == Some(p.pid), ..Default::default() };
+            if let Some(&(area, hwnd)) = main.get(&p.pid) {
+                app.path = image_path(p.pid).map(Into::into).unwrap_or_default();
+                let mut title = String::new();
+                if needs_title(&app.id, &app.path) {
+                    let mut buf = [0u16; 512];
+                    let n = unsafe { InternalGetWindowText(hwnd, &mut buf) };
+                    title = String::from_utf16_lossy(&buf[..n.max(0) as usize]);
+                }
+                app.window = Some(Window { area, fullscreen: area > 0 && covers_display(hwnd), capturable: true, title });
+            }
+            app
+        }).collect()
 }
 
 /// Apps the user could add as an audio source: processes with a real window
@@ -689,12 +759,16 @@ fn apps_of(mut pids: Vec<u32>, with_own: bool) -> Vec<Device> {
 pub(crate) fn find_app_window(exe: &str) -> Option<HWND> {
     let mut exes: HashMap<u32, Option<String>> = HashMap::new();
     let mut best: Option<(bool, i64, HWND)> = None;
-    for (hwnd, pid) in app_windows() {
+    let (wanted, _) = crate::running::split(exe);
+    for (hwnd, pid) in top_level(wanted.is_none()) {
+        if wanted.is_some_and(|p| p != pid) {
+            continue;
+        }
         let matches = exes
             .entry(pid)
             .or_insert_with(|| image_path(pid).and_then(|p| Some(std::path::Path::new(&p).file_name()?.to_string_lossy().into_owned())))
             .as_deref()
-            .is_some_and(|e| e.eq_ignore_ascii_case(exe));
+            .is_some_and(|e| crate::running::matches(exe, pid, e));
         if !matches {
             continue;
         }

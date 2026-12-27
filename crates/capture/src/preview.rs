@@ -115,6 +115,13 @@ pub(crate) fn publish(generation: u64, (width, height): (u32, u32), recorded: (u
 /// the newest producer.
 #[cfg_attr(not(any(target_os = "windows", target_os = "macos", target_os = "linux")), allow(dead_code))]
 pub(crate) fn publish_frame(generation: u64, mut frame: PreviewFrame) -> Arc<PreviewFrame> {
+    // Sources identifies the recorded program by its ordinary app id.
+    if let Some(app) = &mut frame.app {
+        let (pid, name) = crate::running::split(app);
+        if pid.is_some() {
+            *app = name.to_owned();
+        }
+    }
     frame.seq = SEQ.fetch_add(1, Ordering::Relaxed) + 1;
     let frame = Arc::new(frame);
     let mut shown = SHOWN.lock().unwrap();

@@ -42,6 +42,7 @@ struct Atoms {
     active: Atom,
     state: Atom,
     hidden: Atom,
+    fullscreen: Atom,
     skip_taskbar: Atom,
     wm_pid: Atom,
     wm_name: Atom,
@@ -61,6 +62,7 @@ fn lister() -> Option<&'static Mutex<Lister>> {
                 active: atom(b"_NET_ACTIVE_WINDOW")?,
                 state: atom(b"_NET_WM_STATE")?,
                 hidden: atom(b"_NET_WM_STATE_HIDDEN")?,
+                fullscreen: atom(b"_NET_WM_STATE_FULLSCREEN")?,
                 skip_taskbar: atom(b"_NET_WM_STATE_SKIP_TASKBAR")?,
                 wm_pid: atom(b"_NET_WM_PID")?,
                 wm_name: atom(b"_NET_WM_NAME")?,
@@ -87,39 +89,45 @@ pub(crate) fn available() -> bool {
 
 /// The windows the window manager lists, as `x11win:<id>`.
 pub(crate) fn windows() -> Vec<Window> {
+    list(None)
+}
+
+pub(super) fn list(titles: Option<&std::collections::HashSet<u32>>) -> Vec<Window> {
     let Some(l) = lister() else { return Vec::new() };
     let mut l = l.lock().unwrap();
-    l.list().unwrap_or_default()
+    l.list(titles).unwrap_or_default()
 }
 
 impl Lister {
-    fn list(&mut self) -> Option<Vec<Window>> {
+    fn list(&mut self, titles: Option<&std::collections::HashSet<u32>>) -> Option<Vec<Window>> {
         let (conn, root, a) = (&self.conn, self.root, self.atoms);
         let ids: Vec<Xid> = conn.get_property(false, root, a.client_list, AtomEnum::WINDOW, 0, 4096).ok()?.reply().ok()?.value32()?.collect();
         let active = conn.get_property(false, root, a.active, AtomEnum::WINDOW, 0, 1).ok()?.reply().ok().and_then(|r| r.value32()?.next()).unwrap_or(0);
-        // Every window's state and title asked for before any answer is waited on.
+        // Cache owners before batching requests so detection only asks for
+        // titles of shared executables. The app picker wants every title.
+        let live: std::collections::HashSet<_> = ids.iter().copied().collect();
+        self.known.retain(|w, _| live.contains(w));
+        for &w in &ids {
+            if !self.known.contains_key(&w) {
+                let info = (self.pid_of(w), self.class_of(w));
+                self.known.insert(w, info);
+            }
+        }
         let asks: Vec<_> = ids
             .iter()
-            .map(|&w| (w, conn.get_property(false, w, a.state, AtomEnum::ATOM, 0, 64).ok(), conn.get_property(false, w, a.wm_name, a.utf8, 0, 256).ok()))
+            .map(|&w| {
+                let title = titles.is_none_or(|t| self.known[&w].0.is_some_and(|p| t.contains(&p)));
+                let name = title.then(|| conn.get_property(false, w, a.wm_name, a.utf8, 0, 256).ok()).flatten();
+                let size = titles.and_then(|_| conn.get_geometry(w).ok());
+                (w, conn.get_property(false, w, a.state, AtomEnum::ATOM, 0, 64).ok(), name, size)
+            })
             .collect();
-        let mut out = Vec::with_capacity(ids.len());
-        for (w, state, name) in asks {
+        let mut windows = Vec::with_capacity(ids.len());
+        for (w, state, name, size) in asks {
             let state: Vec<Atom> = state.and_then(|c| c.reply().ok()).and_then(|r| r.value32().map(Iterator::collect)).unwrap_or_default();
             let title = name.and_then(|c| c.reply().ok()).map(|r| String::from_utf8_lossy(&r.value).into_owned()).unwrap_or_default();
-            out.push((w, state, title));
-        }
-        // Gone windows forgotten; new ones' process and class looked up once.
-        self.known.retain(|w, _| ids.contains(w));
-        let mut windows = Vec::with_capacity(out.len());
-        for (w, state, title) in out {
-            let (pid, class) = match self.known.get(&w) {
-                Some(k) => k.clone(),
-                None => {
-                    let k = (self.pid_of(w), self.class_of(w));
-                    self.known.insert(w, k.clone());
-                    k
-                }
-            };
+            let (pid, class) = self.known[&w].clone();
+            let area = size.and_then(|c| c.reply().ok()).map_or(0, |g| u64::from(g.width) * u64::from(g.height));
             windows.push(Window {
                 id: format!("x11win:{w}"),
                 pid,
@@ -127,6 +135,8 @@ impl Lister {
                 app_id: class,
                 active: w == active,
                 minimized: state.contains(&self.atoms.hidden),
+                fullscreen: state.contains(&a.fullscreen),
+                area,
                 skip_taskbar: state.contains(&self.atoms.skip_taskbar),
             });
         }

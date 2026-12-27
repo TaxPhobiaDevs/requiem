@@ -862,10 +862,9 @@ struct App {
     /// Listens for "HasteClip that".
     pub(crate) voice: voice::Voice,
     pub(crate) voice_review: voice_review::Review,
-    /// The game being clipped, for Discord: its app's id, the game, and when
-    /// we last checked it's still open.
-    clipped_game: Option<(String, discord::Game, Instant)>,
-    /// What's in focus while capturing, for the folder clips go in.
+    /// The active game while capturing, for Discord.
+    clipped_game: Option<discord::Game>,
+    /// Running games and the history used to file clips.
     games: games::Tracker,
     /// Record whole sessions: when a game on the list opens and closes.
     sessions: sessions::Sessions,
@@ -1348,6 +1347,10 @@ impl App {
             let size = capture::frame_size(&key.0, key.1);
             self.frame_size = Some((key, size, Instant::now()));
         }
+        // A temporary source's aspect must not rewrite the saved scene.
+        if self.games.pick() != games::Pick::Auto {
+            return;
+        }
         let Some(frame_aspect) = self.frame_aspect() else { return };
         let screen_aspect = self.screen_picture().map(|(w, h)| w as f32 / h.max(1) as f32);
         if let Some(b) = self.settings.screen.placed.as_mut() {
@@ -1547,13 +1550,27 @@ impl App {
     }
 
     pub(crate) fn video_source(&self) -> capture::VideoSource {
-        match &self.settings.capture {
-            settings::CaptureTarget::Apps { apps, away_screen } if capture::app_capture() => capture::VideoSource::Apps {
+        // A session pick overrides just the main picture. The scene and
+        // its saved Sources settings stay intact.
+        match (self.games.video_pick(), &self.settings.capture) {
+            (games::Pick::Game(id), _) if capture::app_capture() => capture::VideoSource::Apps {
+                ids: vec![id],
+                away_when_unfocused: false,
+                hook: self.game_hook(),
+            },
+            (games::Pick::Auto, settings::CaptureTarget::Apps { apps, away_screen }) if capture::app_capture() => capture::VideoSource::Apps {
                 ids: apps.iter().map(|a| a.id.clone()).collect(),
                 away_when_unfocused: *away_screen,
                 hook: self.game_hook(),
             },
-            _ => self.display_source(&self.screens.get(self.display_at()).map(|d| d.id.clone()).unwrap_or_else(|| "0".to_owned())),
+            (pick, _) => {
+                let id = self.screens.get(self.display_at()).map_or("0", |d| d.id.as_str());
+                let mut source = self.display_source(id);
+                if pick == games::Pick::Screen && let capture::VideoSource::Screen { hook, .. } = &mut source {
+                    hook.auto = false;
+                }
+                source
+            }
         }
     }
 
@@ -2033,7 +2050,7 @@ impl App {
             self.refresh_clips();
         }
         laps.lap("library scan");
-        self.track_game();
+        self.clipped_game = if self.rec_state.idle() { None } else { self.games.active().map(|g| g.game) };
         self.tell_keys_kept();
         self.update_presence();
         laps.lap("game, discord");
@@ -2524,28 +2541,6 @@ impl App {
         ui.add(egui::Label::new(theme::text(text, 13.0, theme::W::Medium).color(p.text3)).sense(egui::Sense::hover())).on_hover_text(tip);
     }
 
-    /// Follow the game being clipped, for Discord: the last one in focus, for
-    /// as long as it's open.
-    fn track_game(&mut self) {
-        if self.rec_state.idle() {
-            self.clipped_game = None;
-            return;
-        }
-        if let Some((id, game)) = self.games.focused() {
-            self.clipped_game = Some((id, game, Instant::now()));
-        }
-        // Not in focus for a while: is it still open?
-        if let Some((id, _, checked)) = &mut self.clipped_game
-            && checked.elapsed() > Duration::from_secs(5)
-        {
-            if capture::list_windowed_apps().iter().any(|a| a.id.eq_ignore_ascii_case(id)) {
-                *checked = Instant::now();
-            } else {
-                self.clipped_game = None;
-            }
-        }
-    }
-
     /// A game that runs as administrator kept every shortcut from HasteClip
     /// while it was in front: said once HasteClip's window is looked at,
     /// with the way round (Settings' Run as administrator).
@@ -2580,14 +2575,14 @@ impl App {
         }
     }
 
-    /// Where a clip saved now goes: the folder of the game in focus longest
+    /// Where a clip saved now goes: the folder of the game active longest
     /// in it (Desktop without one), or the library itself with folders
     /// turned off.
-    fn clip_folder(&self) -> PathBuf {
-        games::folder_for(&self.settings.output_dir, self.settings.folder_per_game, &self.settings.game_folders, self.games.clip_game().as_deref())
+    fn clip_folder(&self, secs: Option<u32>) -> PathBuf {
+        games::folder_for(&self.settings.output_dir, self.settings.folder_per_game, &self.settings.game_folders, self.games.clip_game(secs).as_deref())
     }
 
-    /// Where the recording stopped now goes: as a clip, by the game in focus
+    /// Where the recording stopped now goes: as a clip, by the game active
     /// longest while it ran.
     fn recording_folder(&self) -> PathBuf {
         games::folder_for(&self.settings.output_dir, self.settings.folder_per_game, &self.settings.game_folders, self.games.recording_game().as_deref())
@@ -2596,7 +2591,7 @@ impl App {
     /// Discord shows the game being clipped while capture runs (when turned
     /// on), and nothing without a game (see `discord.rs`).
     fn update_presence(&mut self) {
-        let game = self.clipped_game.as_ref().map(|(_, g, _)| g.clone()).filter(|_| self.settings.discord_presence && !self.rec_state.idle());
+        let game = self.clipped_game.clone().filter(|_| self.settings.discord_presence && !self.rec_state.idle());
         let Some(game) = game else {
             self.presence_since = None;
             self.presence.set(None);
@@ -3334,8 +3329,8 @@ impl App {
         }
         // Its moment is taken at once; the Saved event lands it in the library.
         // Another can be saved while it's still being written.
-        let dir = self.clip_folder();
-        self.service.save_clip(dir, self.games.clip_details(), secs);
+        let dir = self.clip_folder(secs);
+        self.service.save_clip(dir, self.games.clip_details(secs), secs);
         sound::play_saved(&self.settings.save_sound);
         self.voice.saved_by_hand();
         self.clip_saving();
@@ -3355,13 +3350,13 @@ impl App {
     }
 
     /// Take a screenshot (when the shortcut's own event couldn't): into the
-    /// folder of the game in focus.
+    /// active game's folder.
     fn take_screenshot(&mut self) {
         if !capture::SCREENSHOTS {
             return;
         }
         let a = self.shot_armed();
-        let game = self.games.focused().map(|(_, g)| g.name);
+        let game = self.games.active().map(|g| g.game.name);
         let dir = games::folder_for(&a.library, a.folder_per_game, &a.game_folders, game.as_deref());
         self.service.screenshot(dir, a.video, a.options);
         sound::play_saved(&a.sound);

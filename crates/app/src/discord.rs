@@ -155,14 +155,11 @@ fn activity<'a>(status: &'a Status, icon: Option<&'a str>) -> Activity<'a> {
     Activity::new().name(name).details(details).assets(assets).timestamps(Timestamps::new().start(since)).buttons(vec![Button::new(GET.0, GET.1)])
 }
 
-/// A game Discord knows, by the app's id (`capture::foreground_exe`) and
-/// where its program is: an executable on Windows (`osu!.exe`), a bundle id
-/// on macOS, looked up by its bundle's name as Discord lists them (`world
-/// of warcraft.app`), a program's name on Linux. `None` until the list has
-/// loaded (from the cache, or from Discord in the background).
-pub fn known_game(exe: &str, path: &Path) -> Option<Game> {
+/// All games using this executable. On macOS Discord lists the bundle's
+/// file name, while capture uses its bundle identifier.
+pub(crate) fn known_games(exe: &str, path: &Path) -> Option<&'static [KnownGame]> {
     #[cfg(target_os = "macos")]
-    let exe = &capture::app_file_name(exe)?;
+    let exe = path.file_name().and_then(|s| s.to_str()).unwrap_or(exe);
     let by_exe = &games()?.by_exe;
     let found = by_exe.get(&exe.to_lowercase());
     // Linux: Discord lists hardly any programs for it (8 of 11,000), but a
@@ -171,7 +168,45 @@ pub fn known_game(exe: &str, path: &Path) -> Option<Game> {
     #[cfg(target_os = "linux")]
     let found = found.or_else(|| windows_name(exe, path).and_then(|name| by_exe.get(&name)));
     let _ = path;
-    found.map(KnownGame::game)
+    found.map(Vec::as_slice)
+}
+
+pub(crate) fn needs_title(exe: &str, path: &Path) -> bool {
+    known_games(exe, path).is_some_and(shared)
+}
+
+pub(crate) fn shared(entries: &[KnownGame]) -> bool {
+    !matches!(entries, [g] if !g.needs_title)
+}
+
+/// Prefer the full name, then Monolith's distinctive words. An equal
+/// partial match for two games doesn't identify either one. With the game,
+/// whether it's certain: the only one of its executable, or named in full.
+pub(crate) fn resolve(entries: &[KnownGame], title: &str) -> Option<(Game, bool)> {
+    if !shared(entries) {
+        return Some((entries[0].game(), true));
+    }
+    let title = title.to_lowercase();
+    let mut best = None;
+    let mut score = (false, 0);
+    for entry in entries {
+        let name = entry.name.to_lowercase();
+        let rank = if title.contains(&name) {
+            (true, name.len())
+        } else {
+            let words = name.split(|c: char| !c.is_alphanumeric())
+                .filter(|w| w.chars().count() >= 3 && !matches!(*w, "the" | "and" | "for" | "java" | "edition") && title.contains(*w))
+                .map(str::len).sum();
+            (false, words)
+        };
+        if rank > score {
+            score = rank;
+            best = Some(entry);
+        } else if rank == score && best.is_some_and(|b| b.name != entry.name) {
+            best = None;
+        }
+    }
+    best.map(|g| (g.game(), score.0))
 }
 
 /// The name a native Linux program's game would have on Windows (`osu!` is
@@ -232,18 +267,19 @@ struct Games {
     /// By executable, for this OS (to tell what's running); on Linux,
     /// Windows' too (a Wine or Proton game is its `.exe`, and see
     /// `windows_name`).
-    by_exe: HashMap<String, KnownGame>,
+    by_exe: HashMap<String, Vec<KnownGame>>,
     /// By library folder name (lowercase), whatever OS the game is for: a
     /// folder keeps its icon on a Mac for a game that only runs on Windows.
     by_name: HashMap<String, KnownGame>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
-struct KnownGame {
+pub(crate) struct KnownGame {
     name: String,
     id: String,
     /// Its picture, when the list has it.
     icon: Option<String>,
+    needs_title: bool,
 }
 
 impl KnownGame {
@@ -278,7 +314,7 @@ pub fn icon_address(icon: &str) -> Option<String> {
 }
 
 fn games_cache() -> Option<PathBuf> {
-    dirs::cache_dir().map(|d| d.join("requiem").join("discord-games-5.json"))
+    dirs::cache_dir().map(|d| d.join("requiem").join("discord-games-6.json"))
 }
 
 /// Discord's games, from our cache while it's fresh, else downloaded (and cached).
@@ -333,33 +369,17 @@ fn download_games() -> Option<Games> {
     Some(sort_games(apps))
 }
 
-/// Discord's list by executable and by folder. Games listed without their
-/// picture count too, but where one shares its executable or its name with
-/// one that has it (mostly an old entry of the same game), that one's it.
+/// Prefer entries with artwork for the same game. Keep distinct games
+/// even when they share an executable.
 fn sort_games(apps: Vec<App>) -> Games {
     let (pictured, bare): (Vec<App>, Vec<App>) = apps.into_iter().partition(|a| a.icon_hash.is_some());
-    let (mut by_exe, mut by_name) = by_exe_and_name(pictured);
-    let (exes, names) = by_exe_and_name(bare);
-    for (exe, game) in exes {
-        by_exe.entry(exe).or_insert(game);
-    }
-    for (name, game) in names {
-        by_name.entry(name).or_insert(game);
-    }
-    Games { by_exe: by_exe.into_iter().filter_map(|(exe, g)| Some((exe, g?))).collect(), by_name }
-}
-
-/// `apps` by executable (`None`: one several of them share), and by the
-/// folder their clips go in.
-fn by_exe_and_name(apps: Vec<App>) -> (HashMap<String, Option<KnownGame>>, HashMap<String, KnownGame>) {
-    // Executable names are paths (`win64/cs2.exe`, `osx64/dota2.app`); match
-    // on the file name.
-    // Some are only told apart by their arguments (`>javaw.exe`), and a few
-    // names are shared by several games (`game.exe`): those can't be matched.
-    let mut by_exe: HashMap<String, Option<KnownGame>> = HashMap::new();
+    let mut by_exe: HashMap<String, Vec<KnownGame>> = HashMap::new();
     let mut by_name: HashMap<String, KnownGame> = HashMap::new();
-    for app in apps {
-        let known = KnownGame { name: app.name, id: app.id, icon: app.icon_hash };
+    for app in pictured.into_iter().chain(bare) {
+        if app.name.trim().is_empty() {
+            continue;
+        }
+        let known = KnownGame { name: app.name, id: app.id, icon: app.icon_hash, needs_title: false };
         by_name.entry(crate::clips::folder_name(&known.name).to_lowercase()).or_insert_with(|| known.clone());
         // Discord's names for the OSes.
         let ours = match std::env::consts::OS {
@@ -369,21 +389,36 @@ fn by_exe_and_name(apps: Vec<App>) -> (HashMap<String, Option<KnownGame>>, HashM
         };
         for exe in app.executables {
             let os = exe.os == ours || (ours == "linux" && exe.os == "win32");
-            if exe.is_launcher || exe.arguments.is_some() || exe.name.starts_with('>') || !os {
+            if exe.is_launcher || !os {
                 continue;
             }
-            let file = exe.name.rsplit('/').next().unwrap_or(&exe.name).to_lowercase();
-            by_exe
-                .entry(file)
-                .and_modify(|g| {
-                    if g.as_ref().is_some_and(|g| g.id != known.id) {
-                        *g = None;
-                    }
-                })
-                .or_insert_with(|| Some(known.clone()));
+            let file = exe.name.rsplit(['/', '\\']).next().unwrap_or_default().trim_start_matches(['>', ' ']).to_lowercase();
+            if file.is_empty() {
+                continue;
+            }
+            let needs_title = exe.arguments.as_ref().is_some_and(|s| !s.is_empty()) || exe.name.contains('>')
+                || matches!(file.as_str(), "javaw.exe" | "java.exe" | "game.exe" | "launcher.exe" | "unity.exe" | "ue4game.exe" | "unrealgame.exe");
+            let entries = by_exe.entry(file).or_default();
+            match entries.iter_mut().find(|g| g.name.eq_ignore_ascii_case(&known.name)) {
+                Some(same) => same.needs_title &= needs_title,
+                None => entries.push(KnownGame { needs_title, ..known.clone() }),
+            }
         }
     }
-    (by_exe, by_name)
+    // The only one with artwork (they come first) is the game: the others
+    // are mostly old entries of it.
+    for entries in by_exe.values_mut() {
+        if entries[0].icon.is_some() && !entries[0].needs_title && entries[1..].iter().all(|g| g.icon.is_none()) {
+            entries.truncate(1);
+        }
+    }
+    Games { by_exe, by_name }
+}
+
+/// Games sharing one executable, for the tests of detection.
+#[cfg(test)]
+pub(crate) fn sharing(names: &[&str]) -> Vec<KnownGame> {
+    names.iter().map(|n| KnownGame { name: (*n).into(), id: (*n).into(), icon: None, needs_title: true }).collect()
 }
 
 #[cfg(test)]
@@ -424,15 +459,36 @@ mod tests {
             app("5", "Minecraft", Some("def"), "two.exe"),
             app("6", "This", None, "game.exe"),
             app("7", "That", None, "game.exe"),
+            app("8", "Same", None, "same.exe"),
+            app("9", "Same", None, "same.exe"),
         ]);
         let icon = |g: &KnownGame| g.game().icon.unwrap();
-        assert_eq!(icon(&games.by_exe["fortniteclient-win64-shipping.exe"]), "https://discord.com/api/v9/applications/1/rpc");
+        assert_eq!(icon(&games.by_exe["fortniteclient-win64-shipping.exe"][0]), "https://discord.com/api/v9/applications/1/rpc");
         assert_eq!(games.by_name["fortnite"].name, "Fortnite");
-        assert_eq!(icon(&games.by_exe["wow.exe"]), "https://cdn.discordapp.com/app-icons/3/abc.png?size=512", "the one with its picture");
+        assert_eq!(icon(&games.by_exe["wow.exe"][0]), "https://cdn.discordapp.com/app-icons/3/abc.png?size=512", "the one with its picture");
+        assert!(!shared(&games.by_exe["wow.exe"]), "known without its title");
+        assert!(!shared(&games.by_exe["same.exe"]), "one game listed twice");
         assert_eq!(games.by_name["minecraft"].id, "5");
-        assert!(!games.by_exe.contains_key("game.exe"), "shared");
+        assert_eq!(games.by_exe["game.exe"].len(), 2);
         // One with its address already isn't asked about.
         assert_eq!(icon_address("https://cdn.discordapp.com/app-icons/3/abc.png?size=512").as_deref(), Some("https://cdn.discordapp.com/app-icons/3/abc.png?size=512"));
+    }
+
+    #[test]
+    fn shared_java() {
+        use super::*;
+        let games = sort_games(["Spiral Knights", "Minecraft"].into_iter().map(|name| App {
+            id: name.into(), name: name.into(), icon_hash: None,
+            executables: ["darwin", "win32"].map(|os| Exe {
+                name: ">javaw.exe".into(), os: os.into(), is_launcher: false, arguments: Some(name.into()),
+            }).into(),
+        }).collect());
+        let java = &games.by_exe["javaw.exe"];
+        let named = |title: &str| resolve(java, title).map(|(g, full)| (g.name, full));
+        assert_eq!(named("MINECRAFT 1.21"), Some(("Minecraft".into(), true)));
+        assert_eq!(named("Spiral"), Some(("Spiral Knights".into(), false)));
+        assert_eq!(resolve(java, "Java Control Panel"), None);
+        assert_eq!(resolve(java, ""), None);
     }
 
     /// Downloads Discord's real list: `cargo test -p hasteclip discord -- --ignored`.
@@ -440,9 +496,12 @@ mod tests {
     #[ignore = "network"]
     fn finds_games_by_executable() {
         let games = super::download_games().expect("download and parse Discord's games");
-        assert_eq!(games.by_exe["osu!.exe"].name, "osu!");
-        assert_eq!(games.by_exe["cs2.exe"].name, "Counter-Strike 2");
-        assert!(!games.by_exe.contains_key("game.exe"), "names shared by several games are dropped");
+        #[cfg(any(target_os = "windows", target_os = "linux"))]
+        {
+            assert_eq!(games.by_exe["osu!.exe"][0].name, "osu!");
+            assert_eq!(games.by_exe["cs2.exe"][0].name, "Counter-Strike 2");
+            assert!(games.by_exe["game.exe"].len() > 1);
+        }
         assert_eq!(games.by_name["counter-strike 2"].name, "Counter-Strike 2");
         // Its picture, whether the list has it or it's asked for.
         let fortnite = games.by_name["fortnite"].game().icon.unwrap();
@@ -451,7 +510,7 @@ mod tests {
         #[cfg(target_os = "linux")]
         {
             let name = super::windows_name("osu!", std::path::Path::new("/tmp/.mount_osu.ApgBOjon/usr/bin/osu!")).unwrap();
-            assert_eq!(games.by_exe[&name].name, "osu!");
+            assert_eq!(games.by_exe[&name][0].name, "osu!");
         }
     }
 }

@@ -1,21 +1,13 @@
-//! Which game is being clipped, for the folder a clip goes in.
+//! The games thread checks running programs once a second, even while the
+//! app draws no frames. Discord identifies games by executable and, for
+//! shared programs, window title. Store folders and listed apps fill gaps.
 //!
-//! The app in focus is a game when Discord's list of games knows its
-//! executable (it has the best names and icons), when it's installed where game
-//! stores put games (`…/steamapps/common/<game>/`, Epic, GOG, Xbox — works
-//! offline, and for games Discord doesn't list), or when it's on the games
-//! and apps list. Anything else in focus (Explorer, a browser, Discord) is the
-//! desktop.
-//!
-//! While capture runs, a thread notes once a second what's in focus — on its
-//! own, as the app may draw no frames while a game covers it. A clip is of
-//! what was in focus longest in it: a replay clip's window, a recording's
-//! whole length. So clipping a browser with a game open in the background
-//! files the clip under Desktop, not the game.
-//!
-//! With "Record whole sessions" on, it also looks every couple of seconds
-//! whether a game on the list is open (see `sessions.rs`), and keeps the
-//! moments marked during a recording (Save clip, while recording).
+//! The last game played stays active behind a browser or the desktop until
+//! it closes. A session pick can override it. Clips and recordings go under
+//! the game active longest during each, or Desktop without a game. Whole
+//! sessions still follow open windows on the person's list (sessions.rs).
+
+mod detection;
 
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -24,8 +16,7 @@ use std::time::Duration;
 
 use crate::discord::Game;
 
-/// What's being captured, as the focus history needs it: clipping and
-/// recording can run at once (streaming needs nothing of it).
+/// Clipping and recording can run at once, each with its own history.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Capturing {
     /// Clipping: clips are of the last this many seconds.
@@ -33,19 +24,32 @@ pub struct Capturing {
     pub record: bool,
 }
 
+/// The top bar choice for this session only.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Pick {
+    #[default]
+    Auto,
+    Game(String),
+    Screen,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct OpenGame {
+    /// Pass this back to Pick::Game. Shared programs include the process id.
+    pub id: String,
+    pub game: Game,
+}
+
 #[derive(Default)]
 struct State {
+    selection: detection::Selection,
     capturing: Capturing,
     /// The games and apps list: (id, name).
     apps: Vec<(String, String)>,
-    /// The replay buffer: what was in focus each second, newest last (`None`:
-    /// the desktop, or any app that isn't a game).
+    /// Active game each second, newest last. None means Desktop.
     recent: VecDeque<Option<String>>,
-    /// A recording: seconds in focus, per game (`None`: the desktop).
+    /// A recording: seconds active per game.
     totals: HashMap<Option<String>, u32>,
-    /// Games by where their app is installed, so the stores' files are read
-    /// once per app.
-    by_path: HashMap<PathBuf, Option<String>>,
     /// When the recording started.
     started: Option<std::time::Instant>,
     /// A recording: the moments marked in it.
@@ -74,7 +78,7 @@ pub struct Details {
     pub marks: Vec<Duration>,
 }
 
-/// Notes what's in focus while capture runs.
+/// The games thread's latest snapshot and capture history.
 #[derive(Clone)]
 pub struct Tracker {
     state: Arc<Mutex<State>>,
@@ -90,12 +94,13 @@ impl Tracker {
         std::thread::Builder::new()
             .name("games".into())
             .spawn(move || {
-                for tick in 0u64.. {
-                    std::thread::sleep(Duration::from_secs(1));
-                    sample(&t);
-                    if tick % 2 == 0 {
-                        look(&t);
-                    }
+                let mut detector = detection::Detector::default();
+                loop {
+                    let start = std::time::Instant::now();
+                    let apps = t.state.lock().unwrap().apps.clone();
+                    let poll = detector.poll(&apps);
+                    sample(&t, poll);
+                    std::thread::sleep(Duration::from_secs(1).saturating_sub(start.elapsed()));
                 }
             })
             .expect("spawn games thread");
@@ -123,17 +128,47 @@ impl Tracker {
         }
     }
 
-    /// The game a replay clip saved now is of: the one in focus longest in the
-    /// buffer's window. `None`: the desktop.
-    pub fn clip_game(&self) -> Option<String> {
+    pub fn active(&self) -> Option<OpenGame> {
+        self.state.lock().unwrap().selection.active.clone()
+    }
+
+    pub fn open_games(&self) -> Vec<OpenGame> {
+        self.state.lock().unwrap().selection.open.clone()
+    }
+
+    pub fn pick(&self) -> Pick {
+        self.state.lock().unwrap().selection.pick.clone()
+    }
+
+    /// Process-only detection can find games the desktop can't show us.
+    pub fn can_capture_game(&self, id: &str) -> bool {
+        self.state.lock().unwrap().selection.windows.contains_key(id)
+    }
+
+    /// Aim manual capture at the process that owns the game's window.
+    pub fn video_pick(&self) -> Pick {
+        let s = self.state.lock().unwrap();
+        let selection = &s.selection;
+        if let Pick::Game(id) = &selection.pick
+            && let Some(&pid) = selection.windows.get(id)
+        {
+            return Pick::Game(capture::running::instance(pid, id));
+        }
+        selection.pick.clone()
+    }
+
+    pub fn set_pick(&self, pick: Pick) {
+        self.state.lock().unwrap().selection.select(pick, "automatic selection resumed");
+    }
+
+    /// The game active longest during the requested part of the buffer.
+    pub fn clip_game(&self, secs: Option<u32>) -> Option<String> {
         let s = self.state.lock().unwrap();
         if s.recent.is_empty() {
-            // Saved right as the buffer started: what's in focus now.
-            drop(s);
-            return self.focused().map(|(_, g)| g.name);
+            return s.selection.active.as_ref().map(|g| g.game.name.clone());
         }
         let mut counts: HashMap<&Option<String>, u32> = HashMap::new();
-        for g in &s.recent {
+        for g in s.recent.iter().rev().take(secs.map_or(usize::MAX, |n| n as usize)) {
             *counts.entry(g).or_default() += 1;
         }
         longest(counts.into_iter().map(|(g, n)| (g.clone(), n)))
@@ -141,8 +176,9 @@ impl Tracker {
 
     /// What happened in the game in a replay clip saved now ("3 kills on
     /// Mirage", and when each kill was), if the game reports it.
-    pub fn clip_details(&self) -> Details {
-        let Some(secs) = self.state.lock().unwrap().capturing.buffer else { return Details::default() };
+    pub fn clip_details(&self, requested: Option<u32>) -> Details {
+        let Some(buffer) = self.state.lock().unwrap().capturing.buffer else { return Details::default() };
+        let secs = requested.unwrap_or(buffer).min(buffer);
         let now = std::time::Instant::now();
         let Some(since) = now.checked_sub(Duration::from_secs(secs.into())) else { return Details::default() };
         Details { summary: self.events.summary(since), moments: self.events.moments(since, now), marks: Vec::new() }
@@ -193,31 +229,11 @@ impl Tracker {
         Some(game)
     }
 
-    /// The app in focus now and the game it is, if it's one.
-    pub fn focused(&self) -> Option<(String, Game)> {
-        let (id, path) = capture::foreground_app_path()?;
-        let apps = self.state.lock().unwrap().apps.clone();
-        let game = identify(&id, &path, self.installed(&path), &apps)?;
-        Some((id, game))
-    }
-
-    /// [`installed_game`], read once per app.
-    fn installed(&self, path: &Path) -> Option<String> {
-        if let Some(known) = self.state.lock().unwrap().by_path.get(path) {
-            return known.clone();
-        }
-        // Outside the lock: reading the stores' files can take a moment.
-        let found = installed_game(path);
-        self.state.lock().unwrap().by_path.insert(path.to_path_buf(), found.clone());
-        found
-    }
-
-    /// The game a recording stopped now is of: the one in focus longest.
+    /// The game active longest during this recording.
     pub fn recording_game(&self) -> Option<String> {
         let s = self.state.lock().unwrap();
         if s.totals.is_empty() {
-            drop(s);
-            return self.focused().map(|(_, g)| g.name);
+            return s.selection.active.as_ref().map(|g| g.game.name.clone());
         }
         longest(s.totals.iter().map(|(g, n)| (g.clone(), *n)))
     }
@@ -229,16 +245,15 @@ fn longest(counts: impl Iterator<Item = (Option<String>, u32)>) -> Option<String
     counts.max_by(|(a, n), (b, m)| n.cmp(m).then(a.is_some().cmp(&b.is_some())).then(b.cmp(a))).and_then(|(g, _)| g)
 }
 
-/// Note what's in focus now.
-fn sample(tracker: &Tracker) {
-    keys_kept(tracker);
-    let state = &tracker.state;
-    let capturing = state.lock().unwrap().capturing;
-    if capturing.buffer.is_none() && !capturing.record {
-        return;
-    }
-    let game = tracker.focused().map(|(_, g)| g.name);
-    let mut s = state.lock().unwrap();
+fn sample(tracker: &Tracker, poll: detection::Poll) {
+    let mut s = tracker.state.lock().unwrap();
+    s.listed_open = s.watching && poll.listed;
+    keys_kept(&mut s, poll.elevated);
+    let selection = &mut s.selection;
+    selection.open = poll.open;
+    selection.windows = poll.windows;
+    selection.select(selection.pick.clone(), poll.reason);
+    let game = selection.active.as_ref().map(|g| g.game.name.clone());
     if let Some(secs) = s.capturing.buffer {
         s.recent.push_back(game.clone());
         while s.recent.len() > secs.max(1) as usize {
@@ -254,21 +269,13 @@ fn sample(tracker: &Tracker) {
 /// heard while it's there (Windows keeps a program that runs as
 /// administrator from the ones that don't), so it's said in the log and,
 /// once, to the person.
-fn keys_kept(tracker: &Tracker) {
-    let game = if capture::front_keeps_keys() {
-        // Another program run as administrator (a terminal, Task Manager)
-        // isn't where shortcuts are pressed: only games are told about.
-        tracker.focused().map(|(_, g)| g.name)
-    } else {
-        None
-    };
-    let mut s = tracker.state.lock().unwrap();
+fn keys_kept(s: &mut State, game: Option<String>) {
     if s.keeps_keys == game {
         return;
     }
     match &game {
         Some(g) => {
-            log::warn!("shortcuts: {g} runs as administrator and is in front: Windows keeps every key from HasteClip until it isn't (Run as administrator in Settings)");
+            log::warn!("shortcuts: the game in front runs as administrator: Windows keeps every key from HasteClip until it isn't (Run as administrator in Settings)");
             if !s.told_keeps_keys.contains(g) {
                 s.told_keeps_keys.push(g.clone());
                 s.keeping_keys.push(g.clone());
@@ -277,32 +284,6 @@ fn keys_kept(tracker: &Tracker) {
         None => log::info!("shortcuts: the game that runs as administrator isn't in front any more: shortcuts reach HasteClip again"),
     }
     s.keeps_keys = game;
-}
-
-/// Look whether a game on the list is open (has a window), while watching.
-fn look(tracker: &Tracker) {
-    let apps = {
-        let s = tracker.state.lock().unwrap();
-        if !s.watching {
-            return;
-        }
-        s.apps.clone()
-    };
-    let open = !apps.is_empty() && {
-        let windowed = capture::list_windowed_apps();
-        apps.iter().any(|(id, _)| windowed.iter().any(|w| w.id.eq_ignore_ascii_case(id)))
-    };
-    let mut s = tracker.state.lock().unwrap();
-    // Turned off while looking: stays off.
-    s.listed_open = open && s.watching;
-}
-
-/// The game an app is, if it's one: Discord's name for it, else its store
-/// folder's (`by_place`), else its name on the games and apps list.
-fn identify(id: &str, path: &Path, by_place: Option<String>, apps: &[(String, String)]) -> Option<Game> {
-    crate::discord::known_game(id, path)
-        .or_else(|| by_place.map(|name| Game { name, icon: None }))
-        .or_else(|| apps.iter().find(|(a, _)| a.eq_ignore_ascii_case(id)).map(|(_, name)| Game { name: name.clone(), icon: None }))
 }
 
 /// Where a clip goes: the folder of its game (`None`: Desktop) in the
@@ -377,7 +358,7 @@ mod tests {
     }
 
     #[test]
-    fn longest_in_focus() {
+    fn longest_active() {
         let g = |s: &str| Some(s.to_owned());
         assert_eq!(longest([(g("CS"), 20), (None, 40)].into_iter()), None);
         assert_eq!(longest([(g("CS"), 40), (None, 20)].into_iter()), g("CS"));

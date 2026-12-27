@@ -808,6 +808,11 @@ pub(crate) fn list_devices() -> AudioDevices {
     devices
 }
 
+pub(crate) fn playing_pids() -> Vec<u32> {
+    let Ok(g) = snapshot() else { return Vec::new() };
+    g.playback().filter_map(|(_, node)| node.pid).collect()
+}
+
 /// Programs playing sound right now (other than us), sorted by name.
 pub(crate) fn list_apps() -> Vec<Device> {
     let Ok(g) = snapshot() else { return Vec::new() };

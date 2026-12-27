@@ -74,7 +74,7 @@ pub(crate) fn take(video: &VideoSource, running: Option<&Latest>) -> Result<Pend
 fn listed_app(ids: &[String]) -> Option<String> {
     let all = windows::windows(false);
     let shows = |id: &str| windows::find_app_window(id, &all).is_some_and(|w| w.on_screen);
-    let front = windows::frontmost().and_then(|(_, front)| ids.iter().find(|a| a.eq_ignore_ascii_case(&front)).cloned()).filter(|a| shows(a));
+    let front = windows::frontmost().and_then(|(pid, front)| ids.iter().find(|a| crate::running::matches(a, pid as u32, &front)).cloned()).filter(|a| shows(a));
     front.or_else(|| ids.iter().find(|a| shows(a)).cloned())
 }
 

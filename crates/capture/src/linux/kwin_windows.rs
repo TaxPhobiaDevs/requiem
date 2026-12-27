@@ -23,6 +23,7 @@ use wayland_protocols_plasma::plasma_window_management::client::{
 /// `org_kde_plasma_window_management.state`'s flags.
 const ACTIVE: u32 = 0x1;
 const MINIMIZED: u32 = 0x2;
+const FULLSCREEN: u32 = 0x8;
 const SKIP_TASKBAR: u32 = 0x1000;
 
 /// A window, as KWin describes it.
@@ -36,6 +37,7 @@ pub(crate) struct Window {
     pub app_id: String,
     pub active: bool,
     pub minimized: bool,
+    pub fullscreen: bool,
     /// Not in the taskbar: a panel, a popup, a tooltip.
     pub skip_taskbar: bool,
     /// Where it is on the desktop, title bar and borders and all.
@@ -167,6 +169,7 @@ impl Dispatch<window::OrgKdePlasmaWindow, ()> for State {
                 let win = k.windows.entry(w.id()).or_default();
                 win.active = flags & ACTIVE != 0;
                 win.minimized = flags & MINIMIZED != 0;
+                win.fullscreen = flags & FULLSCREEN != 0;
                 win.skip_taskbar = flags & SKIP_TASKBAR != 0;
             }
             window::Event::Unmapped => {
