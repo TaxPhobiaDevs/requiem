@@ -27,9 +27,10 @@ use windows::Win32::System::Threading::{
     GetCurrentProcess, GetProcessTimes, OpenProcess, OpenProcessToken, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
     QueryFullProcessImageNameW,
 };
-use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
+use windows::Win32::Graphics::Dwm::{DWM_CLOAKED_SHELL, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
 use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext};
+use windows::Win32::UI::Shell::{IVirtualDesktopManager, VirtualDesktopManager};
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GW_OWNER, GWL_EXSTYLE, GetClientRect, GetWindow, GetWindowLongW, GetWindowRect, InternalGetWindowText,
     GetForegroundWindow, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, WS_EX_TOOLWINDOW,
@@ -618,27 +619,7 @@ fn app_windows() -> Vec<(HWND, u32)> {
 }
 
 fn top_level(titled: bool) -> Vec<(HWND, u32)> {
-    unsafe extern "system" fn collect(hwnd: HWND, out: LPARAM) -> BOOL {
-        let out = unsafe { &mut *(out.0 as *mut Vec<(HWND, u32)>) };
-        unsafe {
-            let ex_style = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
-            let owned = GetWindow(hwnd, GW_OWNER).is_ok_and(|o| !o.is_invalid());
-            let mut cloaked = 0u32;
-            let _ = DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &mut cloaked as *mut _ as *mut _, 4);
-            if IsWindowVisible(hwnd).as_bool()
-                && !owned
-                && cloaked == 0
-                && ex_style & WS_EX_TOOLWINDOW.0 == 0
-            {
-                let mut pid = 0;
-                GetWindowThreadProcessId(hwnd, Some(&mut pid));
-                out.push((hwnd, pid));
-            }
-        }
-        true.into()
-    }
-    let mut out: Vec<(HWND, u32)> = Vec::new();
-    let _ = unsafe { EnumWindows(Some(collect), LPARAM(&mut out as *mut _ as isize)) };
+    let mut out: Vec<(HWND, u32)> = with_cloaked().into_iter().filter(|w| w.2 == 0).map(|(hwnd, pid, _)| (hwnd, pid)).collect();
     if titled {
         // Read without waiting for the window's thread.
         out.retain(|(hwnd, _)| unsafe { InternalGetWindowText(*hwnd, &mut [0u16; 2]) } > 0);
@@ -646,10 +627,42 @@ fn top_level(titled: bool) -> Vec<(HWND, u32)> {
     out
 }
 
+/// The same with the cloaked ones: each window, its process, and what
+/// cloaked it (0: nothing).
+fn with_cloaked() -> Vec<(HWND, u32, u32)> {
+    unsafe extern "system" fn collect(hwnd: HWND, out: LPARAM) -> BOOL {
+        let out = unsafe { &mut *(out.0 as *mut Vec<(HWND, u32, u32)>) };
+        unsafe {
+            let ex_style = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+            let owned = GetWindow(hwnd, GW_OWNER).is_ok_and(|o| !o.is_invalid());
+            let mut cloaked = 0u32;
+            let _ = DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &mut cloaked as *mut _ as *mut _, 4);
+            if IsWindowVisible(hwnd).as_bool()
+                && !owned
+                && ex_style & WS_EX_TOOLWINDOW.0 == 0
+            {
+                let mut pid = 0;
+                GetWindowThreadProcessId(hwnd, Some(&mut pid));
+                out.push((hwnd, pid, cloaked));
+            }
+        }
+        true.into()
+    }
+    let mut out: Vec<(HWND, u32, u32)> = Vec::new();
+    let _ = unsafe { EnumWindows(Some(collect), LPARAM(&mut out as *mut _ as isize)) };
+    out
+}
+
 pub(crate) fn running(needs_title: fn(&str, &std::path::Path) -> bool) -> Vec<crate::running::Process> {
     use crate::running::{Process, Window};
+    // Tells a window on another virtual desktop, still open, from a
+    // suspended Store app's: both are cloaked by the shell.
+    let desktops = std::cell::LazyCell::new(|| {
+        unsafe { CoCreateInstance::<_, IVirtualDesktopManager>(&VirtualDesktopManager, None, CLSCTX_ALL) }.ok()
+    });
+    let elsewhere = |hwnd| desktops.as_ref().is_some_and(|d| unsafe { d.IsWindowOnCurrentVirtualDesktop(hwnd) }.is_ok_and(|here| !here.as_bool()));
     let mut main = HashMap::new();
-    for (hwnd, pid) in top_level(false) {
+    for (hwnd, pid, cloaked) in with_cloaked() {
         let mut r = RECT::default();
         if unsafe { GetWindowRect(hwnd, &mut r) }.is_err() {
             continue;
@@ -659,7 +672,10 @@ pub(crate) fn running(needs_title: fn(&str, &std::path::Path) -> bool) -> Vec<cr
         if !minimized && (w < 320 || h < 240) {
             continue;
         }
-        let area = if minimized { 0 } else { w as u64 * h as u64 };
+        if cloaked != 0 && (cloaked != DWM_CLOAKED_SHELL || !elsewhere(hwnd)) {
+            continue;
+        }
+        let area = if minimized || cloaked != 0 { 0 } else { w as u64 * h as u64 };
         let best = main.entry(pid).or_insert((area, hwnd));
         if area > best.0 {
             *best = (area, hwnd);

@@ -163,13 +163,16 @@ pub(crate) fn running(scan: &mut crate::running::Scan, needs_title: fn(&str, &st
     // A compositor may offer its window list without offering capture.
     let capture = source();
     let mut windows = Vec::new();
+    let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
+    let mut all = capture == Some(Source::X11) && !wayland;
     if capture == Some(Source::X11) {
         let titles = apps.values().filter(|p| needs_title(&p.id, &p.path)).map(|p| p.pid).collect();
         windows.extend(x11_windows::list(Some(&titles)).into_iter().map(|w| (w, true)));
     }
     if kwin_windows::following() {
+        all = true;
         windows.extend(Source::Kde.windows().into_iter().map(|w| (w, capture == Some(Source::Kde))));
-    } else if std::env::var_os("WAYLAND_DISPLAY").is_some() && let Some(states) = wlr_windows::windows() {
+    } else if wayland && let Some(states) = wlr_windows::windows() {
         // The compositor gives app ids, without pids. Reuse this pass
         // instead of reading /proc once for every window.
         let mut ids = HashMap::new();
@@ -177,6 +180,10 @@ pub(crate) fn running(scan: &mut crate::running::Scan, needs_title: fn(&str, &st
             let pid = ids.entry(app.id.to_ascii_lowercase()).or_insert(0u32);
             *pid = (*pid).max(app.pid);
         }
+        if let Some(own) = std::env::current_exe().ok().and_then(|p| Some(p.file_name()?.to_string_lossy().to_ascii_lowercase())) {
+            ids.insert(own, std::process::id());
+        }
+        all = true;
         for w in states {
             let id = w.app_id.to_ascii_lowercase();
             let pid = ids.get(&id).or_else(|| ids.get(id.rsplit('.').next()?)).copied();
@@ -184,6 +191,8 @@ pub(crate) fn running(scan: &mut crate::running::Scan, needs_title: fn(&str, &st
             windows.push((window, capture == Some(Source::Wlr)));
         }
     }
+    // A window of nobody we know may be of any program that seems without one.
+    scan.all_windows = all && windows.iter().all(|(w, _)| w.pid.is_some());
     for (w, capturable) in windows {
         let Some(app) = w.pid.and_then(|pid| apps.get_mut(&pid)) else { continue };
         app.foreground |= w.active;

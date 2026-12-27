@@ -12,6 +12,7 @@ pub struct Process {
     pub window: Option<Window>,
 }
 
+/// A program's main window, also while minimized or on another desktop.
 pub struct Window {
     pub area: u64,
     pub fullscreen: bool,
@@ -43,6 +44,8 @@ pub(crate) fn matches(id: &str, pid: u32, app: &str) -> bool {
 pub struct Scan {
     #[cfg(target_os = "linux")]
     pub(crate) wine: std::collections::HashMap<u32, PathBuf>,
+    #[cfg(target_os = "linux")]
+    pub(crate) all_windows: bool,
     #[cfg(target_os = "windows")]
     com: bool,
 }
@@ -51,6 +54,10 @@ impl Scan {
     pub fn poll(&mut self, needs_title: fn(&str, &Path) -> bool) -> Vec<Process> {
         #[cfg(target_os = "windows")]
         {
+            if !self.com {
+                crate::win::system::com_init();
+                self.com = true;
+            }
             crate::win::system::running(needs_title)
         }
         #[cfg(target_os = "macos")]
@@ -66,6 +73,18 @@ impl Scan {
             let _ = needs_title;
             Vec::new()
         }
+    }
+
+    /// Whether the last poll could tell that a program has no window. Not on
+    /// Linux where the desktop keeps some windows, or whose they are, to
+    /// itself (GNOME's native Wayland ones).
+    pub fn sees_windows(&self) -> bool {
+        #[cfg(target_os = "linux")]
+        {
+            self.all_windows
+        }
+        #[cfg(not(target_os = "linux"))]
+        true
     }
 
     /// Only needed to break a tie between open games.

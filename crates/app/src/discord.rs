@@ -180,10 +180,11 @@ pub(crate) fn shared(entries: &[KnownGame]) -> bool {
 }
 
 /// Prefer the full name, then Monolith's distinctive words. An equal
-/// partial match for two games doesn't identify either one.
-pub(crate) fn resolve(entries: &[KnownGame], title: &str) -> Option<Game> {
+/// partial match for two games doesn't identify either one. With the game,
+/// whether it's certain: the only one of its executable, or named in full.
+pub(crate) fn resolve(entries: &[KnownGame], title: &str) -> Option<(Game, bool)> {
     if !shared(entries) {
-        return Some(entries[0].game());
+        return Some((entries[0].game(), true));
     }
     let title = title.to_lowercase();
     let mut best = None;
@@ -205,7 +206,7 @@ pub(crate) fn resolve(entries: &[KnownGame], title: &str) -> Option<Game> {
             best = None;
         }
     }
-    best.map(KnownGame::game)
+    best.map(|g| (g.game(), score.0))
 }
 
 /// The name a native Linux program's game would have on Windows (`osu!` is
@@ -368,7 +369,7 @@ fn download_games() -> Option<Games> {
     Some(sort_games(apps))
 }
 
-/// Prefer entries with artwork for the same name. Keep distinct games
+/// Prefer entries with artwork for the same game. Keep distinct games
 /// even when they share an executable.
 fn sort_games(apps: Vec<App>) -> Games {
     let (pictured, bare): (Vec<App>, Vec<App>) = apps.into_iter().partition(|a| a.icon_hash.is_some());
@@ -398,12 +399,26 @@ fn sort_games(apps: Vec<App>) -> Games {
             let needs_title = exe.arguments.as_ref().is_some_and(|s| !s.is_empty()) || exe.name.contains('>')
                 || matches!(file.as_str(), "javaw.exe" | "java.exe" | "game.exe" | "launcher.exe" | "unity.exe" | "ue4game.exe" | "unrealgame.exe");
             let entries = by_exe.entry(file).or_default();
-            if !entries.iter().any(|g| g.id == known.id) {
-                entries.push(KnownGame { needs_title, ..known.clone() });
+            match entries.iter_mut().find(|g| g.name.eq_ignore_ascii_case(&known.name)) {
+                Some(same) => same.needs_title &= needs_title,
+                None => entries.push(KnownGame { needs_title, ..known.clone() }),
             }
         }
     }
+    // The only one with artwork (they come first) is the game: the others
+    // are mostly old entries of it.
+    for entries in by_exe.values_mut() {
+        if entries[0].icon.is_some() && !entries[0].needs_title && entries[1..].iter().all(|g| g.icon.is_none()) {
+            entries.truncate(1);
+        }
+    }
     Games { by_exe, by_name }
+}
+
+/// Games sharing one executable, for the tests of detection.
+#[cfg(test)]
+pub(crate) fn sharing(names: &[&str]) -> Vec<KnownGame> {
+    names.iter().map(|n| KnownGame { name: (*n).into(), id: (*n).into(), icon: None, needs_title: true }).collect()
 }
 
 #[cfg(test)]
@@ -444,11 +459,15 @@ mod tests {
             app("5", "Minecraft", Some("def"), "two.exe"),
             app("6", "This", None, "game.exe"),
             app("7", "That", None, "game.exe"),
+            app("8", "Same", None, "same.exe"),
+            app("9", "Same", None, "same.exe"),
         ]);
         let icon = |g: &KnownGame| g.game().icon.unwrap();
         assert_eq!(icon(&games.by_exe["fortniteclient-win64-shipping.exe"][0]), "https://discord.com/api/v9/applications/1/rpc");
         assert_eq!(games.by_name["fortnite"].name, "Fortnite");
         assert_eq!(icon(&games.by_exe["wow.exe"][0]), "https://cdn.discordapp.com/app-icons/3/abc.png?size=512", "the one with its picture");
+        assert!(!shared(&games.by_exe["wow.exe"]), "known without its title");
+        assert!(!shared(&games.by_exe["same.exe"]), "one game listed twice");
         assert_eq!(games.by_name["minecraft"].id, "5");
         assert_eq!(games.by_exe["game.exe"].len(), 2);
         // One with its address already isn't asked about.
@@ -465,8 +484,9 @@ mod tests {
             }).into(),
         }).collect());
         let java = &games.by_exe["javaw.exe"];
-        assert_eq!(resolve(java, "MINECRAFT 1.21").unwrap().name, "Minecraft");
-        assert_eq!(resolve(java, "Spiral").unwrap().name, "Spiral Knights");
+        let named = |title: &str| resolve(java, title).map(|(g, full)| (g.name, full));
+        assert_eq!(named("MINECRAFT 1.21"), Some(("Minecraft".into(), true)));
+        assert_eq!(named("Spiral"), Some(("Spiral Knights".into(), false)));
         assert_eq!(resolve(java, "Java Control Panel"), None);
         assert_eq!(resolve(java, ""), None);
     }
