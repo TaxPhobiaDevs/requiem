@@ -1,13 +1,13 @@
-//! "Clipping osu! with HasteClip" on your Discord profile while HasteClip
+//! "Clipping osu! with Requiem" on your Discord profile while Requiem
 //! clips or records a game (unless turned off in Settings).
 //! Nothing without a game: clipping runs all day in the
 //! tray, and "Clipping" alone on a profile for hours says nothing (and is what
 //! would make someone turn it off).
 //!
 //! Discord Rich Presence: the Discord app on this computer takes an activity
-//! from us over its local pipe. The activity belongs to the "HasteClip"
-//! application in Discord's developer portal ([`CLIENT_ID`]), whose `logo` art
-//! asset is the small badge. The game's own picture and name come from
+//! from us over its local pipe. The activity belongs to an application in
+//! Discord's developer portal ([`CLIENT_ID`]), whose `logo` art asset is the
+//! small badge. The game's own picture and name come from
 //! Discord's public list of games it detects, matched by executable. The
 //! list leaves some games' pictures out (a quarter of them since late 2026,
 //! Fortnite and Roblox among them): Discord still has those, and is asked
@@ -23,9 +23,11 @@ use discord_rich_presence::activity::{Activity, Assets, Timestamps};
 use discord_rich_presence::{DiscordIpc, DiscordIpcClient};
 use serde::{Deserialize, Serialize};
 
-/// The HasteClip application in Discord's developer portal.
-const CLIENT_ID: &str = "1556434870572679198";
-/// Its art asset with the HasteClip logo (`assets/discord-logo.png`).
+/// Requiem's application in Discord's developer portal, none yet. To add it,
+/// create one with an art asset `logo` (`assets/discord-logo.png`) and put its
+/// id here; until then nothing connects and Settings doesn't show the switch.
+pub(crate) const CLIENT_ID: Option<&str> = None;
+/// Its art asset with the Requiem logo.
 const LOGO: &str = "logo";
 /// While wanted but not connected (Discord not running yet), try again this often.
 const RETRY_EVERY: Duration = Duration::from_secs(15);
@@ -108,8 +110,10 @@ fn run(rx: mpsc::Receiver<Option<Status>>, connected: Arc<AtomicBool>) {
             connected.store(false, Ordering::Relaxed);
             continue;
         };
-        if client.is_none() {
-            let mut c = DiscordIpcClient::new(CLIENT_ID);
+        if client.is_none()
+            && let Some(id) = CLIENT_ID
+        {
+            let mut c = DiscordIpcClient::new(id);
             if c.connect().is_ok() {
                 client = Some(c);
             }
@@ -138,13 +142,13 @@ fn run(rx: mpsc::Receiver<Option<Status>>, connected: Arc<AtomicBool>) {
 fn activity<'a>(status: &'a Status, icon: Option<&'a str>) -> Activity<'a> {
     let doing = if status.streaming { "Streaming" } else if status.recording { "Recording" } else { "Clipping" };
     // As Medal does it: the activity is named after the game ("osu! with
-    // HasteClip") instead of the app, so it reads like the game itself.
+    // Requiem") instead of the app, so it reads like the game itself.
     let g = &status.game;
-    let (name, details) = (format!("{} with HasteClip", g.name), format!("{doing} {} with HasteClip", g.name));
+    let (name, details) = (format!("{} with Requiem", g.name), format!("{doing} {} with Requiem", g.name));
     let assets = match icon {
-        // The game's picture, with HasteClip as the badge in its corner.
-        Some(icon) => Assets::new().large_image(icon).large_text(g.name.as_str()).small_image(LOGO).small_text("HasteClip"),
-        None => Assets::new().large_image(LOGO).large_text("HasteClip"),
+        // The game's picture, with Requiem as the badge in its corner.
+        Some(icon) => Assets::new().large_image(icon).large_text(g.name.as_str()).small_image(LOGO).small_text("Requiem"),
+        None => Assets::new().large_image(LOGO).large_text("Requiem"),
     };
     // In seconds: Discord takes milliseconds as seconds (whatever the crate
     // says), and a start that far ahead shows a timer stuck at 0:00.
@@ -488,7 +492,7 @@ mod tests {
         assert_eq!(resolve(java, ""), None);
     }
 
-    /// Downloads Discord's real list: `cargo test -p hasteclip discord -- --ignored`.
+    /// Downloads Discord's real list: `cargo test -p requiem discord -- --ignored`.
     #[test]
     #[ignore = "network"]
     fn finds_games_by_executable() {

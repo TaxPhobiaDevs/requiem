@@ -6,22 +6,22 @@
 //! menu or Finder on Linux and macOS has nowhere to print: the log goes to
 //! a file, for someone to send when something doesn't work.
 //!
-//! - Windows: `%LOCALAPPDATA%\hasteclip\logs\hasteclip.log`
-//! - macOS: `~/Library/Logs/HasteClip/hasteclip.log` (Console shows it too)
-//! - Linux: `~/.local/share/hasteclip/logs/hasteclip.log`
+//! - Windows: `%LOCALAPPDATA%\requiem\logs\requiem.log`
+//! - macOS: `~/Library/Logs/Requiem/requiem.log` (Console shows it too)
+//! - Linux: `~/.local/share/requiem/logs/requiem.log`
 //!
-//! Each HasteClip that runs starts it afresh; the four sessions before are
-//! kept beside it, the last as `hasteclip.previous.log`, older ones as
-//! `hasteclip.previous-2.log` to `-4` (a launch that only installs an
+//! Each Requiem that runs starts it afresh; the four sessions before are
+//! kept beside it, the last as `requiem.previous.log`, older ones as
+//! `requiem.previous-2.log` to `-4` (a launch that only installs an
 //! update and starts the new version is a session too, so one wasn't
 //! enough: issue #95's previous log was one line). A launch that only shows
 //! the one running leaves the logs alone (see `main`). A development build
 //! logs to the terminal it runs in, and to the file too with
-//! `HASTECLIP_LOG` (which can also ask for more: see the guide); a
-//! development test instance (`HASTECLIP_SETTINGS` and the like) to its own
+//! `REQUIEM_LOG` (which can also ask for more: see the guide); a
+//! development test instance (`REQUIEM_SETTINGS` and the like) to its own
 //! folder, `logs/test-instance`, leaving the installed app's logs alone.
 //!
-//! Its first lines say what HasteClip it is and what it runs on, and
+//! Its first lines say what Requiem it is and what it runs on, and
 //! everything a report would ask (see [`header`]).
 
 use std::path::{Path, PathBuf};
@@ -40,14 +40,14 @@ pub fn dir() -> Option<PathBuf> {
 /// The file of the session `back` sessions ago (0: this one).
 fn file_name(back: usize) -> String {
     match back {
-        0 => "hasteclip.log".into(),
-        1 => "hasteclip.previous.log".into(),
-        n => format!("hasteclip.previous-{n}.log"),
+        0 => "requiem.log".into(),
+        1 => "requiem.previous.log".into(),
+        n => format!("requiem.previous-{n}.log"),
     }
 }
 
-/// The file this HasteClip logs to, once it does (a release build; a
-/// development build with `HASTECLIP_LOG`).
+/// The file this Requiem logs to, once it does (a release build; a
+/// development build with `REQUIEM_LOG`).
 static CURRENT: OnceLock<PathBuf> = OnceLock::new();
 
 pub fn current() -> Option<&'static Path> {
@@ -149,7 +149,7 @@ fn stderr_into(file: &std::fs::File) -> Option<std::fs::File> {
     Some(terminal)
 }
 
-/// The log's first lines: what HasteClip this is, on what, started how;
+/// The log's first lines: what Requiem this is, on what, started how;
 /// then (from another thread: some of it takes a moment) what the computer
 /// is (`capture::about`), and where the clips go and how much room's left.
 /// `background`: started with the computer, into the tray.
@@ -160,28 +160,28 @@ pub fn header(background: bool, clips: &Path) {
         v if v == release => v,
         built => format!("{release} ({built})"),
     };
-    log::info!(target: "hasteclip::system", "HasteClip {version} on {}, started {} (UTC{})", system(), now.format("%Y-%m-%d %H:%M:%S"), now.format("%:z"));
-    log::info!(target: "hasteclip::system", "{}", if background { "started with the computer, into the tray" } else { "started by hand" });
+    log::info!(target: "requiem::system", "Requiem {version} on {}, started {} (UTC{})", system(), now.format("%Y-%m-%d %H:%M:%S"), now.format("%:z"));
+    log::info!(target: "requiem::system", "{}", if background { "started with the computer, into the tray" } else { "started by hand" });
     // A development build's or test instance's switches: what's set decides
     // what's logged and what runs.
     let set: Vec<String> = std::env::vars()
-        .filter(|(k, _)| k.starts_with("HASTECLIP_") || k == "RUST_BACKTRACE" || k == "WGPU_VALIDATION")
+        .filter(|(k, _)| k.starts_with("REQUIEM_") || k == "RUST_BACKTRACE" || k == "WGPU_VALIDATION")
         .map(|(k, v)| if ["TOKEN", "KEY", "SECRET", "PASSWORD"].iter().any(|s| k.contains(s)) { format!("{k}=(hidden)") } else { format!("{k}={v}") })
         .collect();
     if !set.is_empty() {
-        log::info!(target: "hasteclip::system", "set for this run: {}", set.join(", "));
+        log::info!(target: "requiem::system", "set for this run: {}", set.join(", "));
     }
     let clips = clips.to_path_buf();
     let _ = std::thread::Builder::new().name("about".into()).spawn(move || {
         for line in capture::about::computer() {
-            log::info!(target: "hasteclip::system", "{line}");
+            log::info!(target: "requiem::system", "{line}");
         }
         let room = crate::import_apps::free_space(&clips).map_or_else(|| "room left not known".to_owned(), |free| format!("{} free", capture::logging::Bytes(free)));
-        log::info!(target: "hasteclip::system", "clips go to {} ({room})", clips.display());
+        log::info!(target: "requiem::system", "clips go to {} ({room})", clips.display());
     });
 }
 
-/// What HasteClip runs on, as the log's first line says it ("Windows 11
+/// What Requiem runs on, as the log's first line says it ("Windows 11
 /// 24H2 (build 26100.4061)").
 pub fn system() -> String {
     #[cfg(windows)]
@@ -223,11 +223,11 @@ fn linux_session() -> String {
 
 /// The cursor ten times a second, logged when it changes — shown or not,
 /// which image, which app has focus — to find out why it vanishes in some
-/// games while HasteClip runs (`HASTECLIP_LOG=cursor=debug`, or
-/// `HASTECLIP_CURSOR_LOG=1`).
+/// games while Requiem runs (`REQUIEM_LOG=cursor=debug`, or
+/// `REQUIEM_CURSOR_LOG=1`).
 #[cfg(windows)]
 pub fn log_cursor() {
-    if !log::log_enabled!(target: "hasteclip::cursor", log::Level::Debug) {
+    if !log::log_enabled!(target: "requiem::cursor", log::Level::Debug) {
         return;
     }
     std::thread::spawn(|| {
@@ -241,7 +241,7 @@ pub fn log_cursor() {
                     Some((false, image)) => format!("HIDDEN (image {image:#x})"),
                     None => "unknown".to_owned(),
                 };
-                log::debug!(target: "hasteclip::cursor", "cursor {cursor}, focus: {}", app.as_deref().unwrap_or("-"));
+                log::debug!(target: "requiem::cursor", "cursor {cursor}, focus: {}", app.as_deref().unwrap_or("-"));
                 last = Some(now);
             }
             std::thread::sleep(std::time::Duration::from_millis(100));

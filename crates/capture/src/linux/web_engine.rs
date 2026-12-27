@@ -3,11 +3,11 @@
 //! first time a page is shown. It comes from the app's releases on GitHub
 //! (the build of CEF this app speaks, [`CEF_VERSION`], stripped and packed
 //! by `scripts/release-linux.sh`), is checked against its checksum, and is
-//! unpacked with the app's data (`~/.local/share/hasteclip/web-engine/<version>`),
+//! unpacked with the app's data (`~/.local/share/requiem/web-engine/<version>`),
 //! where every version of the app on the same CEF uses it. Engines of other
 //! versions are taken out once this one's in.
 //!
-//! `HASTECLIP_WEB_ENGINE_DIR=<folder>` (`super::web_host::ENGINE_ENV`)
+//! `REQUIEM_WEB_ENGINE_DIR=<folder>` (`super::web_host::ENGINE_ENV`)
 //! uses an engine unpacked there instead.
 
 use std::io::Read;
@@ -26,7 +26,7 @@ pub(crate) const CEF_VERSION: &str = "156.0.26";
 
 /// The engine's download, as a release has it.
 pub(crate) fn asset() -> String {
-    format!("HasteClip-web-engine-linux-x64-{CEF_VERSION}.tar.xz")
+    format!("Requiem-web-engine-linux-x64-{CEF_VERSION}.tar.xz")
 }
 
 /// Where the engine stands.
@@ -130,7 +130,7 @@ fn fetch() {
     with_state(|s| *s = result.map_or_else(|e| Engine::Failed(format!("Chromium couldn't be downloaded: {e:#}")), Engine::Ready));
 }
 
-const AGENT: &str = "HasteClip";
+const AGENT: &str = "Requiem";
 
 fn fetch_into() -> Result<PathBuf> {
     let root = root().context("there's no home folder to keep it in")?;
@@ -241,7 +241,7 @@ mod tests {
         let releases = serde_json::json!([
             { "draft": true, "assets": [asset(1, &name), asset(1, &sum)] },
             { "draft": false, "assets": [asset(2, &name)] },
-            { "draft": false, "assets": [asset(3, "HasteClip-linux-x64.tar.gz"), asset(3, &name), asset(3, &sum)] },
+            { "draft": false, "assets": [asset(3, "Requiem-linux-x64.tar.gz"), asset(3, &name), asset(3, &sum)] },
             { "draft": false, "assets": [asset(4, &name), asset(4, &sum)] },
         ]);
         assert_eq!(super::pick(&releases, &name), Some((format!("https://x/3/{name}"), format!("https://x/3/{sum}"))));

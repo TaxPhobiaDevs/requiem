@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
-"""HasteClip's downloads: the numbers, graph and badge in the README.
+"""Requiem's downloads: the numbers, graph and badge of the releases.
 
   download-stats.py <folder>
 
 GitHub counts every download of every file in a release, and that's the only
-record there is: the README links straight to the releases. Most of those downloads aren't people getting HasteClip, though. On
+record there is: the releases are downloaded straight from GitHub. Most of those downloads aren't people getting Requiem, though. On
 Windows, every update check (at launch, then every half hour) fetches each
 recent release's releases.win.json, and an update fetches a .nupkg. On macOS
 and Linux, an update fetches the .zip or the tarball, after its .sha256. So
 only the files people install from are counted:
 
-  Windows  HasteClip-win-Setup.exe and HasteClip-win-Portable.zip.
-  macOS    HasteClip-mac-arm64.dmg, and the .zip's downloads beyond its
+  Windows  Requiem-win-Setup.exe and Requiem-win-Portable.zip.
+  macOS    Requiem-mac-arm64.dmg, and the .zip's downloads beyond its
            .sha256's: people who took the zip themselves.
-  Linux    HasteClip-linux-x64.tar.gz's downloads beyond its .sha256's.
+  Linux    Requiem-linux-x64.tar.gz's downloads beyond its .sha256's.
            Updates download the same tarball, but always fetch its checksum
            first. Anyone who checks the checksum by hand is taken off too, so
            it's a little low.
@@ -41,19 +41,19 @@ COLUMNS = ["date", *PLATFORMS, "windows_update_checks", "estimated"]
 # A Windows update check fetches the feed of each of this many newest
 # releases (Velopack's GithubSource).
 FEED_RELEASES = 10
-BADGE_COLOR = "3dd68c"  # HasteClip's green
+BADGE_COLOR = "3dd68c"  # green
 MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
 
 
 # What counts --------------------------------------------------------------
 
 def platform_of(name):
-    """The platform a release file installs HasteClip on, if people install from it."""
+    """The platform a release file installs Requiem on, if people install from it."""
     if name.endswith(("-Setup.exe", "-Portable.zip")):
         return "windows"
-    if name.endswith(".dmg") or name.startswith("HasteClip-mac-") and name.endswith(".zip"):
+    if name.endswith(".dmg") or name.startswith("Requiem-mac-") and name.endswith(".zip"):
         return "macos"
-    if name.startswith("HasteClip-linux-") and name.endswith(".tar.gz"):
+    if name.startswith("Requiem-linux-") and name.endswith(".tar.gz"):
         return "linux"
     return None
 
@@ -85,13 +85,13 @@ def left_out(name):
         or name == "RELEASES"
         or name.startswith("assets.") and name.endswith(".json")
         or name.endswith((".nupkg", ".sha256"))
-        or name.startswith("HasteClip-web-engine-")
+        or name.startswith("Requiem-web-engine-")
     )
 
 
 def fetch_releases():
     """Every published release: {tag: {published, files: {name: downloads}, ids: {name: id}}}."""
-    headers = {"Accept": "application/vnd.github+json", "User-Agent": "hasteclip-download-stats"}
+    headers = {"Accept": "application/vnd.github+json", "User-Agent": "requiem-download-stats"}
     if os.environ.get("GITHUB_TOKEN"):
         headers["Authorization"] = "Bearer " + os.environ["GITHUB_TOKEN"]
     releases = {}
@@ -356,7 +356,7 @@ def draw(rows, theme, now):
     split = ", ".join(f"{name} {last[p]:,}" for p, name in PLATFORMS.items())
     out = [
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" viewBox="0 0 {W} {H}" font-family="{FONT}" role="img">',
-        f"<title>HasteClip downloads: {total:,} ({split}). Updated {updated}.</title>",
+        f"<title>Requiem downloads: {total:,} ({split}). Updated {updated}.</title>",
     ]
 
     # The days before daily counts began, spread from release dates.
@@ -415,7 +415,7 @@ def draw(rows, theme, now):
 STATS_README = """\
 # Download stats
 
-The numbers behind the downloads graph and badge in [HasteClip's README](https://github.com/TaxPhobiaDevs/requiem#download-history).
+The numbers behind the downloads graph and badge of [Requiem](https://github.com/TaxPhobiaDevs/requiem).
 [`download-stats.yml`](https://github.com/TaxPhobiaDevs/requiem/blob/main/.github/workflows/download-stats.yml)
 adds each day's once a day, with [`scripts/download-stats.py`](https://github.com/TaxPhobiaDevs/requiem/blob/main/scripts/download-stats.py).
 Nothing here is edited by hand.
@@ -423,14 +423,14 @@ Nothing here is edited by hand.
 ## What counts as a download
 
 GitHub counts every download of every file in a release, and most of them aren't
-people getting HasteClip: the app's update checks and updates download files too.
+people getting Requiem: the app's update checks and updates download files too.
 Only the files people install from are counted:
 
 | System | Counted | Not counted |
 |---|---|---|
-| Windows | `HasteClip-win-Setup.exe`, `HasteClip-win-Portable.zip` | update checks (`releases.win.json`), updates (`.nupkg`) |
-| macOS | `HasteClip-mac-arm64.dmg`, and the `.zip`'s downloads beyond its `.sha256`'s | updates (the `.zip` and its `.sha256`) |
-| Linux | `HasteClip-linux-x64.tar.gz`'s downloads beyond its `.sha256`'s | updates (the same tarball, after its `.sha256`) |
+| Windows | `Requiem-win-Setup.exe`, `Requiem-win-Portable.zip` | update checks (`releases.win.json`), updates (`.nupkg`) |
+| macOS | `Requiem-mac-arm64.dmg`, and the `.zip`'s downloads beyond its `.sha256`'s | updates (the `.zip` and its `.sha256`) |
+| Linux | `Requiem-linux-x64.tar.gz`'s downloads beyond its `.sha256`'s | updates (the same tarball, after its `.sha256`) |
 
 Linux's is a little low: updates download the same tarball people do, but always
 fetch its checksum first, so the checksum's downloads are taken off. Anyone who
@@ -441,7 +441,7 @@ checks the checksum by hand is taken off too.
 - `downloads.csv`: a row a day. `windows`, `macos` and `linux` are the installs
   so far at the end of that day (today's at the last run).
   `windows_update_checks` is the update checks that day: about how many copies
-  of HasteClip are running on Windows, times how often each checks. `estimated`
+  of Requiem are running on Windows, times how often each checks. `estimated`
   is 1 where the day's numbers are spread rather than counted. That's the days
   before daily counting began, spread over the days each release was the
   newest, and any days the workflow missed.

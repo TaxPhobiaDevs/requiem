@@ -278,7 +278,7 @@ pub fn export(to: &Path, samples: &[Sample]) -> Result<usize, String> {
     Ok(index.samples.len())
 }
 
-const README: &str = "Voice samples from HasteClip, for improving the wake phrase detector.\n\
+const README: &str = "Voice samples from Requiem, for improving the wake phrase detector.\n\
 \n\
 samples/*.wav   16 kHz mono sound, only the part the person trimmed it to\n\
 samples.json    for each: label (trigger = it should save a clip, ignore = it shouldn't),\n\

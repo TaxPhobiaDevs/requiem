@@ -19,7 +19,7 @@ use std::process::Command;
 use anyhow::{Context, Result, bail};
 use sha2::{Digest, Sha256};
 
-const TARBALL: &str = "HasteClip-linux-x64.tar.gz";
+const TARBALL: &str = "Requiem-linux-x64.tar.gz";
 
 /// The installed app: the folder the binary is in, if it's one we can update
 /// (unpacked from a release, ours to write to).
@@ -31,7 +31,7 @@ pub fn install_dir() -> Option<PathBuf> {
         return None;
     }
     // A release folder has the desktop entry beside the binary.
-    if !dir.join("io.github.kaillr.HasteClip.desktop").is_file() {
+    if !dir.join("io.github.taxphobiadevs.Requiem.desktop").is_file() {
         return None;
     }
     Some(dir)
@@ -41,7 +41,7 @@ pub fn install_dir() -> Option<PathBuf> {
 /// version is unpacked) can be written: not when it's somewhere like /opt.
 pub fn writable(dir: &Path) -> bool {
     let probe = |d: &Path| {
-        let f = d.join(format!(".hasteclip-write-test-{}", std::process::id()));
+        let f = d.join(format!(".requiem-write-test-{}", std::process::id()));
         let ok = std::fs::write(&f, b"").is_ok();
         let _ = std::fs::remove_file(&f);
         ok
@@ -83,13 +83,13 @@ pub fn download(release: &Release, dir: &Path, mut progress: impl FnMut(u8)) -> 
     let _ = std::fs::remove_dir_all(&staging);
     std::fs::create_dir_all(&staging).context("can't write next to the app's folder")?;
 
-    let expected = ureq::get(&release.checksum).header("User-Agent", "HasteClip-updater").call()?.body_mut().read_to_string()?;
+    let expected = ureq::get(&release.checksum).header("User-Agent", "Requiem-updater").call()?.body_mut().read_to_string()?;
     let expected = expected.split_whitespace().next().unwrap_or_default().to_ascii_lowercase();
     if expected.len() != 64 {
         bail!("the release's checksum file is malformed");
     }
 
-    let mut response = ureq::get(&release.tarball).header("User-Agent", "HasteClip-updater").call()?;
+    let mut response = ureq::get(&release.tarball).header("User-Agent", "Requiem-updater").call()?;
     let total = response.headers().get("content-length").and_then(|v| v.to_str().ok()?.parse::<u64>().ok());
     let mut body = response.body_mut().with_config().limit(1 << 30).reader();
     let file_path = staging.join(TARBALL);
@@ -126,11 +126,11 @@ pub fn download(release: &Release, dir: &Path, mut progress: impl FnMut(u8)) -> 
         bail!("couldn't unpack the update");
     }
     let _ = std::fs::remove_file(&file_path);
-    if !partial.join("HasteClip-linux-x64").join("hasteclip").is_file() {
+    if !partial.join("Requiem-linux-x64").join("requiem").is_file() {
         bail!("the update doesn't contain the app");
     }
-    let unpacked = staging.join("HasteClip-linux-x64");
-    std::fs::rename(partial.join("HasteClip-linux-x64"), &unpacked)?;
+    let unpacked = staging.join("Requiem-linux-x64");
+    std::fs::rename(partial.join("Requiem-linux-x64"), &unpacked)?;
     let _ = std::fs::remove_dir(&partial);
     Ok(unpacked)
 }
@@ -138,8 +138,8 @@ pub fn download(release: &Release, dir: &Path, mut progress: impl FnMut(u8)) -> 
 /// An update downloaded earlier and left unpacked (the app didn't quit
 /// normally since), with its version from the folder's README.
 pub fn pending(dir: &Path) -> Option<(PathBuf, String)> {
-    let unpacked = dir.parent()?.join(".requiem-update").join("HasteClip-linux-x64");
-    if !unpacked.join("hasteclip").is_file() {
+    let unpacked = dir.parent()?.join(".requiem-update").join("Requiem-linux-x64");
+    if !unpacked.join("requiem").is_file() {
         return None;
     }
     let readme = std::fs::read_to_string(unpacked.join("README.txt")).ok()?;
@@ -175,7 +175,7 @@ pub fn apply(unpacked: &Path, dir: &Path, restart: bool) -> Result<()> {
     }
     if restart {
         // With the arguments we were started with (`--background` from autostart).
-        Command::new(dir.join("hasteclip")).args(std::env::args_os().skip(1)).spawn().context("couldn't start the new version")?;
+        Command::new(dir.join("requiem")).args(std::env::args_os().skip(1)).spawn().context("couldn't start the new version")?;
     }
     Ok(())
 }
@@ -211,17 +211,17 @@ mod tests {
     #[test]
     fn update_replaces_files_in_place() {
         let root = std::env::temp_dir().join(format!("hc-update-test-{}", std::process::id()));
-        let (old, new) = (root.join("app"), root.join(".requiem-update").join("HasteClip-linux-x64"));
+        let (old, new) = (root.join("app"), root.join(".requiem-update").join("Requiem-linux-x64"));
         std::fs::create_dir_all(old.join("lib")).unwrap();
         std::fs::create_dir_all(new.join("lib")).unwrap();
-        std::fs::write(old.join("hasteclip"), "old").unwrap();
+        std::fs::write(old.join("requiem"), "old").unwrap();
         std::fs::write(old.join("lib/a.so"), "old").unwrap();
         std::fs::write(old.join("mine.txt"), "kept").unwrap();
-        std::fs::write(new.join("hasteclip"), "new").unwrap();
+        std::fs::write(new.join("requiem"), "new").unwrap();
         std::fs::write(new.join("lib/a.so"), "new").unwrap();
         std::fs::write(new.join("lib/b.so"), "new").unwrap();
         apply(&new, &old, false).unwrap();
-        assert_eq!(std::fs::read_to_string(old.join("hasteclip")).unwrap(), "new");
+        assert_eq!(std::fs::read_to_string(old.join("requiem")).unwrap(), "new");
         assert_eq!(std::fs::read_to_string(old.join("lib/a.so")).unwrap(), "new");
         assert_eq!(std::fs::read_to_string(old.join("lib/b.so")).unwrap(), "new");
         assert_eq!(std::fs::read_to_string(old.join("mine.txt")).unwrap(), "kept");

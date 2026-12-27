@@ -80,7 +80,7 @@ inside sentences have exact phrase timings.
    `src/analyze.py` lists which near misses fire and which takes are missed.
 6. Copy `models/mlp512.onnx` into `crates/app/assets/wake/`. Set `PHRASE` in `voice.rs`
    to `Some(Phrase { words: "...", classifier: include_bytes!("../assets/wake/mlp512.onnx") })`, tune `THRESHOLD` and `NEED`, and check the app agrees.
-   `HASTECLIP_VOICE_TRACE=1 HASTECLIP_VOICE_SESSION=x.wav cargo test --release counts_a_session -- --ignored --nocapture`
+   `REQUIEM_VOICE_TRACE=1 REQUIEM_VOICE_SESSION=x.wav cargo test --release counts_a_session -- --ignored --nocapture`
    prints its per-frame probabilities.
 
 Features are computed exactly as the app computes them live (`src/feat.py`):

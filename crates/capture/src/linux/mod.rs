@@ -1033,9 +1033,9 @@ pub(super) enum VideoEncoder {
 
 impl VideoEncoder {
     fn start(width: u32, height: u32, s: &EncodeSettings, out: Sender<writer::Command>, picture: Option<&gpu_frame::GpuPicture>) -> Result<Self> {
-        // HASTECLIP_ENCODER=nvenc, vulkan or ffmpeg: only that one (or
+        // REQUIEM_ENCODER=nvenc, vulkan or ffmpeg: only that one (or
         // ffmpeg's), even where another would start, to compare.
-        let only = std::env::var("HASTECLIP_ENCODER").ok();
+        let only = std::env::var("REQUIEM_ENCODER").ok();
         let wanted = |name: &str| only.as_deref().is_none_or(|o| o == name);
         let hardware = s.encoder != crate::EncoderMode::Software;
         let gpu_picture = picture.map(|p| p as &dyn gpu_frame::Nv12Source);
@@ -1514,7 +1514,7 @@ mod tests {
     use super::*;
 
     /// A source with a track of its own added while clipping (a microphone,
-    /// `HASTECLIP_MIC`) has its track in the next clip saved, from when it
+    /// `REQUIEM_MIC`) has its track in the next clip saved, from when it
     /// was added, silent before; an app source whose app doesn't run has
     /// none, being silent all along (issue #113). The desktop's sound keeps
     /// its own: play something meanwhile, and into the mic. Needs an X
@@ -1525,7 +1525,7 @@ mod tests {
         use crate::sources::{AudioSource, SourceKind};
         let live = LiveAudio::new();
         let mut rec = LinuxRecorder::new(live.clone());
-        let mic = std::env::var("HASTECLIP_MIC").unwrap_or_else(|_| crate::audio::list_audio_devices().default_input.expect("a microphone"));
+        let mic = std::env::var("REQUIEM_MIC").unwrap_or_else(|_| crate::audio::list_audio_devices().default_input.expect("a microphone"));
         let desktop = AudioSource { id: "desktop".into(), name: "Desktop".into(), kind: SourceKind::Desktop { exclude_app_sources: false, leave_out: Vec::new() }, in_mix: true, own_track: true };
         let app = AudioSource { id: "app".into(), name: "No such app".into(), kind: SourceKind::App { bundle_id: "no-such-app".into() }, in_mix: true, own_track: true };
         let mic = AudioSource { id: "mic".into(), name: "Mic".into(), kind: SourceKind::Microphone { device: mic }, in_mix: true, own_track: true };
@@ -1557,7 +1557,7 @@ mod tests {
         let durations: Vec<f64> = streams.lines().filter_map(|l| l.split(',').nth(1)?.parse().ok()).collect();
         let (shortest, longest) = durations.iter().fold((f64::MAX, 0f64), |(a, b), d| (a.min(*d), b.max(*d)));
         assert!(longest - shortest < 0.1, "{durations:?}");
-        assert!(probe("format_tags=comment").contains("hasteclip:mix=1,2"));
+        assert!(probe("format_tags=comment").contains("requiem:mix=1,2"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1593,7 +1593,7 @@ mod tests {
     }
 
     /// Recording the main screen at 1080p60 for 5 seconds: a file with every
-    /// frame, the CPU it took (HASTECLIP_NO_GPU_CAPTURE=1 for the CPU's way),
+    /// frame, the CPU it took (REQUIEM_NO_GPU_CAPTURE=1 for the CPU's way),
     /// and a screenshot meanwhile.
     #[test]
     #[ignore = "records the screen: cargo test -p capture records_the_screen -- --ignored"]
@@ -1606,23 +1606,23 @@ mod tests {
             output_dir: dir.clone(),
             container_ext: "mp4".into(),
             fps: 60,
-            // HASTECLIP_BLEND=<looks a frame>, HASTECLIP_SOFT=1 for the soft shape.
-            blend_samples: std::env::var("HASTECLIP_BLEND").ok().and_then(|s| s.parse().ok()).unwrap_or(1),
-            blend_shape: if std::env::var_os("HASTECLIP_SOFT").is_some() { crate::BlendShape::Soft } else { crate::BlendShape::Even },
+            // REQUIEM_BLEND=<looks a frame>, REQUIEM_SOFT=1 for the soft shape.
+            blend_samples: std::env::var("REQUIEM_BLEND").ok().and_then(|s| s.parse().ok()).unwrap_or(1),
+            blend_shape: if std::env::var_os("REQUIEM_SOFT").is_some() { crate::BlendShape::Soft } else { crate::BlendShape::Even },
             video_bitrate_kbps: 8000,
             size: crate::VideoSize { short_side: Some(1080), ..Default::default() },
-            // HASTECLIP_CODEC=av1 for AV1, HASTECLIP_SOFTWARE=1 for the CPU's encoders.
-            codec: if std::env::var("HASTECLIP_CODEC").as_deref() == Ok("av1") { crate::VideoCodec::Av1 } else { crate::VideoCodec::H264 },
-            encoder: if std::env::var_os("HASTECLIP_SOFTWARE").is_some() { crate::EncoderMode::Software } else { crate::EncoderMode::Auto },
+            // REQUIEM_CODEC=av1 for AV1, REQUIEM_SOFTWARE=1 for the CPU's encoders.
+            codec: if std::env::var("REQUIEM_CODEC").as_deref() == Ok("av1") { crate::VideoCodec::Av1 } else { crate::VideoCodec::H264 },
+            encoder: if std::env::var_os("REQUIEM_SOFTWARE").is_some() { crate::EncoderMode::Software } else { crate::EncoderMode::Auto },
             replay_seconds: 5,
             video: video.clone(),
             away_screen: None,
             webcam: None,
             screen: Arc::new(Mutex::new(crate::ScreenPlacement::whole(crate::Framing::Fit))),
-            // HASTECLIP_WEBCAM=<device> draws a webcam in the corner.
+            // REQUIEM_WEBCAM=<device> draws a webcam in the corner.
             layers: Arc::new(Mutex::new(
                 std::iter::once(crate::Layer { id: 0, source: crate::LayerSource::Main })
-                    .chain(std::env::var("HASTECLIP_WEBCAM").ok().map(|device| crate::Layer {
+                    .chain(std::env::var("REQUIEM_WEBCAM").ok().map(|device| crate::Layer {
                         id: 1,
                         source: crate::LayerSource::Camera { device, format: None, placement: crate::webcam::Placement::default_for(16.0 / 9.0, 16.0 / 9.0) },
                     }))
@@ -1653,7 +1653,7 @@ mod tests {
             .unwrap();
         eprintln!("refresh: {:?} Hz (fastest {:?})", display_refresh(Some(&screen.id)), display_refresh(None));
         eprintln!("gpu: {}, {:.0}% of a core, screenshot {}x{}, file: {}", screen::gpu_frames().is_some(), used * 100.0, shot.width, shot.height, String::from_utf8_lossy(&probe.stdout).replace('\n', " "));
-        if let Some(out) = std::env::var_os("HASTECLIP_FRAME") {
+        if let Some(out) = std::env::var_os("REQUIEM_FRAME") {
             let _ = std::process::Command::new("ffmpeg").args(["-v", "error", "-y", "-sseof", "-1", "-i"]).arg(&file).args(["-frames:v", "1"]).arg(out).status();
         }
         assert!(shot.bgra.chunks_exact(4).any(|p| p[0] > 16 || p[1] > 16 || p[2] > 16), "black screenshot");
@@ -1674,9 +1674,9 @@ mod tests {
     }
 
     /// An X11 window (XWayland's, as a Proton game's) is followed and read
-    /// through XComposite: HASTECLIP_APPS_X11=1 on KDE.
+    /// through XComposite: REQUIEM_APPS_X11=1 on KDE.
     #[test]
-    #[ignore = "opens an X11 window and captures it: HASTECLIP_APPS_X11=1 cargo test -p capture records_an_x11_window -- --ignored"]
+    #[ignore = "opens an X11 window and captures it: REQUIEM_APPS_X11=1 cargo test -p capture records_an_x11_window -- --ignored"]
     fn records_an_x11_window() {
         let mut cube = std::process::Command::new("vkcube").args(["--wsi", "xcb"]).spawn().expect("vkcube");
         thread::sleep(Duration::from_millis(1500));
@@ -1698,7 +1698,7 @@ mod tests {
         let (_, seq2) = feed.get().unwrap();
         let lit = frame.data.chunks_exact(4).filter(|p| p[0] > 16 || p[1] > 16 || p[2] > 16).count();
         eprintln!("app {app:?}: {}x{}, {lit} lit pixels, pictures {seq:#x} → {seq2:#x}", frame.width, frame.height);
-        if let Some(out) = std::env::var_os("HASTECLIP_SHOT") {
+        if let Some(out) = std::env::var_os("REQUIEM_SHOT") {
             let (w, h) = (frame.width, frame.height);
             let rgb: Vec<u8> = frame.data.chunks_exact(4).flat_map(|p| [p[2], p[1], p[0]]).collect();
             std::fs::write(out, [format!("P6\n{w} {h}\n255\n").as_bytes(), &rgb].concat()).unwrap();
@@ -1731,7 +1731,7 @@ mod tests {
         let (_, seq2) = feed.get().unwrap();
         let lit = frame.data.chunks_exact(4).filter(|p| p[0] > 16 || p[1] > 16 || p[2] > 16).count();
         eprintln!("app {app:?}: {}x{}, {lit} lit pixels, pictures {seq:#x} → {seq2:#x}", frame.width, frame.height);
-        if let Some(out) = std::env::var_os("HASTECLIP_SHOT") {
+        if let Some(out) = std::env::var_os("REQUIEM_SHOT") {
             let (w, h) = (frame.width, frame.height);
             let rgb: Vec<u8> = frame.data.chunks_exact(4).flat_map(|p| [p[2], p[1], p[0]]).collect();
             std::fs::write(out, [format!("P6\n{w} {h}\n255\n").as_bytes(), &rgb].concat()).unwrap();
@@ -1754,7 +1754,7 @@ mod tests {
         assert_eq!(img.bgra.len(), (img.width * img.height * 4) as usize);
         assert!(img.bgra.chunks_exact(4).all(|p| p[3] == 255));
         assert!(img.bgra.chunks_exact(4).any(|p| p[0] > 16 || p[1] > 16 || p[2] > 16), "all black");
-        if let Some(out) = std::env::var_os("HASTECLIP_SHOT") {
+        if let Some(out) = std::env::var_os("REQUIEM_SHOT") {
             let (w, h) = (img.width, img.height);
             let rgb: Vec<u8> = img.bgra.chunks_exact(4).flat_map(|p| [p[2], p[1], p[0]]).collect();
             let header = format!("P6\n{w} {h}\n255\n");

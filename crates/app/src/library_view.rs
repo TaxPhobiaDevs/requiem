@@ -1147,7 +1147,7 @@ impl App {
                 });
             }
             if !paths.iter().any(|p| clips::is_image(p))
-                && Item::new(format!("Export {n} clips…")).icon(icon::PACKAGE).tip("To a file with their originals, markers and collections, to import into HasteClip on another computer").show(ui).clicked()
+                && Item::new(format!("Export {n} clips…")).icon(icon::PACKAGE).tip("To a file with their originals, markers and collections, to import into Requiem on another computer").show(ui).clicked()
             {
                 action = Some(Action::Export(paths.clone()));
             }
@@ -1241,7 +1241,7 @@ impl App {
             }
         }
         ui_kit::menu_sep(ui);
-        if Item::new("Import clips…").icon(icon::DOWNLOAD_SIMPLE).tip("From another clipping app (NVIDIA, Medal, OBS, Steam…), a folder, or a .hasteclip file").show(ui).clicked() {
+        if Item::new("Import clips…").icon(icon::DOWNLOAD_SIMPLE).tip("From another clipping app (NVIDIA, Medal, OBS, Steam…), a folder, or a .requiem file").show(ui).clicked() {
             action = Some(Action::Import);
         }
         if Item::new(format!("Show clips folder in {}", crate::file_manager())).icon(icon::FOLDER_OPEN).show(ui).clicked()
@@ -1635,7 +1635,7 @@ pub(crate) fn share_items(ui: &mut egui::Ui, anchor: Pos2, image: bool) -> Optio
     }
     if Item::new("Export with its edit…")
         .icon(icon::PACKAGE)
-        .tip("A file with the clip, its original, markers and collections, to import into HasteClip on another computer")
+        .tip("A file with the clip, its original, markers and collections, to import into Requiem on another computer")
         .show(ui)
         .clicked()
     {

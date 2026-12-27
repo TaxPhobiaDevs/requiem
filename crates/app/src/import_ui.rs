@@ -2,7 +2,7 @@
 //! library's Import clips…): the clipping apps found here with their clips
 //! (how many, how big, from when, and which of the library's folders they'd
 //! go in), each with a switch and its folder to change; a folder of your
-//! own; a `.hasteclip` file; and whether the clips are copied (the default)
+//! own; a `.requiem` file; and whether the clips are copied (the default)
 //! or moved, with the space that takes. Importing runs as a transfer
 //! (`transfer.rs`): a toast with how far, and Cancel.
 //!
@@ -200,7 +200,7 @@ impl App {
                         ui.spinner();
                     });
                 } else if none_shown {
-                    let none = format!("None of the apps HasteClip knows ({}) keeps clips on this computer.", import_apps::HERE.iter().map(|k| k.name()).collect::<Vec<_>>().join(", "));
+                    let none = format!("None of the apps Requiem knows ({}) keeps clips on this computer.", import_apps::HERE.iter().map(|k| k.name()).collect::<Vec<_>>().join(", "));
                     l.row(Row::new("No clipping apps found").note(none), |_| {});
                 }
                 for (i, e) in places.iter().enumerate().filter(|(_, e)| shown(e)) {
@@ -255,7 +255,7 @@ impl App {
                         pick_folder = Some(None);
                     }
                 });
-                l.row(Row::new("HasteClip file").note("Clips exported from HasteClip on another computer (.hasteclip)"), |ui| {
+                l.row(Row::new("Requiem file").note("Clips exported from Requiem on another computer (.requiem)"), |ui| {
                     if Btn::normal("Choose…").small().id("import_file").show(ui).clicked() {
                         pick_file = true;
                     }
@@ -341,7 +341,7 @@ impl App {
             }
             if let Some(folder) = dialog.pick_folder().map(|f| import_apps::clean(&f)) {
                 if import_apps::within(&folder, &lib) {
-                    self.toast_error("That folder is in your clips folder: its clips are already in HasteClip");
+                    self.toast_error("That folder is in your clips folder: its clips are already in Requiem");
                     return;
                 }
                 let kind = which.map_or(AppKind::Folder, |i| places[i].src.kind);

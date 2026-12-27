@@ -1,17 +1,17 @@
 //! Run as administrator (Windows only, Settings' App pane): a game that
 //! runs as administrator keeps other programs' hands off it. Its keys
-//! reach no program below it (HasteClip's shortcuts don't work while it's
-//! in front), and game capture can't get into it. HasteClip running as
+//! reach no program below it (Requiem's shortcuts don't work while it's
+//! in front), and game capture can't get into it. Requiem running as
 //! administrator too, they do.
 //!
-//! How: a task in Windows' Task Scheduler starts HasteClip with the highest
+//! How: a task in Windows' Task Scheduler starts Requiem with the highest
 //! rights, without asking each time. Making the task, or removing it, asks
 //! once (Windows' own prompt). Started any other way (the Start menu, with
-//! the computer, an update), HasteClip starts that task and leaves it to
+//! the computer, an update), Requiem starts that task and leaves it to
 //! the one it starts; if the task can't be started, it runs as it is.
 //!
 //! macOS and Linux have nothing like it to need: shortcuts there reach
-//! HasteClip whatever runs in front, so it isn't offered.
+//! Requiem whatever runs in front, so it isn't offered.
 
 /// Whether it's offered here.
 pub const OFFERED: bool = cfg!(windows);
@@ -54,7 +54,7 @@ mod imp {
     /// the tray (the one it starts reads it within a second or two).
     const BACKGROUND_FRESH: std::time::Duration = std::time::Duration::from_secs(60);
 
-    /// Whether HasteClip runs as administrator now.
+    /// Whether Requiem runs as administrator now.
     pub fn is_elevated() -> bool {
         capture::win::elevated()
     }
@@ -64,7 +64,7 @@ mod imp {
     /// thread): said no to, it's an error saying so.
     pub fn set(on: bool) -> Result<(), String> {
         if on {
-            let exe = std::env::current_exe().map_err(|e| format!("can't find HasteClip's program: {e}"))?;
+            let exe = std::env::current_exe().map_err(|e| format!("can't find Requiem's program: {e}"))?;
             let xml = task_xml(&exe);
             let file = std::env::temp_dir().join(format!("requiem-admin-task-{}.xml", std::process::id()));
             // Windows' Task Scheduler reads its XML as UTF-16.
@@ -74,13 +74,13 @@ mod imp {
             let r = run_elevated("schtasks.exe", &format!("/create /tn \"{TASK}\" /xml \"{}\" /f", file.display()));
             let _ = std::fs::remove_file(&file);
             r?;
-            log::info!("admin: the task that starts HasteClip as administrator is made");
+            log::info!("admin: the task that starts Requiem as administrator is made");
         } else {
             if !task_exists() {
                 return Ok(());
             }
             run_elevated("schtasks.exe", &format!("/delete /tn \"{TASK}\" /f"))?;
-            log::info!("admin: the task that starts HasteClip as administrator is removed");
+            log::info!("admin: the task that starts Requiem as administrator is removed");
         }
         Ok(())
     }
@@ -90,7 +90,7 @@ mod imp {
         Command::new("schtasks.exe").args(["/query", "/tn", TASK]).creation_flags(NO_WINDOW).output().is_ok_and(|o| o.status.success())
     }
 
-    /// Start HasteClip as administrator through the task, `background`
+    /// Start Requiem as administrator through the task, `background`
     /// (started with the computer: to the tray) or not. Whether it started:
     /// then this copy has nothing more to do.
     pub fn start_elevated(background: bool) -> bool {
@@ -100,7 +100,7 @@ mod imp {
         }
         match Command::new("schtasks.exe").args(["/run", "/tn", TASK]).creation_flags(NO_WINDOW).output() {
             Ok(o) if o.status.success() => {
-                log::info!("admin: started HasteClip as administrator, through its task{}", if background { ", to the tray" } else { "" });
+                log::info!("admin: started Requiem as administrator, through its task{}", if background { ", to the tray" } else { "" });
                 true
             }
             r => {
@@ -109,7 +109,7 @@ mod imp {
                     Ok(o) => String::from_utf8_lossy(&o.stderr).trim().to_owned(),
                     Err(e) => format!("{e:#}"),
                 };
-                log::warn!("admin: couldn't start HasteClip as administrator ({why}); running as it is");
+                log::warn!("admin: couldn't start Requiem as administrator ({why}); running as it is");
                 false
             }
         }
@@ -128,7 +128,7 @@ mod imp {
         std::env::temp_dir().join("requiem-admin-start-in-tray")
     }
 
-    /// The task: HasteClip, as this user, with the highest rights, when
+    /// The task: Requiem, as this user, with the highest rights, when
     /// asked (never by itself), at normal priority (a task's own is below
     /// normal, too low to capture games), never stopped for running long or
     /// on battery.
@@ -144,7 +144,7 @@ mod imp {
             r#"<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
-    <Description>Starts HasteClip as administrator, so its shortcuts and game capture work in games that run as administrator. Made by HasteClip (Settings, Run as administrator), which removes it when that's turned off.</Description>
+    <Description>Starts Requiem as administrator, so its shortcuts and game capture work in games that run as administrator. Made by Requiem (Settings, Run as administrator), which removes it when that's turned off.</Description>
   </RegistrationInfo>
   <Principals>
     <Principal id="Author">
