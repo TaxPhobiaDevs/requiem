@@ -13,6 +13,14 @@
 
 use std::path::{Path, PathBuf};
 
+/// GitHub repository for application releases and the Linux web engine.
+pub const REPO: &str = env!("CARGO_PKG_REPOSITORY");
+
+pub fn releases_url(count: usize) -> String {
+    let path = REPO.trim_start_matches("https://github.com/");
+    format!("https://api.github.com/repos/{path}/releases?per_page={count}")
+}
+
 #[cfg(target_os = "macos")]
 mod aac;
 pub mod about;

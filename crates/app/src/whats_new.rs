@@ -13,9 +13,6 @@ use crate::theme::{self, W};
 use crate::ui_kit::{self, Btn, Dismissed as _, Kind};
 use crate::{App, update};
 
-/// GitHub's API for the repo's releases: as many as it gives at once, so
-/// every version since yours is there.
-const RELEASES: &str = "https://api.github.com/repos/hasteclip/hasteclip/releases?per_page=100";
 /// How wide the dialog is, and how tall its notes are at most.
 const WIDTH: f32 = 600.0;
 const NOTES_H: f32 = 560.0;
@@ -105,29 +102,8 @@ impl WhatsNew {
 
 /// The releases' notes, newest first (none that's a draft or a test).
 fn read() -> anyhow::Result<Vec<Release>> {
-    use anyhow::Context as _;
-    #[derive(serde::Deserialize)]
-    struct GhRelease {
-        tag_name: String,
-        #[serde(default)]
-        body: Option<String>,
-        #[serde(default)]
-        published_at: Option<String>,
-        draft: bool,
-        prerelease: bool,
-    }
-    let url = std::env::var("HASTECLIP_RELEASES").unwrap_or_else(|_| RELEASES.to_owned());
-    let releases: Vec<GhRelease> = ureq::get(&url)
-        .header("User-Agent", "HasteClip")
-        .header("Accept", "application/vnd.github+json")
-        .call()
-        .context("GitHub didn't answer")?
-        .body_mut()
-        .read_json()
-        .context("GitHub's answer didn't make sense")?;
-    let mut all: Vec<Release> = releases
+    let mut all: Vec<Release> = update::releases(100)?
         .into_iter()
-        .filter(|r| !r.draft && !r.prerelease)
         .map(|r| Release { version: r.tag_name.trim_start_matches('v').to_owned(), published: r.published_at.unwrap_or_default(), body: r.body.unwrap_or_default() })
         .collect();
     all.sort_by_key(|r| std::cmp::Reverse(parts(&r.version)));
@@ -253,6 +229,10 @@ fn contents(ui: &mut egui::Ui, v: &View, reading: &mut Reading) -> Option<Presse
                 ui.add_space(24.0);
                 ui.vertical_centered(|ui| ui.label(theme::text("The notes couldn't be read just now. They're on GitHub too.", TEXT, W::Regular).color(p.text2)));
             }
+            Notes::Read(_) if releases.is_empty() => {
+                ui.add_space(24.0);
+                ui.vertical_centered(|ui| ui.label(theme::text("No release notes yet.", TEXT, W::Regular).color(p.text2)));
+            }
             Notes::Read(_) => {
                 let (view_top, go) = (ui.clip_rect().top(), reading.go.take());
                 let mut at = 0;
@@ -321,7 +301,7 @@ fn release(ui: &mut egui::Ui, r: &Release) {
     ui.horizontal(|ui| {
         ui.label(theme::text(&r.version, 17.0, W::Semibold).color(p.text));
         ui.add_space(2.0);
-        if let Some(date) = crate::account::date_of(&r.published) {
+        if let Some(date) = chrono::DateTime::parse_from_rfc3339(&r.published).ok().map(|t| t.with_timezone(&chrono::Local).format("%-d %B %Y").to_string()) {
             ui.label(theme::text(date, 13.0, W::Regular).color(p.text3));
         }
     });

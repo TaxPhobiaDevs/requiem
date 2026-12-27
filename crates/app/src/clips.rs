@@ -41,18 +41,9 @@ pub struct Clip {
     /// What's kept beside it, in bytes: an edited clip's untouched original
     /// and its edit (`.hasteclip/<id>/`). 0 for a clip never edited.
     pub kept_bytes: u64,
-    /// Only in the cloud: its id there. Nothing's on this computer: `path`
-    /// is where it would be (its place in the library, which its
-    /// collections and markers go by), and it plays from the cloud.
-    pub cloud: Option<String>,
 }
 
 impl Clip {
-    /// Only in the cloud (no file here).
-    pub fn cloud_only(&self) -> bool {
-        self.cloud.is_some()
-    }
-
     /// A screenshot, not a video.
     pub fn is_image(&self) -> bool {
         is_image(&self.path)
@@ -242,7 +233,6 @@ fn scan_dir(lib: &Path, dir: &Path, folder: Option<&str>, any_edits: bool, ids: 
                 original,
                 folder: folder.map(str::to_owned),
                 kept_bytes,
-                cloud: None,
                 path,
             })
         })

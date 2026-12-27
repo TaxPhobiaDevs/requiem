@@ -41,18 +41,13 @@ pub(crate) enum Pane {
     #[cfg(target_os = "macos")]
     Permissions,
     App,
-    /// Signing in, the plan (see `account_ui.rs`).
-    Account,
-    /// The library in the cloud: its room, backing up, what stays on this
-    /// computer (see `cloud_ui.rs`).
-    Cloud,
 }
 
 impl Pane {
     #[cfg(target_os = "macos")]
-    pub(crate) const ALL: [Pane; 9] = [Pane::Clipping, Pane::Video, Pane::Streaming, Pane::Clips, Pane::Shortcuts, Pane::Permissions, Pane::App, Pane::Account, Pane::Cloud];
+    pub(crate) const ALL: [Pane; 7] = [Pane::Clipping, Pane::Video, Pane::Streaming, Pane::Clips, Pane::Shortcuts, Pane::Permissions, Pane::App];
     #[cfg(not(target_os = "macos"))]
-    pub(crate) const ALL: [Pane; 8] = [Pane::Clipping, Pane::Video, Pane::Streaming, Pane::Clips, Pane::Shortcuts, Pane::App, Pane::Account, Pane::Cloud];
+    pub(crate) const ALL: [Pane; 6] = [Pane::Clipping, Pane::Video, Pane::Streaming, Pane::Clips, Pane::Shortcuts, Pane::App];
 
     /// The panes there are here (Streaming only where it streams).
     pub(crate) fn here() -> impl Iterator<Item = Pane> {
@@ -69,8 +64,6 @@ impl Pane {
             #[cfg(target_os = "macos")]
             Pane::Permissions => "Permissions",
             Pane::App => "App",
-            Pane::Account => "Account",
-            Pane::Cloud => "Cloud storage",
         }
     }
 
@@ -86,8 +79,6 @@ impl Pane {
             #[cfg(target_os = "macos")]
             Pane::Permissions => f::SHIELD_CHECK,
             Pane::App => f::APP_WINDOW,
-            Pane::Account => f::USER_CIRCLE,
-            Pane::Cloud => f::CLOUD,
         }
     }
 
@@ -95,7 +86,8 @@ impl Pane {
     /// the heading), the others under their own.
     fn groups(self) -> &'static [&'static str] {
         match self {
-            Pane::Clipping => &["Clipping", "Saved sound", "Voice"],
+            Pane::Clipping if crate::voice::PHRASE.is_some() => &["Clipping", "Saved sound", "Voice"],
+            Pane::Clipping => &["Clipping", "Saved sound"],
             Pane::Video => &["Video", "Motion", "File", "Capture"],
             Pane::Streaming => &["Streaming"],
             Pane::Clips => &["Clips", "Screenshots"],
@@ -103,8 +95,6 @@ impl Pane {
             #[cfg(target_os = "macos")]
             Pane::Permissions => &["Permissions"],
             Pane::App => &["App", "About"],
-            Pane::Account => &["Account"],
-            Pane::Cloud => &["Cloud storage"],
         }
     }
 }
@@ -137,11 +127,9 @@ fn group_matches(name: &str, f: &Filter) -> bool {
         "Shortcuts" => f.shows(&["shortcuts", "hotkey", "keyboard", "save clip", "take a screenshot", "start or stop clipping", "start or stop recording", "fullscreen games", "input monitoring", "permission", "system settings"]),
         #[cfg(target_os = "macos")]
         "Permissions" => crate::setup::Need::ALL.iter().any(|n| f.shows(n.words()) || f.shows(&[n.label()])) || f.shows(&["permissions", "privacy", "allow"]),
-        "Voice" => f.shows(&["save by voice", "hasteclip that", "speech", "command", "voice samples", "review", "keep", "improve", "listen to", "microphone"]),
+        "Voice" => f.shows(&["save by voice", "speech", "command", "voice samples", "review", "keep", "improve", "listen to", "microphone"]),
         "App" => (crate::elevate::OFFERED && f.shows(&["run as administrator", "administrator", "admin", "elevated", "shortcuts in games"])) || f.shows(&["appearance", "theme", "dark", "light", "system", "clock", "time", "12-hour", "24-hour", "am", "pm", "open at login", "autostart", "startup", "start with", "start in the tray", "start in the menu bar", "start minimized", "start minimised", "closing the window", "tray", "menu bar", "quit", "discord", "activity", "rich presence"]),
         "About" => f.shows(&["update", "version", "what's new", "license", "licence", "about", "source code", "copyright", "open source", "reset", "defaults"]),
-        "Account" => f.shows(crate::account_ui::ACCOUNT_WORDS),
-        "Cloud storage" => f.shows(crate::cloud_ui::CLOUD_WORDS),
         _ => false,
     }
 }
@@ -325,8 +313,6 @@ impl App {
             "Voice" => self.voice_group(ui, f),
             "App" => self.app_group(ui, f),
             "About" => self.about_group(ui, f),
-            "Account" => self.account_group(ui, f),
-            "Cloud storage" => self.cloud_group(ui, f),
             _ => {}
         }
     }
@@ -790,7 +776,7 @@ impl App {
                     Some((gb, plan)) if plan.short => (format!("Your library is {}. The clips that are kept come to more than {}.", crate::clips::human_bytes(plan.size), crate::library_limit::gb_words(gb)), true),
                     Some((_, plan)) => (format!("Your library is {}. Past this, the oldest clips are deleted for good.", crate::clips::human_bytes(plan.size)), false),
                 };
-                let tip = "When your clips come to more than this, the oldest are deleted for good (the Recycle Bin or Trash would keep their room), till they're under it. A clip that's backed up stays in your library, from the cloud. Clips in a collection, shared with a link, or edited are kept, and so are screenshots.";
+                let tip = "When your clips come to more than this, the oldest are deleted for good (the Recycle Bin or Trash would keep their room), till they're under it. Clips in a collection or edited are kept, and so are screenshots.";
                 l.row(Row::new("Keep the library under").tip("Keep the library under", tip).note(note).warn(warn), |ui| {
                     let sizes = crate::library_limit::SIZES;
                     let mut choices = vec![Choice::new("No limit")];
@@ -1068,15 +1054,16 @@ impl App {
     }
 
     fn voice_group(&mut self, ui: &mut egui::Ui, f: &Filter) {
-        let problem = self.voice.problem.lock().unwrap().clone();
+        let (Some(voice), Some(phrase)) = (&self.voice, crate::voice::PHRASE) else { return };
+        let problem = voice.problem.lock().unwrap().clone();
         let note = if self.settings.voice_clip {
             match (problem, self.voice_mic().is_none()) {
                 (Some(p), _) => format!("Can't listen: {p}"),
                 (None, true) => "Add a microphone on the Sources page to use it".to_owned(),
-                _ => "Say “HasteClip that”".to_owned(),
+                _ => format!("Say “{}”", phrase.words),
             }
         } else {
-            "Say “HasteClip that”".to_owned()
+            format!("Say “{}”", phrase.words)
         };
         let (to_hear, all) = self.voice_review.summary();
         let mut review = false;
@@ -1098,8 +1085,8 @@ impl App {
         let voice_on = self.settings.voice_clip;
         let mut listen_to = None;
         ui_kit::list(ui, "voice", |l| {
-            if f.shows(&["save by voice", "hasteclip that", "speech", "command", "voice", "listen to", "microphone"]) {
-                l.row(Row::new("Save by voice").tip("Save by voice", "While clipping, say “HasteClip that” to save a clip; while recording, to mark the moment. Listening happens on this computer, for this phrase only. It isn't taken while HasteClip plays a clip, which may say it.").note(note), |ui| ui_kit::switch(ui, &mut self.settings.voice_clip));
+            if f.shows(&["save by voice", "speech", "command", "voice", "listen to", "microphone"]) {
+                l.row(Row::new("Save by voice").tip("Save by voice", "While clipping, say the phrase to save a clip. While recording, say it to mark the moment. Listening happens on this computer, for this phrase only. It isn't taken while HasteClip plays a clip, which may say it.").note(note), |ui| ui_kit::switch(ui, &mut self.settings.voice_clip));
                 l.well("voice_well", voice_on && !mics.is_empty(), |l| {
                     let name = mics.iter().find(|m| heard.as_ref() == Some(&m.0)).map(|m| m.1.clone()).unwrap_or_default();
                     let tip = "The microphone the command is heard through: the one you speak into. One that also hears what the computer plays (an audio interface's playback, or speakers without headphones) hears clips and games say it too.";
@@ -1222,7 +1209,7 @@ impl App {
                     (true, true) if self.presence.connected() => "Showing on Discord",
                     (true, true) => "Discord isn't running",
                 };
-                let tip = "While HasteClip clips a game, your Discord profile shows “Clipping osu! with HasteClip”, with a button for others to get HasteClip. Needs Discord running.";
+                let tip = "While HasteClip clips a game, your Discord profile shows “Clipping osu! with HasteClip”. Needs Discord running.";
                 l.row(Row::new("Discord activity").tip("Discord activity", tip).note(note), |ui| ui_kit::switch(ui, &mut self.settings.discord_presence));
             }
         });
@@ -2282,7 +2269,7 @@ mod search_tests {
     }
 
     /// Every group is on one pane, and the search finds what moved in with
-    /// another group's: Discord activity on App, saving by voice on Clipping.
+    /// another group's: Discord activity on App.
     #[test]
     fn panes_hold_every_group_once() {
         let groups: Vec<&str> = Pane::ALL.iter().flat_map(|p| p.groups().iter().copied()).collect();
@@ -2295,7 +2282,7 @@ mod search_tests {
             Pane::ALL.into_iter().filter(|p| p.groups().iter().any(|g| group_matches(g, &f))).map(Pane::label).collect()
         };
         assert_eq!(on("discord"), ["App"]);
-        assert_eq!(on("hasteclip that"), ["Clipping"]);
+        assert!(on("save by voice").is_empty());
         assert_eq!(on("license"), ["App"]);
         assert_eq!(on("fps"), ["Video"]);
     }

@@ -64,7 +64,9 @@ def norm(p):
          "æ": "a", "a": "a", "ɑ": "a", "ʌ": "a", "ɐ": "a", "ə": "a", "ɑː": "a", "aɪ": "a", "kʰ": "k", "ɡ": "k", "g": "k", "x": "h"}
     return [m.get(x, x) for x in p]
 
-TARGET = norm(["h", "eɪ", "s", "t", "k", "l", "ɪ", "p", "ð", "æ", "t"])
+TARGET = norm(os.environ["WAKE_PHONES"].split())
+if not TARGET:
+    raise ValueError("Set WAKE_PHONES to the target phonemes")
 
 def distance(a, b):
     d = np.arange(len(b) + 1)

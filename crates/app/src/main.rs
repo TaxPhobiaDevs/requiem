@@ -13,8 +13,6 @@
 // stderr or stdout: see clippy.toml.
 #![deny(clippy::print_stderr, clippy::print_stdout)]
 
-mod account;
-mod account_ui;
 mod app_icons;
 mod archive;
 mod autoscroll;
@@ -24,9 +22,6 @@ mod away;
 mod canvas_ui;
 mod clipboard_ui;
 mod clips;
-mod cloud;
-mod cloud_sync;
-mod cloud_ui;
 mod collections;
 mod control;
 mod crop_ui;
@@ -53,7 +48,6 @@ mod library;
 mod library_limit;
 mod library_view;
 mod library_grid;
-mod links;
 mod glass;
 mod go_live;
 mod handoff;
@@ -106,7 +100,6 @@ mod ui_kit;
 mod update;
 #[cfg(target_os = "macos")]
 mod update_mac;
-mod upload_watch;
 #[cfg(target_os = "linux")]
 mod update_linux;
 mod gpu_frames;
@@ -174,11 +167,10 @@ fn main() -> eframe::Result<()> {
     #[cfg(windows)]
     logfile::log_cursor();
     // The installer's hooks (install, update, uninstall) run the app with special
-    // arguments and exit here; a downloaded update left uninstalled is put in
-    // place now. Does nothing in a development build. Uninstalled, it no
-    // longer starts with Windows (nothing would be there to start).
+    // arguments and exit here. The updater validates pending package IDs.
     #[cfg(windows)]
     velopack::VelopackApp::build()
+        .set_auto_apply_on_startup(false)
         .on_before_uninstall_fast_callback(|_| {
             if let Err(e) = autostart::set(false) {
                 log::warn!("couldn't take HasteClip off the startup list: {e}");
@@ -486,7 +478,7 @@ fn push_live_audio(live_audio: &capture::mixer::LiveAudio, settings: &settings::
 
 /// Launched through a dev hook (`HASTECLIP_OPEN_*`, `_DEMO_*`, `_LIBRARY`,
 /// `_SETTINGS`): a test instance beside the real one, which leaves the
-/// user's things alone (settings, backups, the library's cloud index).
+/// user's things alone (settings, backups).
 pub(crate) fn test_instance() -> bool {
     std::env::vars_os().any(|(k, _)| {
         let k = k.to_string_lossy();
@@ -737,19 +729,6 @@ struct App {
     transfer: Option<transfer::Transfer>,
     /// The Import clips dialog, while it's open.
     pub(crate) import: Option<import_ui::ImportDialog>,
-    /// The library's shared clips, the uploads and unshares running, the
-    /// server being asked about links, and the Share with a link dialog
-    /// (see `links.rs`).
-    links: links::Links,
-    link_jobs: Vec<links::Job>,
-    link_checks: Vec<links::Check>,
-    pub(crate) link_dialog: Option<links::Dialog>,
-    /// The HasteClip account this computer's signed in to, if any, and the
-    /// Plans dialog (see `account.rs`, `account_ui.rs`).
-    pub(crate) account: account::Account,
-    pub(crate) plans_dialog: Option<account_ui::PlansDialog>,
-    /// Cloud storage: what's up, what's going up (see `cloud_ui.rs`).
-    pub(crate) cloud: cloud_ui::CloudState,
     next_render_id: u64,
     /// Open "Rename clip" dialog.
     pub(crate) rename: Option<library::Rename>,
@@ -859,8 +838,8 @@ struct App {
     /// A Stream Deck, or another app on this computer, controlling this one
     /// (see `control.rs`).
     control: control::Control,
-    /// Listens for "HasteClip that".
-    pub(crate) voice: voice::Voice,
+    /// Present only when a wake phrase is bundled.
+    pub(crate) voice: Option<voice::Voice>,
     pub(crate) voice_review: voice_review::Review,
     /// The game being clipped, for Discord: its app's id, the game, and when
     /// we last checked it's still open.
@@ -902,8 +881,6 @@ impl App {
         }
         let mut collections = collections::Collections::load(&settings.output_dir);
         let folded = library::FoldedDays::load(&settings.output_dir);
-        let links = links::Links::load(&settings.output_dir);
-        let cloud = cloud_ui::CloudState::load(&settings.output_dir);
         collections.reconnect(&clips);
         // Assets of clips deleted in Finder go to the Bin.
         store::sweep_orphans(&settings.output_dir, &clips);
@@ -958,7 +935,7 @@ impl App {
             saved_settings,
             persist_settings: !test_instance(),
             service,
-            voice: voice::Voice::new(quick_save.clone(), live_audio.clone(), ctx.clone()),
+            voice: voice::Voice::start(|| quick_save.clone(), live_audio.clone(), ctx.clone()),
             voice_review: Default::default(),
             quick_save,
             control,
@@ -1036,13 +1013,6 @@ impl App {
             admin_turning: None,
             transfer: None,
             import: None,
-            links,
-            link_jobs: Vec::new(),
-            link_checks: Vec::new(),
-            link_dialog: None,
-            account: account::Account::load(),
-            plans_dialog: None,
-            cloud,
             next_render_id: 0,
             rename: None,
             selection: library::Selection::default(),
@@ -1187,10 +1157,6 @@ impl App {
         if let Some(clip) = std::env::var_os("HASTECLIP_DEMO_RENAME").map(PathBuf::from) {
             app.rename_clip(clip);
         }
-        // `HASTECLIP_DEMO_LINK=<clip>` opens its Share with a link dialog.
-        if let Some(clip) = std::env::var_os("HASTECLIP_DEMO_LINK").map(PathBuf::from) {
-            app.open_link_dialog(clip);
-        }
         // `HASTECLIP_DEMO_PREBUILD=<clip>` builds its scrub frames in the
         // background at launch, as after saving it.
         if let Some(clip) = std::env::var_os("HASTECLIP_DEMO_PREBUILD").map(PathBuf::from) {
@@ -1204,7 +1170,7 @@ impl App {
             sources_ui::open_dev(&mut app, &v.to_string_lossy());
         }
         // `HASTECLIP_OPEN_VOICE_REVIEW=1` opens the voice samples review.
-        let open_review = std::env::var_os("HASTECLIP_OPEN_VOICE_REVIEW").is_some();
+        let open_review = app.voice.is_some() && std::env::var_os("HASTECLIP_OPEN_VOICE_REVIEW").is_some();
         if open_review {
             app.open_voice_review();
         }
@@ -1245,25 +1211,16 @@ impl App {
     fn refresh_clips(&mut self) {
         store::set_library(&self.settings.output_dir);
         self.clips = clips::scan(&self.settings.output_dir);
-        // The clips only in the cloud, in the library with the rest.
-        let only = self.cloud_only_clips(&self.clips);
-        if !only.is_empty() {
-            self.clips.extend(only);
-            self.clips.sort_by_key(|c| std::cmp::Reverse(c.captured_at()));
-        }
         self.library_version += 1;
         if self.collections.library() != self.settings.output_dir {
             self.collections = collections::Collections::load(&self.settings.output_dir);
-        }
-        if self.links.library() != self.settings.output_dir {
-            self.links = links::Links::load(&self.settings.output_dir);
         }
         if self.folded.library() != self.settings.output_dir {
             self.folded = library::FoldedDays::load(&self.settings.output_dir);
         }
         self.collections.reconnect(&self.clips);
         self.selection.retain(&self.clips);
-        self.library_filter.retain(&self.clips, &self.collections, &self.links);
+        self.library_filter.retain(&self.clips, &self.collections);
         // The last screenshot gone: the choice of clips or screenshots goes too.
         if !self.clips.iter().any(clips::Clip::is_image) {
             self.library_kind = library::ShowKind::All;
@@ -1734,7 +1691,6 @@ impl eframe::App for App {
             || self.collection_dialog.is_some()
             || self.confirm_delete.is_some()
             || self.free_up.is_some()
-            || self.link_dialog.is_some()
             || self.confirm_reset
             || self.close_dialog
             || self.setup_open
@@ -1791,13 +1747,10 @@ impl eframe::App for App {
         self.rename_dialog(&ctx);
         self.collection_dialog(&ctx);
         self.delete_dialog(&ctx);
-        self.purge_dialog(&ctx);
         self.free_up_dialog(&ctx);
         self.import_dialog(&ctx);
-        self.link_dialog(&ctx);
         self.whats_new_dialog(&ctx);
         self.limit_dialog(&ctx);
-        self.plans_dialog(&ctx);
         self.close_dialog(&ctx);
         self.keys_dialog(&ctx);
         self.go_live_dialog(&ctx);
@@ -1836,7 +1789,7 @@ impl eframe::App for App {
     }
 
     /// What runs every frame whether the window shows or not (it's hidden
-    /// in the tray): shortcuts, voice, capture events, saves and uploads,
+    /// in the tray): shortcuts, voice, capture events, saves,
     /// and once a second the library, the game, Discord and the settings.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         // From the first frame, so the press that starts a drag out is heard.
@@ -1966,7 +1919,6 @@ impl eframe::App for App {
 
     fn on_exit(&mut self) {
         log::info!("quitting");
-        self.cloud.index.save_used();
         // A downloaded update goes in once we're gone: the next launch is the new version.
         self.updater.install_on_exit(false);
     }
@@ -2134,17 +2086,18 @@ impl App {
         // below (and the boxes refitted), never mid-change on a page.
         self.apply_switch();
 
-        // "HasteClip that": saved already, as it was said.
-        for _ in 0..self.voice.heard() {
+        for _ in 0..self.voice.as_ref().map_or(0, voice::Voice::heard) {
             self.clip_saving();
         }
         // Not while samples are played on the speakers: the detector would hear them.
         // (Never in a demo recording: it clips nothing, and the mic stays shut.)
         // While recording, it marks the moment.
         let listen = self.settings.voice_clip && (self.rec_state.clipping || self.rec_state.recording) && self.recording_shortcut.is_none() && self.page != Page::VoiceReview && self.demo.is_none();
-        self.voice.collect(self.settings.voice_samples);
-        let mic = listen.then(|| self.voice_mic()).flatten();
-        self.voice.listen(mic.as_deref());
+        let mic = (listen && self.voice.is_some()).then(|| self.voice_mic()).flatten();
+        if let Some(voice) = &mut self.voice {
+            voice.collect(self.settings.voice_samples);
+            voice.listen(mic.as_deref());
+        }
         self.pump_capture_events();
         self.follow_sessions();
         self.follow_steam();
@@ -2169,11 +2122,6 @@ impl App {
         self.pump_admin();
         self.import_dropped(ctx);
         self.pump_transfer();
-        self.pump_links();
-        self.pump_account(ctx);
-        let t0 = Instant::now();
-        self.pump_cloud(ctx);
-        player::slow("cloud work", t0);
         // Every frame, not just while the Sources page draws: leaving the page must
         // stop the meters' capture, or macOS keeps showing its recording indicator.
         self.ensure_level_monitor();
@@ -2558,7 +2506,7 @@ impl App {
         self.toast_action(egui_phosphor::regular::KEYBOARD, words, "Settings", shell::ToastAction::Settings(settings_ui::Pane::App));
     }
 
-    /// The microphone "HasteClip that" is heard through: the one chosen in
+    /// The microphone the phrase is heard through: the one chosen in
     /// Settings, else the first on the Sources page that's turned on.
     fn voice_mic(&self) -> Option<String> {
         let mics = self.voice_mics();
@@ -2566,7 +2514,7 @@ impl App {
         chosen.or(mics.first()).map(|s| s.id.clone())
     }
 
-    /// The microphones "HasteClip that" can be heard through: those on the
+    /// The microphones the phrase can be heard through: those on the
     /// Sources page that are turned on.
     fn voice_mics(&self) -> Vec<&settings::AudioSourceCfg> {
         self.settings.audio_sources.iter().filter(|s| s.enabled && matches!(s.kind, settings::SourceKind::Microphone { .. })).collect()
@@ -2671,16 +2619,7 @@ impl App {
             return;
         }
         self.listen_as_set();
-        // Only in the cloud: the editor opens at once and says how its
-        // download is coming along; the clip opens once it's here. (What the
-        // player handed over plays the cloud's copy: it goes.)
-        if let Some(id) = self.clips.iter().find(|c| c.path == clip && c.cloud_only()).and_then(|c| c.cloud.clone()) {
-            drop(handoff);
-            self.download_to_edit(&clip, &id);
-            self.editor = Some(editor::Editor::downloading(&clip, &id, self.settings.editor_picture_share, self.settings.editor_snap, from, self.settings.export));
-        } else {
-            self.editor = Some(editor::Editor::open(&self.ctx(), &clip, self.settings.editor_picture_share, self.settings.editor_snap, from, handoff, self.settings.export));
-        }
+        self.editor = Some(editor::Editor::open(&self.ctx(), &clip, self.settings.editor_picture_share, self.settings.editor_snap, from, handoff, self.settings.export));
         self.page = Page::Edit;
     }
 
@@ -2709,14 +2648,9 @@ impl App {
 
     /// A viewer for this clip: its "Saving your edit" screen while an edit
     /// of it is still being written (what was handed over goes: the clip's
-    /// file is about to be replaced), from the cloud when it's only there,
+    /// file is about to be replaced),
     /// the clip otherwise.
     fn viewer_for(&mut self, clip: &std::path::Path, resume: Option<viewer::Resume>, handoff: Handoff) -> viewer::Viewer {
-        // Opened: Keep on this computer counts from now.
-        self.cloud.index.used(clip);
-        if let Some(id) = self.clips.iter().find(|c| c.path == clip).and_then(|c| c.cloud.clone()) {
-            return self.cloud_viewer(clip, &id, resume, handoff);
-        }
         if self.renders.iter().any(|j| !j.as_new && j.source == clip) {
             viewer::Viewer::saving(clip, resume)
         } else {
@@ -2726,18 +2660,7 @@ impl App {
 
     fn viewer_page(&mut self, ui: &mut egui::Ui, frame: &eframe::Frame) {
         let delete_label = self.viewer.as_ref().map(|v| self.delete_word(&[v.clip().to_path_buf()])).unwrap_or_default();
-        let delete_from_cloud = self.viewer.as_ref().and_then(|v| self.clips.iter().find(|c| c.path == v.clip())).is_some_and(|c| self.can_delete_from_cloud(c));
         let saving = self.viewer.as_ref().and_then(|v| self.renders.iter().find(|j| !j.as_new && j.source == v.clip())).map(|j| j.progress());
-        let link = self.viewer.as_ref().and_then(|v| self.link_state(v.clip())).map(|s| {
-            use egui_phosphor::regular as icon;
-            let pct = |f: f32| ((f * 100.0) as u32).min(99);
-            match s {
-                links::LinkState::Uploading(f) => (icon::CLOUD_ARROW_UP, format!("Uploading {}%", pct(f)), "Uploading for a link"),
-                links::LinkState::Updating(f) => (icon::CLOUD_ARROW_UP, format!("Updating {}%", pct(f)), "Updating its link to this version"),
-                links::LinkState::Behind => (icon::ARROWS_CLOCKWISE, "Shared".to_owned(), "Shared with a link, which still shows an older version of it: it's brought up to date once HasteClip's server can be reached"),
-                links::LinkState::Shared => (icon::LINK, "Shared".to_owned(), "Shared with a link: its link, and who's watched it"),
-            }
-        });
         // Neighbours among the clips shown in the library (a game's, a
         // collection's; clips, screenshots or both; found by its search), in
         // the order picked there, to step through; all clips in that order
@@ -2754,25 +2677,16 @@ impl App {
         let mut collections: Vec<(String, String, bool)> =
             self.collections.list().iter().map(|c| (c.id.clone(), c.name.clone(), self.collections.contains(&c.id, v.clip()))).collect();
         collections.sort_by_key(|(_, name, _)| name.to_lowercase());
-        // Played from Recently deleted.
-        let deleted = v.cloud_id().is_some_and(|id| self.cloud.remote_of(id).is_some_and(|r| r.deleted_at.is_some()));
         let nav = viewer::Nav {
             previous: at.and_then(|i| i.checked_sub(1)).map(path),
             next: at.map(|i| i + 1).filter(|&i| i < list.len()).map(path),
             position: at.map(|i| (i + 1, list.len())),
             collections,
             delete_label,
-            delete_from_cloud,
             saving,
-            linked: self.links.get(v.clip()).is_some(),
-            link,
-            cloud_only: deleted || self.clips.iter().any(|c| c.path == v.clip() && c.cloud_only()),
-            deleted,
         };
         let from = v.at();
         let outcome = v.ui(ui, &nav);
-        // A marker added or taken away: the clip's cloud copy has it too.
-        let marked = v.take_marked().then(|| v.clip().to_path_buf());
         if let Some((volume, muted)) = viewer::volume(ui.ctx()) {
             (self.settings.player_volume, self.settings.player_muted) = (volume, muted);
         }
@@ -2786,8 +2700,6 @@ impl App {
                 self.reveal_clip = Some(v.clip().to_path_buf());
                 self.viewer = None; // drops the player: stops audio and decoders
                 self.page = Page::Clips;
-                // When the clips watched were opened: now, not as each opened.
-                self.cloud.index.save_used();
             }
             viewer::ViewerOutcome::SaveSound(sound) => {
                 let clip = v.clip().to_path_buf();
@@ -2811,25 +2723,6 @@ impl App {
                 self.viewer = Some(next);
                 player::slow("closing the last clip", t0);
             }
-            viewer::ViewerOutcome::Restore => {
-                if let Some(id) = v.cloud_id().map(str::to_owned) {
-                    let ctx = ui.ctx().clone();
-                    self.restore(&ctx, id);
-                }
-            }
-            viewer::ViewerOutcome::DeleteNow => {
-                // Back in Recently deleted, asked first ("Delete for good?").
-                if let Some(id) = v.cloud_id().map(str::to_owned) {
-                    self.viewer = None;
-                    self.page = Page::Clips;
-                    self.library_filter = library::Filter::Deleted;
-                    self.cloud.confirm_purge = Some(vec![id]);
-                }
-            }
-            viewer::ViewerOutcome::Download => {
-                let clip = v.clip().to_path_buf();
-                self.download_clips(&[clip]);
-            }
             viewer::ViewerOutcome::InCollection(id, add) => {
                 let clip = v.clip().to_path_buf();
                 self.put_in_collection(&[clip], &id, add);
@@ -2846,10 +2739,6 @@ impl App {
                 let clip = v.clip().to_path_buf();
                 self.delete_clips(&[clip]);
             }
-            viewer::ViewerOutcome::DeleteFromCloud => {
-                let clip = v.clip().to_path_buf();
-                self.delete_from_cloud(&[clip]);
-            }
             viewer::ViewerOutcome::FreeUp => {
                 let clip = v.clip().to_path_buf();
                 self.ask_free_up(&[clip]);
@@ -2865,18 +2754,11 @@ impl App {
                 }
             }
             viewer::ViewerOutcome::Keys => self.show_keys = Some(shell::Keys::Player),
-            viewer::ViewerOutcome::DragOut if v.cloud_id().is_some() => {
-                let clip = v.clip().to_path_buf();
-                self.only_in_cloud_toast(vec![clip]);
-            }
             viewer::ViewerOutcome::DragOut => {
                 let clip = v.clip().to_path_buf();
                 let preview = self.clips.iter().find(|c| c.path == clip).and_then(thumbs::cached_jpeg);
                 self.drag_out(ui.ctx(), frame, vec![clip], preview);
             }
-        }
-        if let Some(clip) = marked {
-            self.push_details(&clip);
         }
     }
 
@@ -2885,12 +2767,11 @@ impl App {
     }
 
     fn editor_page(&mut self, ui: &mut egui::Ui) {
-        let coming = self.edit_coming();
         let Some(ed) = &mut self.editor else {
             self.page = Page::Clips;
             return;
         };
-        let outcome = ed.ui(ui, self.settings.delete_permanently, coming);
+        let outcome = ed.ui(ui, self.settings.delete_permanently);
         self.settings.editor_picture_share = ed.preview_share();
         self.settings.editor_snap = ed.snap();
         if let Some((volume, muted)) = viewer::volume(ui.ctx()) {
@@ -2944,10 +2825,6 @@ impl App {
             self.page = Page::Clips;
             return;
         };
-        // Left while its clip was still coming down for it.
-        if let Some(id) = ed.downloading_id() {
-            self.stop_download_to_edit(id);
-        }
         let clip = ed.clip().to_path_buf();
         // Where its playhead is, to put the player there too.
         let resume = ed.resume();
@@ -3337,7 +3214,9 @@ impl App {
         let dir = self.clip_folder();
         self.service.save_clip(dir, self.games.clip_details(), secs);
         sound::play_saved(&self.settings.save_sound);
-        self.voice.saved_by_hand();
+        if let Some(voice) = &self.voice {
+            voice.saved_by_hand();
+        }
         self.clip_saving();
     }
 
@@ -3634,7 +3513,7 @@ impl App {
                     self.toast_action(egui_phosphor::regular::CHECK_CIRCLE, format!("Saved {title}"), "Play", shell::ToastAction::Show(path.clone()));
                     self.settings.star.saved_one();
                     // Showing another game's clips: show this one too.
-                    self.library_filter.reveal(&self.clips, &self.collections, &self.links, &path);
+                    self.library_filter.reveal(&self.clips, &self.collections, &path);
                 }
                 Evt::Shot(path, copied) => {
                     self.folded.set(chrono::Local::now().date_naive(), false);
@@ -3643,7 +3522,7 @@ impl App {
                     let copied = if copied { " and copied" } else { "" };
                     self.toast_action(egui_phosphor::regular::CAMERA, format!("Screenshot saved{copied}"), "View", shell::ToastAction::Show(path.clone()));
                     self.settings.star.saved_one();
-                    self.library_filter.reveal(&self.clips, &self.collections, &self.links, &path);
+                    self.library_filter.reveal(&self.clips, &self.collections, &path);
                     if self.library_kind == library::ShowKind::Clips {
                         self.library_kind = library::ShowKind::All;
                     }

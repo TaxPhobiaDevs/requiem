@@ -73,14 +73,12 @@ fn to_db(gain: f32) -> f32 {
 }
 
 impl TrackMix {
-    /// For `clip` (playing from `source`), when its sounds are on tracks of
-    /// their own beside their mix, or all it has is one track, and it's here
-    /// to be saved.
-    pub fn of(clip: &Path, source: &Path, info: &ClipInfo) -> Option<Self> {
+    /// Offer sound controls for a single track or separate tracks beside a mix.
+    pub fn of(clip: &Path, info: &ClipInfo) -> Option<Self> {
         let has_mix = info.audio.first().and_then(|a| a.title.as_deref()) == Some("Mix");
         let beside = has_mix && info.audio.len() > 1;
         let sources = info.source_tracks();
-        if source != clip || !(beside || sources.len() == 1) {
+        if !(beside || sources.len() == 1) {
             return None;
         }
         // The mix alone, or a track with no name (another program's clip).
@@ -305,7 +303,7 @@ mod tests {
     #[test]
     fn one_sound_is_enough() {
         let at = Path::new("no such clip.mp4");
-        let of = |titles: &[Option<&str>]| TrackMix::of(at, at, &clip(titles));
+        let of = |titles: &[Option<&str>]| TrackMix::of(at, &clip(titles));
         let heard = |m: &TrackMix| m.gains().iter().map(|g| (g.index, g.muted)).collect::<Vec<_>>();
         let two = of(&[Some("Mix"), Some("Microphone"), Some("Desktop")]).expect("two sounds");
         assert_eq!(heard(&two), [(0, true), (1, false), (2, false)], "the mix makes way for its tracks");
@@ -317,6 +315,5 @@ mod tests {
         }
         assert!(of(&[]).is_none(), "no sound");
         assert!(of(&[None, None]).is_none(), "another program's tracks");
-        assert!(TrackMix::of(at, Path::new("original.mp4"), &clip(&[Some("Mix"), Some("Desktop")])).is_none(), "not here to be saved");
     }
 }

@@ -45,12 +45,6 @@ pub enum ViewerOutcome {
     Stay,
     Close,
     Edit,
-    /// Bring this clip, only in the cloud, to this computer.
-    Download,
-    /// This clip, in Recently deleted: back in the library.
-    Restore,
-    /// This clip, in Recently deleted: gone for good.
-    DeleteNow,
     /// Show this clip instead (the next or previous one).
     Open(PathBuf),
     /// Put this in the clip, as Tracks has it: each source track's gain and
@@ -64,8 +58,6 @@ pub enum ViewerOutcome {
     NewCollection,
     /// Delete the clip (to the Recycle Bin, or for good after asking).
     Delete,
-    /// "Delete from the cloud?" for the clip.
-    DeleteFromCloud,
     /// Ask how to free up the space its original takes.
     FreeUp,
     /// The picture was dragged: hand the clip to the OS to drop into an app.
@@ -88,25 +80,11 @@ pub struct Nav {
     pub collections: Vec<(String, String, bool)>,
     /// What deleting does, for its button: "Move to Recycle Bin" or "Delete…".
     pub delete_label: String,
-    /// "Delete from cloud…" is offered: the clip's in the cloud, and stays on
-    /// a computer (this one, or another).
-    pub delete_from_cloud: bool,
     /// The clip's edit being saved, 0..=1.
     pub saving: Option<f32>,
-    /// The clip has a share link.
-    pub linked: bool,
-    /// How its link is, for the header: icon, words and what they mean.
-    pub link: Option<(&'static str, String, &'static str)>,
-    /// The clip's only in the cloud: what needs its file isn't offered.
-    pub cloud_only: bool,
-    /// It's in Recently deleted: Restore, or Delete now, and nothing else.
-    pub deleted: bool,
 }
 
 struct Loaded {
-    /// What plays: the clip, or (one only in the cloud) its copy here or a
-    /// link that plays it from the cloud.
-    source: PathBuf,
     info: ClipInfo,
     /// The mix, filling in as it's decoded (it plays from the start at once).
     pcm: Arc<Pcm>,
@@ -144,7 +122,7 @@ fn load(source: &Path, kept: &mut Kept) -> Result<Loaded, String> {
         })
     });
     let span = recording_span(source, info.duration, kept);
-    Ok(Loaded { source: source.to_path_buf(), info, pcm, span })
+    Ok(Loaded { info, pcm, span })
 }
 
 enum State {
@@ -162,9 +140,6 @@ enum State {
 
 pub struct Viewer {
     clip: PathBuf,
-    /// Only in the cloud: its id there (it plays from there, or its copy
-    /// here).
-    cloud: Option<String>,
     state: State,
     resume: Option<Resume>,
     /// What the editor handed over, until the clip has loaded; then what's
@@ -220,16 +195,11 @@ struct Ready {
     show_frames: bool,
     /// The big play / pause sign after a click on the picture: which, and when.
     flash_play: Option<(bool, Instant)>,
-    /// A marker was added or taken away since the app last asked (it goes
-    /// to the clip's cloud copy too).
-    marked: bool,
     /// The clip's kills and your markers (see `moments.rs`), and where this
     /// file sits in the recording they're kept for.
     moments: crate::moments::Moments,
     span: Span,
     clip: PathBuf,
-    /// What plays (see [`Loaded::source`]).
-    source: PathBuf,
     /// When it was ready to play.
     opened: Instant,
     /// Each sound track's volume, for a clip with them (Tracks).
@@ -241,39 +211,13 @@ struct Ready {
 impl Viewer {
     /// Play `clip`: at `resume` (opened from the editor, or after its edit
     /// was saved), else from the start; with what the editor handed over.
-    pub fn open(ctx: &egui::Context, clip: &Path, resume: Option<Resume>, handoff: Handoff) -> Self {
+    pub fn open(ctx: &egui::Context, clip: &Path, resume: Option<Resume>, mut handoff: Handoff) -> Self {
         if crate::clips::is_image(clip) {
-            return Self { clip: clip.to_path_buf(), cloud: None, state: State::LoadingPicture(crate::picture::load(ctx, clip)), resume: None, handoff: Handoff::default() };
+            return Self { clip: clip.to_path_buf(), state: State::LoadingPicture(crate::picture::load(ctx, clip)), resume: None, handoff: Handoff::default() };
         }
-        Self::open_from(ctx, clip, clip, None, resume, handoff)
-    }
-
-    /// Play `clip`, only in the cloud as `id`: from its copy here (`copy`),
-    /// else at once from the cloud (a link that plays it is asked for as it
-    /// opens).
-    pub fn open_cloud(ctx: &egui::Context, clip: &Path, id: &str, copy: Option<PathBuf>, resume: Option<Resume>, mut handoff: Handoff) -> Self {
-        if let Some(copy) = copy {
-            return Self::open_from(ctx, clip, &copy, Some(id), resume, handoff);
-        }
-        let (tx, rx) = mpsc::channel();
-        let (i, repaint) = (id.to_owned(), ctx.clone());
-        let mut kept = std::mem::take(&mut handoff.kept);
-        std::thread::spawn(move || {
-            let result = crate::cloud::play_links(&i).and_then(|(url, _)| load(Path::new(&url), &mut kept));
-            if let Err(e) = &result {
-                log::warn!("couldn't play cloud clip {i}: {e}");
-            }
-            let _ = tx.send((result, kept));
-            repaint.request_repaint();
-        });
-        Self { clip: clip.to_path_buf(), cloud: Some(id.to_owned()), state: State::Loading(rx), resume, handoff }
-    }
-
-    /// Play `clip` from `source` (the clip itself, or a copy of it).
-    fn open_from(ctx: &egui::Context, clip: &Path, source: &Path, cloud: Option<&str>, resume: Option<Resume>, mut handoff: Handoff) -> Self {
         log::debug!("viewer: opening {}", clip.display());
-        let state = if already_read(source, &handoff.kept) {
-            match load(source, &mut handoff.kept) {
+        let state = if already_read(clip, &handoff.kept) {
+            match load(clip, &mut handoff.kept) {
                 Ok(l) => State::Ready(Box::new(Ready::new(ctx, clip, l, resume, &mut handoff))),
                 Err(e) => {
                     handoff.let_go();
@@ -282,7 +226,7 @@ impl Viewer {
             }
         } else {
             let (tx, rx) = mpsc::channel();
-            let src = source.to_path_buf();
+            let src = clip.to_path_buf();
             let repaint = ctx.clone();
             let mut kept = std::mem::take(&mut handoff.kept);
             std::thread::spawn(move || {
@@ -295,35 +239,7 @@ impl Viewer {
             });
             State::Loading(rx)
         };
-        Self { clip: clip.to_path_buf(), cloud: cloud.map(str::to_owned), state, resume, handoff }
-    }
-
-    /// Only in the cloud: its id there.
-    pub fn cloud_id(&self) -> Option<&str> {
-        self.cloud.as_deref()
-    }
-
-    /// Whether a marker was added or taken away since this was last asked.
-    pub fn take_marked(&mut self) -> bool {
-        match &mut self.state {
-            State::Ready(r) => std::mem::take(&mut r.marked),
-            _ => false,
-        }
-    }
-
-    /// Playing from the cloud, and its copy's here now: on from the copy,
-    /// where it is (scrubbing's as quick as for any clip then).
-    pub fn play_from(&mut self, ctx: &egui::Context, copy: &Path) {
-        // Still opening from the cloud: from the copy instead, at once.
-        let at = match &self.state {
-            State::Ready(r) if r.source == copy => return,
-            State::Ready(_) => self.at(),
-            State::Loading(_) | State::Failed(_) => self.resume,
-            _ => return,
-        };
-        let (clip, cloud) = (self.clip.clone(), self.cloud.clone());
-        let this = std::mem::replace(self, Self::saving(&clip, None));
-        *self = Self::open_from(ctx, &clip, copy, cloud.as_deref(), at, this.into_handoff());
+        Self { clip: clip.to_path_buf(), state, resume, handoff }
     }
 
     /// Opening the editor from here: what it takes over (see `handoff.rs`).
@@ -370,7 +286,7 @@ impl Viewer {
     /// The clip, while its edit is being saved: the app opens it with
     /// [`Viewer::open`] when that's done.
     pub fn saving(clip: &Path, resume: Option<Resume>) -> Self {
-        Self { clip: clip.to_path_buf(), cloud: None, state: State::Saving, resume, handoff: Handoff::default() }
+        Self { clip: clip.to_path_buf(), state: State::Saving, resume, handoff: Handoff::default() }
     }
 
     pub fn is_saving(&self) -> bool {
@@ -384,18 +300,12 @@ impl Viewer {
             return;
         }
         self.clip = to.to_path_buf();
-        // Playing from elsewhere (only in the cloud): only its place changed.
-        if self.cloud.is_some() {
-            if let State::Ready(r) = &mut self.state {
-                r.clip = to.to_path_buf();
-            }
-            return;
-        }
         self.handoff.kept.renamed(from, to);
         match &mut self.state {
             // Everything open keeps playing; only reopening by name follows.
             State::Ready(r) => {
                 r.player.renamed(ctx, to);
+                r.clip = to.to_path_buf();
                 r.strip.renamed(to);
             }
             // On screen already: nothing reads it again.
@@ -599,22 +509,6 @@ impl Viewer {
                     out = nav.next.clone().map_or(ViewerOutcome::Stay, ViewerOutcome::Open);
                 }
             }
-            // In Recently deleted: back to the library, or gone for good.
-            crate::transport::Part::Right if nav.deleted => {
-                let more = Btn::icon(Kind::Ghost, icon::DOTS_THREE).tip("More").show(ui);
-                crate::ui_kit::menu_popup(&more, false, 250.0, |ui| {
-                    if Item::new("Keyboard shortcuts").icon(icon::KEYBOARD).keys(Some(vec!["?".into()])).show(ui).clicked() {
-                        out = ViewerOutcome::Keys;
-                    }
-                    crate::ui_kit::menu_sep(ui);
-                    if Item::new("Delete now…").icon(icon::TRASH).danger().tip("Gone for good: it can't be restored").show(ui).clicked() {
-                        out = ViewerOutcome::DeleteNow;
-                    }
-                });
-                if Btn::primary("Restore").with_icon(icon::ARROW_COUNTER_CLOCKWISE).tip("Back in your library, with its link").show(ui).clicked() {
-                    out = ViewerOutcome::Restore;
-                }
-            }
             crate::transport::Part::Right => {
                 // ⋯: collections, rename, delete.
                 let more = Btn::icon(Kind::Ghost, icon::DOTS_THREE).tip("More").show(ui);
@@ -639,20 +533,11 @@ impl Viewer {
                     if !image && Item::new("Add a marker here").icon(icon::BOOKMARK_SIMPLE).keys(Some(vec!["B".into()])).enabled(matches!(self.state, State::Ready(_))).tip("A pin on the timeline to come back to: [ and ] jump between them").show(ui).clicked() {
                         mark = true;
                     }
-                    if nav.cloud_only && Item::new("Download").icon(icon::CLOUD_ARROW_DOWN).tip("Keep it on this computer").show(ui).clicked() {
-                        out = ViewerOutcome::Download;
+                    if Item::new(if image { "Open in another app" } else { "Open in another player" }).icon(icon::ARROW_SQUARE_OUT).show(ui).clicked() {
+                        out = ViewerOutcome::OpenExternal;
                     }
-                    // Out of the cloud: where it's kept, not a delete.
-                    if nav.delete_from_cloud && Item::new("Remove from cloud").icon(icon::CLOUD_X).enabled(ready).tip("Frees its cloud storage. It stays on the computers that have it").show(ui).clicked() {
-                        out = ViewerOutcome::DeleteFromCloud;
-                    }
-                    if !nav.cloud_only {
-                        if Item::new(if image { "Open in another app" } else { "Open in another player" }).icon(icon::ARROW_SQUARE_OUT).show(ui).clicked() {
-                            out = ViewerOutcome::OpenExternal;
-                        }
-                        if !image && Item::new("Free up space…").icon(icon::HARD_DRIVE).enabled(ready).tip(crate::library_view::FREE_UP_TIP).show(ui).clicked() {
-                            out = ViewerOutcome::FreeUp;
-                        }
+                    if !image && Item::new("Free up space…").icon(icon::HARD_DRIVE).enabled(ready).tip(crate::library_view::FREE_UP_TIP).show(ui).clicked() {
+                        out = ViewerOutcome::FreeUp;
                     }
                     crate::ui_kit::menu_sep(ui);
                     if !image {
@@ -666,31 +551,21 @@ impl Viewer {
                         out = ViewerOutcome::Delete;
                     }
                 });
-                let share_tip = match (image, crate::share::can_drag_out()) {
-                    (true, true) => "Copy it or send it, or drag the picture into any app",
-                    (true, false) => "Copy it or send it",
-                    (false, true) => "Copy it, send it or upload it, or drag the picture into any app",
-                    (false, false) => "Copy it, send it or upload it",
+                let share_tip = if crate::share::can_drag_out() {
+                    "Copy it or send it, or drag the picture into any app"
+                } else {
+                    "Copy it or send it"
                 };
                 // Narrow: Share and Edit as their icons.
                 let narrow = ui.ctx().content_rect().width() < 700.0;
                 let share = if narrow { Btn::icon(Kind::Primary, icon::EXPORT).tip("Share") } else { Btn::primary("Share").with_icon(icon::EXPORT) };
                 let share = share.enabled(ready).tip(if ready { share_tip } else { wait }).show(ui);
-                if let Some(c) = crate::ui_kit::menu_popup(&share, false, 250.0, |ui| crate::library::share_menu(ui, share.rect.left_bottom(), nav.linked, image, nav.cloud_only)).flatten() {
+                if let Some(c) = crate::ui_kit::menu_popup(&share, false, 250.0, |ui| crate::library::share_menu(ui, share.rect.left_bottom(), image)).flatten() {
                     out = ViewerOutcome::Share(c);
                 }
                 let edit = if narrow { Btn::icon(Kind::Normal, icon::SCISSORS) } else { Btn::normal("Edit").with_icon(icon::SCISSORS) };
                 if !image && edit.enabled(ready).tip(if ready { "Trim it, adjust its sound, or save it smaller" } else { wait }).show(ui).clicked() {
                     out = ViewerOutcome::Edit;
-                }
-                // Shared: says so left of the buttons (laid out right to left),
-                // so Share and Edit stay put whether the clip's shared or not.
-                // It opens its link.
-                if let Some((glyph, words, tip)) = &nav.link {
-                    let b = if narrow { Btn::icon(Kind::Ghost, glyph) } else { Btn::ghost(words.clone()).with_icon(glyph) };
-                    if b.tip(*tip).show(ui).clicked() {
-                        out = ViewerOutcome::Share(crate::library::ShareChoice::Link);
-                    }
                 }
             }
             crate::transport::Part::Left => {}
@@ -712,8 +587,7 @@ impl Viewer {
 impl Ready {
     fn new(ctx: &egui::Context, clip: &Path, l: Loaded, resume: Option<Resume>, handoff: &mut Handoff) -> Self {
         let wave = crate::waveform::follow(l.pcm.clone(), 0, ctx);
-        let source = l.source.clone();
-        let (mut player, curtain, taken) = Player::handed_over(ctx, &source, &l.info, l.pcm, Vec::new(), handoff.player.take());
+        let (mut player, curtain, taken) = Player::handed_over(ctx, clip, &l.info, l.pcm, Vec::new(), handoff.player.take());
         // Dev aid: `HASTECLIP_START_AT=<seconds>` starts there (to check a
         // stretch of a clip without scrubbing to it).
         if let Some(t) = std::env::var("HASTECLIP_START_AT").ok().and_then(|s| s.parse::<f64>().ok()) {
@@ -732,11 +606,11 @@ impl Ready {
             // Opened to watch: start right away.
             player.play_on(l.info.duration);
         }
-        let tracks = crate::track_mix::TrackMix::of(clip, &source, &l.info);
+        let tracks = crate::track_mix::TrackMix::of(clip, &l.info);
         let r = Self {
             tracks,
             save_sound: None,
-            strip: handoff.strip(&source).unwrap_or_else(|| Filmstrip::build(ctx, &source, &l.info)),
+            strip: handoff.strip(clip).unwrap_or_else(|| Filmstrip::build(ctx, clip, &l.info)),
             info: l.info,
             player,
             curtain,
@@ -754,11 +628,9 @@ impl Ready {
             drag_out: false,
             show_frames: false,
             flash_play: None,
-            marked: false,
             moments: crate::moments::of(clip),
             span: l.span,
             clip: clip.to_path_buf(),
-            source,
             opened: Instant::now(),
         };
         r.player.set_listening(crate::transport::listening_gain(ctx));
@@ -798,7 +670,6 @@ impl Ready {
             crate::moments::add_marker(&self.clip, at);
         }
         self.moments = crate::moments::of(&self.clip);
-        self.marked = true;
     }
 
     /// One step faster (`up`) or slower through [`SPEEDS`].
@@ -902,7 +773,7 @@ impl Ready {
         // Its tracks, as Tracks sets them, once they're wanted (taken over,
         // the player plays at 1×: at the speed chosen again).
         if let Some(t) = &mut self.tracks
-            && t.tick(&ctx, &mut self.player, &self.source)
+            && t.tick(&ctx, &mut self.player, &self.clip)
         {
             self.player.set_speed(self.speed);
         }
@@ -1042,7 +913,7 @@ impl Ready {
                 crate::transport::volume(ui, Some(100.0));
                 // Each track's volume, beside the clip's.
                 if let Some(t) = &mut self.tracks
-                    && let crate::track_mix::Asked::Save(sound) = t.button(ui, &self.player, &self.source)
+                    && let crate::track_mix::Asked::Save(sound) = t.button(ui, &self.player, &self.clip)
                 {
                     self.save_sound = Some(sound);
                 }
@@ -1159,7 +1030,6 @@ impl Ready {
             Some(crate::transport::Pinned::Remove(t)) => {
                 crate::moments::remove_marker(&self.clip, media::source_time(&self.span.parts, t));
                 self.moments = crate::moments::of(&self.clip);
-                self.marked = true;
             }
             None => {}
         }

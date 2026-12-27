@@ -1,8 +1,16 @@
-# Training the "HasteClip that" detector
+# Training a wake phrase
 
-How `crates/app/assets/wake/hasteclip.onnx` was made. Nothing here is part
-of the app. Run it again to retrain (for example with the voice samples
-people export from the app). A full run takes ~4 h on an RTX 4060 Ti (8 GB) +
+Before running the tools, set these environment variables.
+
+- `WAKE_IPA` contains one or more espeak IPA pronunciations separated by |.
+- `WAKE_PHONES` contains the target sequence of space-separated phonemes for the recognizer.
+- `WAKE_NEAR` contains similar sounding phrases in plain text separated by |.
+- `WAKE_WORDS` contains the spoken command for Windows speech testing.
+
+Use a fresh training directory for each phrase. Cached features, voice
+scores and synthetic takes belong to the phrase that produced them.
+
+A full run takes ~4 h on an RTX 4060 Ti (8 GB) +
 12-thread CPU + 32 GB RAM, and ~200 GB of disk (downloads included).
 
 ## Setup (Python 3.12, Windows)
@@ -27,7 +35,7 @@ Downloads, into this folder:
   `.onnx.json`, huggingface.co/rhasspy/piper-voices, plus `voices.json`).
   Only voices whose model card allows commercial use (CC0, public domain,
   CC BY, Apache, MIT, Unlicense, CMU Arctic). `python src/voice_qa.py`
-  scores each on a plain "HasteClip that" with a phoneme recognizer and
+  scores each on the chosen phrase with a phoneme recognizer and
   writes `voices/quality.json`; voices above 0.45 phoneme error are skipped
   (the MLS voices babble when given English phonemes).
 - `kokoro/`: `kokoro-v1.0.onnx`, `voices-v1.0.bin`
@@ -46,13 +54,10 @@ inside sentences have exact phrase timings.
 
 ## Steps (`run.sh`)
 
-1. `src/gen.py`: synthetic takes. Positives: the phrase in many forms
-   (`src/text.py`: one word/three words/run together, dropped t, accent
-   forms, a pause before "that"), alone or inside gaming talk, said once or
-   twice; native English voices, accented voices (other languages' voices
+1. `src/gen.py`: synthetic takes. Positives: the phrase in the supplied forms
+   once or twice, with native English voices, accented voices (other languages' voices
    reading English phonemes, with sounds they lack swapped for the nearest),
-   Kokoro voices and blends of them. Near misses: parts of the phrase, wrong
-   order, rhymes, "clip that" after other words, everyday gaming phrases.
+   Kokoro voices and blends of them. Include partial phrases and rhymes in `WAKE_NEAR`.
    Test voices/speakers (`TEST_VOICES`, every 10th speaker) are never used
    for train. Piper runs on CPU workers (one thread each), Kokoro on 3 GPU
    workers.
@@ -73,40 +78,13 @@ inside sentences have exact phrase timings.
 5. `src/choose.py models/mlp512.pt 0.3`: thresholds and frames-in-a-row that
    catch the most held-out takes at ≤ 0.3 false saves an hour;
    `src/analyze.py` lists which near misses fire and which takes are missed.
-6. Copy `models/mlp512.onnx` to `crates/app/assets/wake/hasteclip.onnx`,
-   set `THRESHOLD`/`NEED` in `voice.rs`, and check the app agrees:
+6. Copy `models/mlp512.onnx` into `crates/app/assets/wake/`. Set `PHRASE` in `voice.rs`
+   to `Some(Phrase { words: "...", classifier: include_bytes!("../assets/wake/mlp512.onnx") })`, tune `THRESHOLD` and `NEED`, and check the app agrees.
    `HASTECLIP_VOICE_TRACE=1 HASTECLIP_VOICE_SESSION=x.wav cargo test --release counts_a_session -- --ignored --nocapture`
-   prints its per-frame probabilities (they matched Python to 0.005).
+   prints its per-frame probabilities.
 
 Features are computed exactly as the app computes them live (`src/feat.py`):
 the ONNX mel model floors at 80 dB below the loudest value of its whole
 input, so it can't be batched as is; `feat.py` runs the same graph in torch
 with the floor per 80 ms chunk, on the GPU with TF32 off (matches the CPU to
 1e-4).
-
-## Results (2026-10-16)
-
-Held-out voices, harsh simulated mics, at 0.6 × 4: 86 % of 2667 takes saved
-(93–99 % on clean audio; weakest: heavily accented Piper voices, 77 %),
-99/120 of Windows' voices; 0.08 false saves an hour over 25 h of held-out
-LibriSpeech and MLS (8 languages); 0 of 71 of the user's real false-trigger
-snippets; 4 of 77 takes of the old wake phrase. Near misses fired
-14 %, almost all one-sound rhymes ("taste/case/his/paste clip that", "haste
-click that", "hey Steve clip that"); everything else ~0 %.
-
-Tried and not used: convolutions over the 16 frames (more takes at a given
-threshold, but 4 false saves/h on openWakeWord's set); mining the near
-misses the model likes most (rhymes down to ~1–3 %, takes saved down to
-~50–80 %: the nearest near misses are almost the phrase).
-
-Not measured: real people saying the new phrase. Collect takes with the
-app's voice samples (Settings > Voice > Review, export) and add them.
-
-## Pitfalls met
-
-- More than ~4 CUDA processes on an 8 GB card (Kokoro workers + another GPU
-  job) fill it and everything stalls; the phoneme check next to Kokoro
-  jammed twice. Keep GPU stages one at a time.
-- Windows' page file: 8 scene workers × the take file + pools came close to
-  the commit limit; pools are memory-mapped `.npy` for that reason.
-- `np.load(...)["x"]` reads the array again on every access.

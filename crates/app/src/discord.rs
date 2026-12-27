@@ -1,7 +1,6 @@
 //! "Clipping osu! with HasteClip" on your Discord profile while HasteClip
-//! clips or records a game (on unless turned off in Settings → Sharing), with
-//! a Get HasteClip button that others see (Discord doesn't show you your own
-//! activity's buttons). Nothing without a game: clipping runs all day in the
+//! clips or records a game (unless turned off in Settings).
+//! Nothing without a game: clipping runs all day in the
 //! tray, and "Clipping" alone on a profile for hours says nothing (and is what
 //! would make someone turn it off).
 //!
@@ -20,7 +19,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock, mpsc};
 use std::time::{Duration, SystemTime};
 
-use discord_rich_presence::activity::{Activity, Assets, Button, Timestamps};
+use discord_rich_presence::activity::{Activity, Assets, Timestamps};
 use discord_rich_presence::{DiscordIpc, DiscordIpcClient};
 use serde::{Deserialize, Serialize};
 
@@ -28,8 +27,6 @@ use serde::{Deserialize, Serialize};
 const CLIENT_ID: &str = "1556434870572679198";
 /// Its art asset with the HasteClip logo (`assets/discord-logo.png`).
 const LOGO: &str = "logo";
-/// The activity's button: HasteClip's site, which shows what it is first.
-const GET: (&str, &str) = ("Get HasteClip", "https://hasteclip.com");
 /// While wanted but not connected (Discord not running yet), try again this often.
 const RETRY_EVERY: Duration = Duration::from_secs(15);
 /// Fetch Discord's games list again after this long (it's ~13 MB).
@@ -152,7 +149,7 @@ fn activity<'a>(status: &'a Status, icon: Option<&'a str>) -> Activity<'a> {
     // In seconds: Discord takes milliseconds as seconds (whatever the crate
     // says), and a start that far ahead shows a timer stuck at 0:00.
     let since = status.since.duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
-    Activity::new().name(name).details(details).assets(assets).timestamps(Timestamps::new().start(since)).buttons(vec![Button::new(GET.0, GET.1)])
+    Activity::new().name(name).details(details).assets(assets).timestamps(Timestamps::new().start(since))
 }
 
 /// A game Discord knows, by the app's id (`capture::foreground_exe`) and

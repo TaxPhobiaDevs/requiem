@@ -7,19 +7,18 @@
 <p align="center">
   A fast, no-nonsense clip recorder and editor for macOS, Windows and Linux.<br>
   It keeps the last few minutes of your game ready. Press a key when something happens, trim it, share it.<br>
-  Free and open source. No ads, no account, no watermark.
+  Free and open source. No ads, no watermark.
 </p>
 
 <p align="center">
-  <a href="https://github.com/hasteclip/hasteclip/releases/latest"><img src="https://img.shields.io/github/v/release/hasteclip/hasteclip?label=release" alt="Latest release"></a>
-  <a href="#download-history"><img src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FHasteClip%2Fhasteclip%2Fstats%2Fdownloads.json" alt="Downloads"></a>
+  <a href="https://github.com/TaxPhobiaDevs/requiem/releases/latest"><img src="https://img.shields.io/github/v/release/TaxPhobiaDevs/requiem?label=release" alt="Latest release"></a>
+  <a href="#download-history"><img src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FTaxPhobiaDevs%2Frequiem%2Fstats%2Fdownloads.json" alt="Downloads"></a>
   <a href="#platform-support"><img src="https://img.shields.io/badge/platforms-macOS%20%7C%20Windows%20%7C%20Linux-blue" alt="Platforms: macOS, Windows and Linux"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/hasteclip/hasteclip" alt="License: GPL-3.0"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/TaxPhobiaDevs/requiem" alt="License: GPL-3.0"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/hasteclip/hasteclip/releases/latest"><b>Download</b></a> ·
-  <a href="https://hasteclip.com">Website</a> ·
+  <a href="https://github.com/TaxPhobiaDevs/requiem/releases/latest"><b>Download</b></a> ·
   <a href="#features">Features</a> ·
   <a href="#building-from-source">Build from source</a>
 </p>
@@ -42,7 +41,7 @@
 
 ## Download
 
-Download yours from the [latest release](https://github.com/hasteclip/hasteclip/releases/latest). Every package includes ffmpeg.
+Download yours from the [latest release](https://github.com/TaxPhobiaDevs/requiem/releases/latest). Every package includes ffmpeg.
 
 | System | File | Requirements | Updates |
 |---|---|---|---|
@@ -81,7 +80,7 @@ The first time you record or open **Sources**, your desktop asks which screen to
 ## Getting started
 
 1. **Open HasteClip.** Clipping starts right away. It keeps the last minute in memory, and nothing is written to your drive until you save. From then on it starts with your computer, in the tray or menu bar, ready before you play (on Linux, if your desktop has a tray). *Settings → App* turns that off.
-2. **Play.** When something happens, press <kbd>Alt</kbd> + <kbd>F10</kbd> (<kbd>Option</kbd> + <kbd>F10</kbd> on macOS). You can also say **“HasteClip that”** once you turn on *Save by voice* in *Settings → Clipping*.
+2. **Play.** When something happens, press <kbd>Alt</kbd> + <kbd>F10</kbd> (<kbd>Option</kbd> + <kbd>F10</kbd> on macOS).
 3. **Find it in your library.** The clip lands under *Today*, in its game's folder. Click it to watch, then **Edit** to trim it or **Share** to send it.
 
 Then make it yours:
@@ -95,7 +94,7 @@ Clips are saved in a `hasteclip` folder in your Videos folder (Movies on macOS),
 
 ### Clip and record
 
-- **Replay buffer.** It keeps the last 5 seconds to 1 hour in memory. Save it with a shortcut, or by voice once you turn it on: “HasteClip that” is recognised on your computer and never sent anywhere.
+- **Replay buffer.** It keeps the last 5 seconds to 1 hour in memory. Save it with a shortcut.
 - **Clips named after the play.** “3 kills on Mirage”, “Pentakill as Jinx”, “412pp FC”: clips of Counter-Strike 2, Dota 2, League of Legends and osu! are named after what happened. Other games' clips are named by the time.
 - **Recording.** Record straight to disk for as long as you like. A crash or power loss still leaves a playable file.
 - **Go live.** Stream to Twitch, YouTube, Kick or a server of your own, to several at once, at a size, frame rate and bitrate of the stream's own, frame blending and all. Clipping and recording go on beside it, all from one capture.
@@ -126,8 +125,7 @@ Clips are saved in a `hasteclip` folder in your Videos folder (Movies on macOS),
 
 - **A library that sorts itself.** Clips are grouped by day and by game automatically. Collections hold the ones worth keeping. Search, sort, and rename (<kbd>F2</kbd>) or delete a clip with one key.
 - **A player made for clips.** Step frame by frame, jump between moments such as kills and your own markers (<kbd>B</kbd>), and change the speed. Press <kbd>?</kbd> for every shortcut.
-- **Share with a link.** Upload a clip for a link that plays in any browser and right in a Discord chat. No account is needed.
-- **Or share the file.** Copy a clip and paste it anywhere, or drag one (or ten) out of the library into Discord, a chat or a folder. You can also use your system's share sheet.
+- **Share the file.** Copy a clip and paste it anywhere, or drag one (or ten) out of the library into Discord, a chat or a folder. You can also use your system's share sheet.
 - **Export and import.** Move clips to another computer with their edits, markers and collections in one `.hasteclip` file.
 
 ## Compared with other recorders
@@ -137,11 +135,9 @@ Clips are saved in a `hasteclip` folder in your Videos folder (Movies on macOS),
 | **Price** | Free | Free, or $9.99/mo | Free | Free | Free |
 | **Runs on** | macOS, Windows, Linux | Windows | Windows | macOS, Windows, Linux | macOS, Windows, Linux |
 | **Graphics card** | Any | Any | NVIDIA only | Any | Any |
-| **Account** | Not needed | Asks you to sign in | Not needed | Steam account | Not needed |
 | **Ads** | None | Yes, Premium removes them | ? | ? | None |
 | **Open source** | ✅ | — | — | — | ✅ |
 | **How far back it saves** | Up to 1 hour | Up to 10 min | Up to 20 min | Unlimited | Up to 6 hours |
-| **Save a clip by voice** | ✅ | ✅ | With G-Assist | — | — |
 | **Clips named after what happened** | ✅ | ✅ | ? | — | — |
 | **Saves clips by itself** | — | ✅ 16 games | ✅ Highlights | Marks moments only | — |
 | **Highest frame rate** | 540 fps | 144 fps | 240 fps | 60 fps | 120 fps |
@@ -149,7 +145,6 @@ Clips are saved in a `hasteclip` folder in your Videos folder (Movies on macOS),
 | **Each sound on its own track** | ✅ | ✅ | Mic only | — | ✅ |
 | **Smaller files (HEVC or AV1)** | — | ✅ | ✅ | HEVC | ✅ |
 | **HDR video** | — | — | ✅ | — | ✅ |
-| **Share with a link** | ✅ Free, no account | Needs an account, links last 14 days | — | Links last 2 days | — |
 | **Drag clips into Discord** | ✅ | Open the folder first | ? | Export first | — |
 | **Shrink to a size, like 10 MB** | ✅ | — | — | ✅ | — |
 | **Trim** | ✅ | ✅ | ? | ✅ | — |
@@ -160,7 +155,7 @@ Clips are saved in a `hasteclip` folder in your Videos folder (Movies on macOS),
 - **Frame rates:** HasteClip's 540 fps was measured at 1080p on an RTX 4060 Ti. OBS goes higher with custom settings.
 - **HasteClip** records in H.264 so clips play everywhere, and records HDR screens in SDR.
 
-The [full comparison](https://hasteclip.com/compare) adds AMD Adrenalin and Xbox Game Bar, and has more rows, notes and sources. Product names are their owners' trademarks; HasteClip isn't affiliated with any of them. If something here is out of date, please [open an issue](https://github.com/hasteclip/hasteclip/issues).
+Product names are their owners' trademarks. If something here is out of date, please [open an issue](https://github.com/TaxPhobiaDevs/requiem/issues).
 
 ## Platform support
 
@@ -169,8 +164,8 @@ HasteClip is in beta (versions 0.x). It works day to day, but not every feature 
 | Feature | macOS | Windows | Linux |
 |---|:-:|:-:|:-:|
 | Replay buffer, recording, editor, library | ✅ | ✅ | ✅ |
-| Share links, copy, export and import | ✅ | ✅ | ✅ |
-| Voice saving, named clips, per-app sound, webcam | ✅ | ✅ | ✅ |
+| Copy, export and import | ✅ | ✅ | ✅ |
+| Named clips, per-app sound, webcam | ✅ | ✅ | ✅ |
 | Several webcams, other displays, windows, images, text and videos in the video | ✅ | ✅ | ✅ |
 | A web page in the video (alerts, chat) | ✅ | ✅ | ✅ (see below) |
 | Record a single game or app window | ✅ | ✅ | ✅ (see below) |
@@ -204,8 +199,8 @@ You need:
 Then build and run:
 
 ```sh
-git clone https://github.com/hasteclip/hasteclip.git
-cd hasteclip
+git clone https://github.com/TaxPhobiaDevs/requiem.git
+cd requiem
 cargo run --release
 ```
 
@@ -236,23 +231,23 @@ The release scripts build the app and bundle ffmpeg:
 
 ## Download history
 
-<a href="https://github.com/hasteclip/hasteclip/tree/stats">
+<a href="https://github.com/TaxPhobiaDevs/requiem/tree/stats">
  <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/HasteClip/hasteclip/stats/downloads-dark.svg" />
-   <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/HasteClip/hasteclip/stats/downloads.svg" />
-   <img alt="HasteClip's downloads over time, by system" src="https://raw.githubusercontent.com/HasteClip/hasteclip/stats/downloads.svg" />
+   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/TaxPhobiaDevs/requiem/stats/downloads-dark.svg" />
+   <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/TaxPhobiaDevs/requiem/stats/downloads.svg" />
+   <img alt="HasteClip's downloads over time, by system" src="https://raw.githubusercontent.com/TaxPhobiaDevs/requiem/stats/downloads.svg" />
  </picture>
 </a>
 
-Downloads of the installers on GitHub, counted once a day. Updates and update checks aren't counted. The shaded days, before daily counting began, are estimated from release dates. The [stats branch](https://github.com/hasteclip/hasteclip/tree/stats) has the numbers, and how each system's are counted.
+Downloads of the installers on GitHub, counted once a day. Updates and update checks aren't counted. The shaded days, before daily counting began, are estimated from release dates. The [stats branch](https://github.com/TaxPhobiaDevs/requiem/tree/stats) has the numbers, and how each system's are counted.
 
 ## Star history
 
 <a href="https://www.star-history.com/?repos=hasteclip%2Fhasteclip&type=date&legend=bottom-right">
  <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=hasteclip/hasteclip&type=date&theme=dark&legend=bottom-right" />
-   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=hasteclip/hasteclip&type=date&legend=bottom-right" />
-   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=hasteclip/hasteclip&type=date&legend=bottom-right" />
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=TaxPhobiaDevs/requiem&type=date&theme=dark&legend=bottom-right" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=TaxPhobiaDevs/requiem&type=date&legend=bottom-right" />
+   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=TaxPhobiaDevs/requiem&type=date&legend=bottom-right" />
  </picture>
 </a>
 

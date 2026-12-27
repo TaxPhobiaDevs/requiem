@@ -1,5 +1,5 @@
 """Drop takes that don't say what they should: positives whose marked
-phrase the phoneme recognizer doesn't hear as "HasteClip that" (error >
+phrase the phoneme recognizer doesn't hear as the target (error >
 0.5), and near misses that sound exactly like it (error <= 0.1).
 
 usage: python check.py <in.npz> <pos|neg> <out.npz>"""

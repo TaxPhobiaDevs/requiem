@@ -20,8 +20,6 @@ use anyhow::{Context, Result, bail};
 use sha2::{Digest, Sha256};
 
 const TARBALL: &str = "HasteClip-linux-x64.tar.gz";
-/// GitHub's API for the repo's releases, newest first.
-const RELEASES: &str = "https://api.github.com/repos/hasteclip/hasteclip/releases?per_page=10";
 
 /// The installed app: the folder the binary is in, if it's one we can update
 /// (unpacked from a release, ours to write to).
@@ -60,30 +58,8 @@ pub struct Release {
 
 /// The newest release that has a Linux tarball, if it's newer than `current`.
 pub fn check(current: &str) -> Result<Option<Release>> {
-    #[derive(serde::Deserialize)]
-    struct Asset {
-        name: String,
-        browser_download_url: String,
-    }
-    #[derive(serde::Deserialize)]
-    struct GhRelease {
-        tag_name: String,
-        draft: bool,
-        prerelease: bool,
-        assets: Vec<Asset>,
-    }
-    // `HASTECLIP_RELEASES=<url>`: another list in GitHub's form, to try an update.
-    let url = std::env::var("HASTECLIP_RELEASES").unwrap_or_else(|_| RELEASES.to_owned());
-    let releases: Vec<GhRelease> = ureq::get(&url)
-        .header("User-Agent", "HasteClip-updater")
-        .header("Accept", "application/vnd.github+json")
-        .call()
-        .context("GitHub didn't answer")?
-        .body_mut()
-        .read_json()
-        .context("GitHub's answer didn't make sense")?;
-    let newest = releases.into_iter().filter(|r| !r.draft && !r.prerelease).find_map(|r| {
-        let url = |name: &str| r.assets.iter().find(|a| a.name == name).map(|a| a.browser_download_url.clone());
+    let newest = crate::update::releases(10)?.into_iter().find_map(|r| {
+        let url = |name: &str| r.asset(name);
         Some(Release {
             version: r.tag_name.trim_start_matches('v').to_owned(),
             tarball: url(TARBALL)?,
@@ -103,7 +79,7 @@ fn newer(a: &str, b: &str) -> bool {
 /// against its checksum. `progress` gets 0–100. Returns the unpacked folder.
 pub fn download(release: &Release, dir: &Path, mut progress: impl FnMut(u8)) -> Result<PathBuf> {
     let parent = dir.parent().context("the app's folder has no parent")?;
-    let staging = parent.join(".hasteclip-update");
+    let staging = parent.join(".requiem-update");
     let _ = std::fs::remove_dir_all(&staging);
     std::fs::create_dir_all(&staging).context("can't write next to the app's folder")?;
 
@@ -162,7 +138,7 @@ pub fn download(release: &Release, dir: &Path, mut progress: impl FnMut(u8)) -> 
 /// An update downloaded earlier and left unpacked (the app didn't quit
 /// normally since), with its version from the folder's README.
 pub fn pending(dir: &Path) -> Option<(PathBuf, String)> {
-    let unpacked = dir.parent()?.join(".hasteclip-update").join("HasteClip-linux-x64");
+    let unpacked = dir.parent()?.join(".requiem-update").join("HasteClip-linux-x64");
     if !unpacked.join("hasteclip").is_file() {
         return None;
     }
@@ -235,7 +211,7 @@ mod tests {
     #[test]
     fn update_replaces_files_in_place() {
         let root = std::env::temp_dir().join(format!("hc-update-test-{}", std::process::id()));
-        let (old, new) = (root.join("app"), root.join(".hasteclip-update").join("HasteClip-linux-x64"));
+        let (old, new) = (root.join("app"), root.join(".requiem-update").join("HasteClip-linux-x64"));
         std::fs::create_dir_all(old.join("lib")).unwrap();
         std::fs::create_dir_all(new.join("lib")).unwrap();
         std::fs::write(old.join("hasteclip"), "old").unwrap();
@@ -249,7 +225,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(old.join("lib/a.so")).unwrap(), "new");
         assert_eq!(std::fs::read_to_string(old.join("lib/b.so")).unwrap(), "new");
         assert_eq!(std::fs::read_to_string(old.join("mine.txt")).unwrap(), "kept");
-        assert!(!root.join(".hasteclip-update").exists());
+        assert!(!root.join(".requiem-update").exists());
         let _ = std::fs::remove_dir_all(&root);
     }
 }
