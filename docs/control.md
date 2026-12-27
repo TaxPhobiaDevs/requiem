@@ -13,7 +13,7 @@ The code is `crates/app/src/control.rs`.
 
 ## Connecting
 
-1. Open a TCP connection to `127.0.0.1:52131`. It's the port HasteClip
+1. Open a TCP connection to `127.0.0.1:52141`. It's the port HasteClip
    already holds so that only one copy of it runs.
 2. Write the four bytes `ctrl`.
 3. From then on, each side writes one JSON object per line (UTF-8, ending in
@@ -141,7 +141,7 @@ From Python:
 ```python
 import json, socket
 
-s = socket.create_connection(("127.0.0.1", 52131))
+s = socket.create_connection(("127.0.0.1", 52141))
 s.sendall(b'ctrl{"hello":2,"client":"example"}\n')
 lines = s.makefile()
 print(lines.readline())  # HasteClip's hello
