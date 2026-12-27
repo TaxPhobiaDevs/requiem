@@ -829,6 +829,7 @@ impl<'a> Btn<'a> {
             }
         }
         crate::demo::mark(ui.ctx(), || format!("button:{}", if self.label.is_empty() { self.tip.as_deref().unwrap_or("") } else { &self.label }), resp.rect);
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, usable, if self.label.is_empty() { self.tip.as_deref().unwrap_or("") } else { &self.label }));
         if let Some(why) = &self.locked {
             // Its own click, apart from the button's: it says why, and the
             // button reports none.
@@ -1243,13 +1244,16 @@ pub struct Item<'a> {
     right: Option<String>,
     keys: Option<Vec<String>>,
     danger: bool,
+    /// One of several to choose from, with its own picture: a check at its
+    /// right says it's the one.
+    chosen: Option<bool>,
     enabled: bool,
     tip: Option<String>,
 }
 
 impl<'a> Item<'a> {
     pub fn new(label: impl Into<String>) -> Self {
-        Self { icon: None, image: None, check: None, label: label.into(), right: None, keys: None, danger: false, enabled: true, tip: None }
+        Self { icon: None, image: None, check: None, label: label.into(), right: None, keys: None, danger: false, chosen: None, enabled: true, tip: None }
     }
     pub fn icon(mut self, icon: &'a str) -> Self {
         self.icon = Some(icon);
@@ -1261,6 +1265,10 @@ impl<'a> Item<'a> {
     }
     pub fn check(mut self, on: bool) -> Self {
         self.check = Some(on);
+        self
+    }
+    pub fn chosen(mut self, on: bool) -> Self {
+        self.chosen = Some(on);
         self
     }
     pub fn value(mut self, v: impl Into<String>) -> Self {
@@ -1293,7 +1301,8 @@ impl<'a> Item<'a> {
         let g = ui.painter().layout_no_wrap(self.label.clone(), theme::font(13.5, W::Regular), Color32::PLACEHOLDER);
         let lead = if self.icon.is_some() || self.image.is_some() || self.check.is_some() { 24.0 } else { 0.0 };
         let right = self.right.as_ref().map_or(0.0, |r| ui.painter().layout_no_wrap(r.clone(), theme::font(12.5, W::Regular), Color32::PLACEHOLDER).size().x + 18.0)
-            + self.keys.as_ref().map_or(0.0, |k| key_hint_width(ui, k, 11.0) + 18.0);
+            + self.keys.as_ref().map_or(0.0, |k| key_hint_width(ui, k, 11.0) + 18.0)
+            + if self.chosen.is_some() { 28.0 } else { 0.0 };
         9.0 + lead + g.size().x + right + 10.0
     }
 
@@ -1309,7 +1318,18 @@ impl<'a> Item<'a> {
         let (rect, resp) = ui.allocate_exact_size(vec2(w, 30.0), if self.enabled { Sense::click() } else { Sense::hover() });
         crate::demo::mark(ui.ctx(), || format!("button:{}", self.label), rect);
         let open = sub && egui::Popup::is_id_open(ui.ctx(), egui::containers::menu::SubMenu::id_from_widget_id(resp.id));
-        let hv = theme::toggle(ui.ctx(), resp.id.with("hv"), self.enabled && (resp.hovered() || open), theme::FAST * 0.7);
+        if self.enabled {
+            ROWS.with(|r| {
+                if let Some(rows) = r.borrow_mut().last_mut() {
+                    rows.push(resp.id);
+                }
+            });
+        }
+        resp.widget_info(|| match self.check.or(self.chosen) {
+            Some(on) => egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, self.enabled, on, &self.label),
+            None => egui::WidgetInfo::labeled(egui::WidgetType::Button, self.enabled, &self.label),
+        });
+        let hv = theme::toggle(ui.ctx(), resp.id.with("hv"), self.enabled && (resp.hovered() || resp.has_focus() || open), theme::FAST * 0.7);
         if hv > 0.0 {
             ui.painter().rect_filled(rect, 5, theme::fade(if p.dark { p.sel } else { p.control }, hv));
         }
@@ -1335,6 +1355,11 @@ impl<'a> Item<'a> {
         if sub {
             painter.text(Pos2::new(right_x, rect.center().y), Align2::RIGHT_CENTER, icon::CARET_RIGHT, FontId::proportional(12.0), p.text3);
             right_x -= 18.0;
+        } else if let Some(on) = self.chosen {
+            if on {
+                painter.text(Pos2::new(right_x, rect.center().y), Align2::RIGHT_CENTER, icon::CHECK, FontId::proportional(13.0), p.text);
+            }
+            right_x -= 24.0;
         } else if let Some(k) = &self.keys {
             let kw = key_hint_width(ui, k, 11.0);
             key_hint(&painter, Pos2::new(right_x - kw, rect.center().y), k, 11.0, p.text3);
@@ -1372,6 +1397,39 @@ struct MenuWidth {
 
 thread_local! {
     static MENUS: std::cell::RefCell<Vec<egui::Id>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// The rows of each of those that can be chosen, top to bottom.
+    static ROWS: std::cell::RefCell<Vec<Vec<egui::Id>>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The menu opening now was opened from the keyboard: its first row gets
+/// the focus.
+fn first_row_id() -> egui::Id {
+    egui::Id::new("ui_kit_menu_first_row")
+}
+
+/// Up and down through a menu's `rows`, round from the last to the first,
+/// while one of them has the focus.
+fn move_through_rows(ctx: &egui::Context, rows: &[egui::Id]) {
+    let Some(&first) = rows.first() else { return };
+    if ctx.data_mut(|d| d.remove_temp::<bool>(first_row_id())).is_some() {
+        ctx.memory_mut(|m| m.request_focus(first));
+        ctx.request_repaint();
+        return;
+    }
+    let focused = ctx.memory(|m| m.focused());
+    let Some(at) = focused.and_then(|f| rows.iter().position(|r| *r == f)) else { return };
+    // Kept from egui, which would go to whatever's nearest, in the menu or not.
+    let keep = egui::EventFilter { vertical_arrows: true, horizontal_arrows: true, ..Default::default() };
+    ctx.memory_mut(|m| m.set_focus_lock_filter(rows[at], keep));
+    let (up, down) = ctx.input(|i| (i.key_pressed(egui::Key::ArrowUp), i.key_pressed(egui::Key::ArrowDown)));
+    let to = match (up, down) {
+        (true, false) => (at + rows.len() - 1) % rows.len(),
+        (false, true) => (at + 1) % rows.len(),
+        _ => return,
+    };
+    ctx.memory_mut(|m| m.request_focus(rows[to]));
+    // Drawn again before the next key, for the row to keep its arrows.
+    ctx.request_repaint();
 }
 
 /// The width rows of the menu being laid out are drawn at.
@@ -1415,8 +1473,11 @@ pub fn menu_body<R>(ui: &mut egui::Ui, w: f32, add: impl FnOnce(&mut egui::Ui) -
         ui.set_min_height(h.min(room.max(80.0)));
     }
     MENUS.with(|s| s.borrow_mut().push(key));
+    ROWS.with(|r| r.borrow_mut().push(Vec::new()));
     let out = egui::ScrollArea::vertical().id_salt(key.with("scroll")).max_height(room.max(80.0)).auto_shrink([false, true]).show(ui, add);
     MENUS.with(|s| s.borrow_mut().pop());
+    let rows = ROWS.with(|r| r.borrow_mut().pop()).unwrap_or_default();
+    move_through_rows(ui.ctx(), &rows);
     ui.data_mut(|d| d.insert_temp(tall, out.content_size.y));
     out.inner
 }
@@ -1424,21 +1485,46 @@ pub fn menu_body<R>(ui: &mut egui::Ui, w: f32, add: impl FnOnce(&mut egui::Ui) -
 /// How far a menu stays from the window's top and bottom (its frame too).
 const MENU_EDGE: f32 = 16.0;
 
-/// A row that opens a submenu to its right on hover.
+/// A row that opens a submenu to its right on hover, or from the keyboard
+/// (Enter or right; left goes back).
 pub fn submenu<R>(ui: &mut egui::Ui, item: Item, content: impl FnOnce(&mut egui::Ui) -> R) -> Option<R> {
     let natural = item.natural_width(ui) + 18.0;
     menu_saw(ui, natural);
     let w = natural.max(menu_min_width(ui));
     let resp = item.paint(ui, w, true);
+    use egui::containers::menu::{MenuState, SubMenu};
+    let sub = SubMenu::id_from_widget_id(resp.id);
+    let was_open = egui::Popup::is_id_open(ui.ctx(), sub);
+    let (left, right) = ui.input(|i| (i.key_pressed(egui::Key::ArrowLeft), i.key_pressed(egui::Key::ArrowRight)));
+    let entered = resp.clicked() && !resp.clicked_by(egui::PointerButton::Primary);
+    if !was_open && resp.has_focus() && (entered || right) {
+        ui.data_mut(|d| d.insert_temp(first_row_id(), true));
+        if right && !entered {
+            MenuState::mark_shown(ui.ctx(), sub);
+            MenuState::from_ui(ui, |s, _| s.open_item = Some(sub));
+        }
+    }
+    let mut back = false;
     let style = std::sync::Arc::new({
         let mut s = (*ui.ctx().global_style()).clone();
         menu_style(&mut s);
         s
     });
-    egui::containers::menu::SubMenu::new()
+    let out = SubMenu::new()
         .config(egui::containers::menu::MenuConfig::new().style(egui::style::StyleModifier::new(move |s: &mut egui::Style| *s = (*style).clone())))
-        .show(ui, &resp, |ui| menu_body(ui, menu_floor(220.0), content))
-        .map(|r| r.inner)
+        .show(ui, &resp, |ui| {
+            let out = menu_body(ui, menu_floor(220.0), content);
+            // The focus in here (not on the row that opened it).
+            back = left && was_open && !resp.has_focus() && ui.memory(|m| m.focused()).is_some();
+            out
+        })
+        .map(|r| r.inner);
+    if back {
+        MenuState::from_ui(ui, |s, _| s.open_item = None);
+        resp.request_focus();
+        ui.ctx().request_repaint();
+    }
+    out
 }
 
 /// A divider between a menu's groups.
@@ -1467,6 +1553,48 @@ pub fn menu_head(ui: &mut egui::Ui, text: &str) {
 /// right edge).
 pub fn menu_popup<R>(resp: &Response, left: bool, width: f32, content: impl FnOnce(&mut egui::Ui) -> R) -> Option<R> {
     menu_popup_at(resp, if left { egui::RectAlign::BOTTOM_START } else { egui::RectAlign::BOTTOM_END }, width, content)
+}
+
+/// [`menu_popup`], worked from the keyboard too: opened with Enter or Space
+/// it has the focus, up and down go through its rows, and once it's closed
+/// `resp` has the focus again.
+pub fn menu_popup_keys<R>(resp: &Response, left: bool, width: f32, content: impl FnOnce(&mut egui::Ui) -> R) -> Option<R> {
+    let ctx = &resp.ctx;
+    let by_keys = resp.id.with("menu_by_keys");
+    let was_open = egui::Popup::is_id_open(ctx, resp.id.with("menu"));
+    if resp.clicked() && !resp.clicked_by(egui::PointerButton::Primary) && !was_open {
+        ctx.data_mut(|d| {
+            d.insert_temp(by_keys, true);
+            d.insert_temp(first_row_id(), true);
+        });
+    }
+    let out = menu_popup(resp, left, width, content);
+    if ctx.data(|d| d.get_temp::<bool>(by_keys)).is_some() {
+        if ctx.input(|i| i.pointer.any_pressed()) {
+            // On with the pointer.
+            ctx.data_mut(|d| d.remove_temp::<bool>(by_keys));
+        } else if out.is_none() && !resp.clicked() {
+            ctx.data_mut(|d| d.remove_temp::<bool>(by_keys));
+            resp.request_focus();
+        } else {
+            // Closed by a key, it's gone in the next frame only.
+            if ctx.input(|i| i.key_pressed(egui::Key::Escape) || i.key_pressed(egui::Key::Enter) || i.key_pressed(egui::Key::Space)) {
+                ctx.request_repaint();
+            }
+        }
+    }
+    out
+}
+
+/// A line round `resp` while the keyboard is on it, just outside it, with a
+/// dark one inside: seen on a button of any colour.
+pub fn focus_ring(ui: &egui::Ui, resp: &Response, radius: u8) {
+    if !resp.has_focus() {
+        return;
+    }
+    let p = theme::pal(ui);
+    ui.painter().rect_stroke(resp.rect, radius, Stroke::new(1.0, p.ground), egui::StrokeKind::Inside);
+    ui.painter().rect_stroke(resp.rect, radius, Stroke::new(1.5, p.text), egui::StrokeKind::Outside);
 }
 
 /// A menu opened by clicking `resp`, to its right, its bottom level with
@@ -2108,9 +2236,9 @@ fn shift(shape: &mut egui::Shape, offset: Vec2, opacity: f32) {
     }
 }
 
-/// How near a dialog comes to the window's top and bottom: one taller than
-/// the room between scrolls.
-const DIALOG_EDGE: f32 = 24.0;
+/// How near a dialog comes to the window's top and bottom, clear of the top
+/// bar: one taller than the room between scrolls.
+const DIALOG_EDGE: f32 = crate::topbar::H + 8.0;
 /// The least room a dialog is given, however short the window.
 const DIALOG_MIN_ROOM: f32 = 120.0;
 /// How far a dialog that scrolls reaches into the box's right margin, for

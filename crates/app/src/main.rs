@@ -96,6 +96,7 @@ mod tray_badge;
 mod theme;
 mod transfer;
 mod time_field;
+mod topbar;
 mod ui_kit;
 mod update;
 #[cfg(target_os = "macos")]
@@ -113,6 +114,8 @@ mod voice_review;
 mod voice_samples;
 mod web_images;
 mod whats_new;
+#[cfg(windows)]
+mod window_frame;
 mod viewer;
 mod waveform;
 mod wheel;
@@ -263,13 +266,15 @@ fn main() -> eframe::Result<()> {
         .with_min_inner_size([560.0, 420.0])
         .with_title("HasteClip")
         .with_icon(app_icon());
-    // macOS: no title bar; the rail runs to the top, under the traffic lights.
+    // The top bar stands in for the system's title bar (`topbar.rs`). macOS:
+    // the window's content runs under its traffic lights. (Windows keeps the
+    // window's frame: `window_frame.rs` takes its caption away.)
     #[cfg(target_os = "macos")]
     let viewport = viewport.with_fullsize_content_view(true).with_titlebar_shown(false).with_title_shown(false);
     // Wayland names the window's app by this (its icon and name come from
     // the `.desktop` file of the same name).
     #[cfg(target_os = "linux")]
-    let viewport = viewport.with_app_id(portal_shortcuts::APP_ID);
+    let viewport = viewport.with_app_id(portal_shortcuts::APP_ID).with_decorations(false);
     let options = eframe::NativeOptions {
         viewport,
         wgpu_options: wgpu_options(),
@@ -313,6 +318,9 @@ fn main() -> eframe::Result<()> {
                 }
                 None => log::warn!(target: "hasteclip::system", "the window draws without a graphics card: video can't be shown on it"),
             }
+            // Before the window shows, so its caption is never seen.
+            #[cfg(windows)]
+            window_frame::install(cc);
             #[cfg(target_os = "macos")]
             shell::centre_window_buttons(cc);
             ui_kit::apply(&cc.egui_ctx);
@@ -585,6 +593,7 @@ const TOAST_FOR: Duration = Duration::from_millis(3200);
 
 struct App {
     pub(crate) page: Page,
+    topbar: topbar::TopBar,
     rec_state: RecState,
     /// When the recording, and the stream, started (for their timers).
     rec_started: Option<Instant>,
@@ -938,6 +947,7 @@ impl App {
             service,
             voice: voice::Voice::start(|| quick_save.clone(), live_audio.clone(), ctx.clone()),
             voice_review: Default::default(),
+            topbar: Default::default(),
             quick_save,
             control,
             hotkeys,
@@ -1642,10 +1652,38 @@ impl eframe::App for App {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
         }
 
+        // A menu open since last frame, the bar's among them: a key that
+        // closes it now does nothing else.
+        let menu_open = egui::Popup::is_any_open(&ctx);
+        // The viewer in fullscreen: the picture from edge to edge.
+        let edge_to_edge = self.page == Page::View && ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
         // The rail on every page but the player and editor, which get the
-        // whole window (capture keeps running underneath and the shortcuts
-        // still work).
+        // window's width (capture keeps running underneath and the shortcuts
+        // still work); the top bar over them all.
         let full = matches!(self.page, Page::Edit | Page::View);
+        #[cfg(windows)]
+        {
+            window_frame::follow_look(frame, theme::pal(ui).dark);
+            shell::keep_drawing_while_held(frame);
+            // Pressing the bar to drag it closes a menu, as pressing
+            // anything else does.
+            if window_frame::take_press() {
+                egui::Popup::close_all(&ctx);
+            }
+        }
+        if !edge_to_edge {
+            egui::Panel::top("topbar")
+                .resizable(false)
+                .show_separator_line(false)
+                .exact_size(topbar::H)
+                .frame(egui::Frame::NONE)
+                .show(ui, |ui| self.top_bar(ui, full));
+        } else {
+            #[cfg(windows)]
+            window_frame::set_zones(topbar::Zones::NONE);
+        }
+        #[cfg(target_os = "linux")]
+        topbar::window_edges(&ctx);
         if !full {
             egui::Panel::left("rail")
                 .resizable(false)
@@ -1677,22 +1715,11 @@ impl eframe::App for App {
         }
         self.toasts(&ctx, frame);
 
-        // The viewer in fullscreen: the picture from edge to edge.
-        let edge_to_edge = self.page == Page::View && ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
         let p = theme::pal(ui);
-        // The title bar is the rail's colour, framing the page with it; with
-        // no rail (the player, editor) it's the page's, so it reads as the
-        // page's own top. It changes as the rail goes and comes back.
-        #[cfg(target_os = "windows")]
-        {
-            let t = theme::toggle(&ctx, egui::Id::new("title_bar_page"), full, theme::NORMAL);
-            shell::tint_title_bar(frame, theme::mix(p.ground, p.base, t), p.dark);
-            shell::keep_drawing_while_held(frame);
-        }
-        let framed = !full && shell::framed_page();
         let page_rect = ui.available_rect_before_wrap();
-        // The frame's colour shows round the page's rounded corner.
-        if framed {
+        // The page sits in a frame of the top bar and the rail, whose colour
+        // shows round its rounded corner.
+        if !full {
             ui.painter().rect_filled(page_rect, 0, p.ground);
         }
         let central = if edge_to_edge || full {
@@ -1701,8 +1728,8 @@ impl eframe::App for App {
             // Pages that scroll run to the window's bottom edge.
             egui::Frame::new()
                 .fill(p.base)
-                .corner_radius(egui::CornerRadius { nw: if framed { shell::PAGE_CORNER } else { 0 }, ..Default::default() })
-                .inner_margin(egui::Margin { left: ui_kit::PAGE_MARGIN, right: ui_kit::PAGE_MARGIN, top: if shell::under_titlebar() { 0 } else { 4 }, bottom: 0 })
+                .corner_radius(egui::CornerRadius { nw: shell::PAGE_CORNER, ..Default::default() })
+                .inner_margin(egui::Margin { left: ui_kit::PAGE_MARGIN, right: ui_kit::PAGE_MARGIN, top: 4, bottom: 0 })
         };
         laps.lap("bars");
         // A dialog or menu open (now, or drawn last frame): it gets the keys.
@@ -1715,6 +1742,7 @@ impl eframe::App for App {
             || self.setup_open
             || self.show_keys.is_some()
             || ctx.memory(|m| m.top_modal_layer().is_some())
+            || menu_open
             || ctx.any_popup_open();
         ui_kit::set_overlay_open(&ctx, overlay);
         // Another page, game, collection or Settings pane starts at the top.
@@ -1751,7 +1779,7 @@ impl eframe::App for App {
                 Page::Edit => ui_kit::arrive(ui, |ui| self.editor_page(ui)),
                 Page::View => ui_kit::arrive_on(ui, if edge_to_edge { Color32::BLACK } else { p.base }, |ui| self.viewer_page(ui, frame)),
             });
-        if framed {
+        if !full {
             shell::page_edge(ui.painter(), page_rect, p.line);
         }
 
@@ -1802,6 +1830,8 @@ impl eframe::App for App {
         if let Some(demo) = &mut self.demo {
             demo.input(ctx, raw_input);
         }
+        #[cfg(target_os = "linux")]
+        topbar::release_pointer(ctx, raw_input);
         ui_kit::replay_click(ctx, raw_input);
         self.autoscroll.input(ctx, raw_input);
         wheel::match_system(ctx, raw_input);
@@ -2357,7 +2387,7 @@ impl App {
     }
 }
 
-// --- Capture status beside the recorder ---
+// --- Capture status beside the recorder, in the top bar ---
 impl App {
     /// How the capture kept up in its last whole second, for the status by
     /// the recorder: looked up a few times a second while capturing.
@@ -2376,7 +2406,7 @@ impl App {
     /// Shown while frames are being skipped, as a frame rate counter would
     /// say it: how many of the last whole second's ("Skipping 30 of 60
     /// fps"), what that does to the clip, and what the settings are; a click
-    /// opens Settings. `compact`: a narrow window, just the count. Laid out
+    /// opens Settings. `compact`: a narrow window, a sign and the count. Laid out
     /// right to left, before the recorder.
     pub(crate) fn skipped_warning(&mut self, ui: &mut egui::Ui, compact: bool) {
         let Some(s) = self.health.and_then(|h| h.last_second).filter(|s| s.skipped > 0) else { return };
@@ -2400,7 +2430,7 @@ impl App {
             if blending { format!(", blended from {} fps", r.fps * r.blend_samples()) } else { String::new() },
             if blending { ", and so does turning off frame blending" } else { "" },
         );
-        let shown = if compact { format!("{}  {lost} of {} skipped", egui_phosphor::regular::WARNING, r.fps) } else { format!("{}  {text}", egui_phosphor::regular::WARNING) };
+        let shown = if compact { format!("{} {lost}", egui_phosphor::regular::WARNING) } else { format!("{}  {text}", egui_phosphor::regular::WARNING) };
         let label = egui::Label::new(theme::text(shown, 13.0, theme::W::Semibold).color(warn)).sense(egui::Sense::click());
         ui.add_space(6.0);
         let response = ui.add(label).on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -2448,7 +2478,7 @@ impl App {
                  Each {fps} fps frame blends {} looks at {looks_at}, {} a second. Fewer looks, or a lower resolution, give it less to do. Click to open Settings.",
                 b.looks, b.rate,
             );
-            let shown = if compact { format!("{}  {missed} missed", egui_phosphor::regular::WARNING) } else { format!("{}  {text}", egui_phosphor::regular::WARNING) };
+            let shown = if compact { format!("{} {missed}", egui_phosphor::regular::WARNING) } else { format!("{}  {text}", egui_phosphor::regular::WARNING) };
             let label = egui::Label::new(theme::text(shown, 13.0, theme::W::Semibold).color(p.warn)).sense(egui::Sense::click());
             ui.add_space(6.0);
             let response = ui.add(label).on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand);

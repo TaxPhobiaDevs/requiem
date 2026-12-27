@@ -17,6 +17,8 @@ enum Slot {
 #[derive(Default)]
 pub struct WebImages {
     by_url: HashMap<String, Slot>,
+    /// The colour each is known by (`topbar::colour`).
+    colours: HashMap<String, Option<egui::Color32>>,
 }
 
 impl WebImages {
@@ -35,13 +37,19 @@ impl WebImages {
         if let Slot::Loading(cell) = slot
             && let Some(image) = cell.get()
         {
-            let texture = image.clone().map(|img| ctx.load_texture(format!("web-image-{url}"), img, egui::TextureOptions::LINEAR));
+            self.colours.insert(url.to_owned(), image.as_ref().and_then(crate::topbar::colour));
+            let texture = image.clone().map(|img| ctx.load_texture(format!("web-image-{url}"), img, crate::app_icons::MIPMAPPED));
             *slot = Slot::Ready(texture);
         }
         match slot {
             Slot::Ready(texture) => texture.clone(),
             Slot::Loading(_) => None,
         }
+    }
+
+    /// The colour of the icon at `url`, once it's loaded.
+    pub fn colour(&self, url: &str) -> Option<egui::Color32> {
+        self.colours.get(url).copied().flatten()
     }
 }
 

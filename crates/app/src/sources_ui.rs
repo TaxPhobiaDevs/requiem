@@ -395,7 +395,7 @@ impl App {
         // The whole page, its margins too (the central panel's, `main`): the
         // sections go edge to edge.
         let inner = ui.max_rect();
-        let top = if crate::shell::under_titlebar() { 0.0 } else { 4.0 };
+        let top = 4.0;
         let page = egui::Rect::from_min_max(inner.min - egui::vec2(PAD, top), inner.max + egui::vec2(PAD, 0.0));
         let places = self.sections(ui.ctx(), page);
         // A click anywhere nothing else takes it (the heading, the panel,

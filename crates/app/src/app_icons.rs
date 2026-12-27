@@ -17,7 +17,7 @@ const SIZE: u32 = 64;
 
 /// Smooth however small it's drawn: plain linear filtering only blends the
 /// four nearest pixels, so shrinking 64 to 26 made edges jagged.
-const MIPMAPPED: egui::TextureOptions = egui::TextureOptions::LINEAR.with_mipmap_mode(Some(egui::TextureFilter::Linear));
+pub const MIPMAPPED: egui::TextureOptions = egui::TextureOptions::LINEAR.with_mipmap_mode(Some(egui::TextureFilter::Linear));
 
 /// How long before asking again for an app that had no icon.
 const RETRY: Duration = Duration::from_secs(10);
@@ -45,6 +45,8 @@ pub struct AppIcons {
     slots: HashMap<String, Slot>,
     /// Pixels read on a thread, waiting to become textures.
     done: Arc<Mutex<Vec<(String, Found)>>>,
+    /// The colour each is known by (`topbar::colour`).
+    colours: HashMap<String, Option<egui::Color32>>,
 }
 
 impl AppIcons {
@@ -56,7 +58,11 @@ impl AppIcons {
         }
         let finished: Vec<_> = std::mem::take(&mut *self.done.lock().unwrap());
         for (app, found) in finished {
-            let texture = |px: &[u8]| ctx.load_texture(format!("app icon {app}"), egui::ColorImage::from_rgba_unmultiplied([SIZE as usize, SIZE as usize], px), MIPMAPPED);
+            let mut texture = |px: &[u8]| {
+                let image = egui::ColorImage::from_rgba_unmultiplied([SIZE as usize, SIZE as usize], px);
+                self.colours.insert(app.clone(), crate::topbar::colour(&image));
+                ctx.load_texture(format!("app icon {app}"), image, MIPMAPPED)
+            };
             let slot = match found {
                 Found::Live(px) => Slot::Ready(texture(&px)),
                 Found::Saved(px) => Slot::Saved(texture(&px), Instant::now()),
@@ -95,6 +101,11 @@ impl AppIcons {
             ctx.request_repaint();
         });
         shown
+    }
+
+    /// The colour of app `id`'s icon, once it's been read.
+    pub fn colour(&self, id: &str) -> Option<egui::Color32> {
+        self.colours.get(id).copied().flatten()
     }
 }
 

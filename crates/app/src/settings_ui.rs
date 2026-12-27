@@ -185,7 +185,6 @@ impl App {
         let side = ui_kit::PAGE_MARGIN as f32 - 10.0;
         let inner = Rect::from_min_max(rect.min + vec2(side, 0.0), rect.max - vec2(0.0, side));
         let head = Rect::from_min_size(inner.min, vec2(inner.width(), crate::shell::HEAD_H));
-        crate::shell::drag_window_area(ui, Rect::from_min_size(head.min, vec2(70.0, head.height())), "settings_panel_head");
         let title_x = rect.left() + ui_kit::PAGE_MARGIN as f32;
         let mut hui = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(Pos2::new(title_x, head.top()), head.max)).layout(egui::Layout::left_to_right(egui::Align::Center)));
         hui.label(theme::text("Settings", 20.0, W::Semibold).color(p.text));

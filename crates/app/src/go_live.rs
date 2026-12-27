@@ -12,7 +12,7 @@ use crate::ui_kit::Dismissed as _;
 
 impl App {
     /// "Go live on Twitch and YouTube?", while it's asked for (Go live… in
-    /// the recorder's menu).
+    /// the top bar's menu).
     pub(crate) fn go_live_dialog(&mut self, ctx: &egui::Context) {
         if !self.go_live_open {
             return;

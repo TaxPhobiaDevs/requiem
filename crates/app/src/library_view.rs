@@ -88,7 +88,7 @@ impl App {
         let days = self.shown.days.clone();
         let shown_count = self.shown.clips.len();
 
-        // The heading: what's shown, how many, the order, fold all; recorder.
+        // The heading: what's shown, how many, the order, fold all.
         let title = self.filter_name(&self.library_filter);
         let (in_filter, shots) = (self.shown.in_filter, self.shown.shots_in_filter);
         let count = if query.is_empty() {
@@ -132,8 +132,7 @@ impl App {
                 let all_folded = days.iter().all(|d| app.folded.contains(d));
                 let fold_label = if all_folded { "Expand all" } else { "Collapse all" };
                 if tight {
-                    // Not enough room: the order and fold-all in a menu (the
-                    // recorder keeps its words longer).
+                    // Not enough room: the order and fold-all in a menu.
                     let r = Btn::icon(Kind::Ghost, icon::DOTS_THREE).small().id("lib_more").tip(format!("Order: {}", sort.label())).show(ui);
                     ui_kit::menu_popup(&r, true, 200.0, |ui| {
                         ui_kit::menu_head(ui, "Order");
@@ -477,7 +476,6 @@ impl App {
         let inner = Rect::from_min_max(rect.min + vec2(side, 0.0), rect.max - vec2(0.0, side));
         // Title and search on the heading's row.
         let head = Rect::from_min_size(inner.min, vec2(inner.width(), crate::shell::HEAD_H));
-        crate::shell::drag_window_area(ui, Rect::from_min_size(head.min, vec2(70.0, head.height())), "panel_head");
         // The title where every page's is: the page margin from the rail.
         let title_x = rect.left() + ui_kit::PAGE_MARGIN as f32;
         let mut hui = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(Pos2::new(title_x, head.top()), head.max)).layout(egui::Layout::left_to_right(egui::Align::Center)));
@@ -787,7 +785,6 @@ impl App {
     /// do it, and the shortcut you'll use.
     fn empty_state(&mut self, ui: &mut egui::Ui) {
         let p = theme::pal(ui);
-        self.page_head(ui, "", |_, _| {});
         // What stops clipping (no ffmpeg; on macOS, Screen Recording not
         // allowed) is said here too, as over a library with clips. A first
         // launch's library is empty, and the permissions screen's Not now
