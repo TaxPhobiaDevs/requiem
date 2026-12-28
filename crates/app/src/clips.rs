@@ -138,7 +138,8 @@ pub fn scan_with_stamp(lib: &Path) -> (Vec<Clip>, Vec<Option<SystemTime>>) {
         stamps.push((folder, time));
     }
     ids.keep();
-    clips.sort_by(|a, b| b.captured_at().cmp(&a.captured_at()));
+    // The time is read from the name: once a clip, not at every comparison.
+    clips.sort_by_cached_key(|c| std::cmp::Reverse(c.captured_at()));
     stamps.sort_unstable_by(|a, b| a.0.cmp(&b.0));
     let stamp = std::iter::once(root_time).chain(stamps.into_iter().map(|(_, time)| time)).collect();
     (clips, stamp)
