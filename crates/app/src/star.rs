@@ -253,7 +253,7 @@ pub(crate) fn card(ui: &mut egui::Ui) -> Option<Answer> {
     let star = || Btn::normal("Star on GitHub").with_image(mark, mark_size).tip("Opens Requiem on GitHub, where Star is at the top right");
     let close = || Btn::icon(Kind::Ghost, icon::X).tip("Close");
     let mut answer = None;
-    egui::Frame::new().fill(p.raise).corner_radius(ui_kit::CARD_RADIUS).inner_margin(egui::Margin::symmetric(16, 14)).show(ui, |ui| {
+    let shown = egui::Frame::new().fill(p.raise).corner_radius(ui_kit::CARD_RADIUS).inner_margin(egui::Margin::symmetric(16, 14)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = 12.0;
@@ -265,8 +265,8 @@ pub(crate) fn card(ui: &mut egui::Ui) -> Option<Answer> {
             let block = ui
                 .allocate_ui_with_layout(vec2(words, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;
-                    ui.add(egui::Label::new(theme::text(TITLE, 14.0, W::Semibold).color(p.text)).wrap());
-                    ui.add(egui::Label::new(theme::text(WHY, 13.0, W::Regular).color(p.text2)).wrap());
+                    ui.add(egui::Label::new(theme::text(TITLE, theme::T_BODY, W::Semibold).color(p.text)).wrap());
+                    ui.add(egui::Label::new(theme::text(WHY, theme::T_SMALL, W::Regular).color(p.text2)).wrap());
                     if !side {
                         ui.add_space(10.0);
                         if star().show(ui).clicked() {
@@ -289,6 +289,7 @@ pub(crate) fn card(ui: &mut egui::Ui) -> Option<Answer> {
             });
         });
     });
+    ui_kit::group_edge(ui.painter(), shown.response.rect);
     answer
 }
 

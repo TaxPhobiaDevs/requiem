@@ -135,7 +135,7 @@ impl App {
         if let Some(mut draft) = ui.data(|d| d.get_temp::<String>(draft_id)) {
             let field = egui::Rect::from_min_max(pos2(x + 24.0, rect.top() + 3.0), pos2(right, rect.bottom() - 3.0));
             let mut fui = ui.new_child(egui::UiBuilder::new().max_rect(field).layout(egui::Layout::left_to_right(egui::Align::Center)));
-            if crate::sources_ui::name_field(&mut fui, rename_id, &mut draft, theme::font(13.5, W::Medium), field.width()) {
+            if crate::sources_ui::name_field(&mut fui, rename_id, &mut draft, theme::font(theme::T_BODY, W::Medium), field.width()) {
                 if let Some(g) = self.settings.group_mut(id).filter(|_| !draft.trim().is_empty()) {
                     g.name = draft.trim().to_owned();
                 }
@@ -145,12 +145,12 @@ impl App {
             }
         } else {
             crate::sources_ui::forget_name_field(ui, rename_id);
-            let name = painter.layout_job(ui_kit::single_line_job(&g.name, theme::font(13.5, W::Medium), pal.text, (right - x - 24.0).max(10.0) * 0.7));
+            let name = painter.layout_job(ui_kit::single_line_job(&g.name, theme::font(theme::T_BODY, W::Medium), pal.text, (right - x - 24.0).max(10.0) * 0.7));
             let name_w = name.size().x;
             painter.galley(pos2(x + 24.0, cy - name.size().y / 2.0), name, pal.text);
             let n = g.members.len();
             let count = format!("{n} source{}", if n == 1 { "" } else { "s" });
-            let line = painter.layout_job(ui_kit::single_line_job(&count, theme::font(12.5, W::Regular), pal.text3, (right - x - 32.0 - name_w).max(10.0)));
+            let line = painter.layout_job(ui_kit::single_line_job(&count, theme::font(theme::T_SMALL, W::Regular), pal.text3, (right - x - 32.0 - name_w).max(10.0)));
             painter.galley(pos2(x + 32.0 + name_w, cy - line.size().y / 2.0), line, pal.text3);
         }
         if crate::ui_kit::double_clicked(&resp) {

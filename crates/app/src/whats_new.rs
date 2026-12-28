@@ -18,7 +18,7 @@ use crate::{App, update};
 const WIDTH: f32 = 600.0;
 const NOTES_H: f32 = 560.0;
 /// The notes' text, and how tall a line of it is.
-const TEXT: f32 = 13.5;
+const TEXT: f32 = theme::T_BODY;
 const LINE_H: f32 = 20.0;
 
 /// The notes, as far as they've come.
@@ -190,12 +190,12 @@ fn contents(ui: &mut egui::Ui, v: &View, reading: &mut Reading) -> Option<Presse
     let several = releases.len() > 1;
     match v.ready {
         Some(ready) => {
-            title(ui, &format!("Requiem {ready} is ready"));
+            ui_kit::dialog_title(ui, &format!("Requiem {ready} is ready"));
             let brings = if several { format!("You have {}, so this brings {} updates at once.", v.current, releases.len()) } else { format!("You have {}.", v.current) };
             ui_kit::dialog_text(ui, &format!("{brings} It installs when you quit, or restart into it now."));
         }
         None => {
-            title(ui, "What's new");
+            ui_kit::dialog_title(ui, "What's new");
             ui_kit::dialog_text(ui, &format!("You have Requiem {}.", v.current));
         }
     }
@@ -287,20 +287,15 @@ fn contents(ui: &mut egui::Ui, v: &View, reading: &mut Reading) -> Option<Presse
     pressed
 }
 
-fn title(ui: &mut egui::Ui, text: &str) {
-    ui.label(theme::text(text, 18.0, W::Semibold).color(theme::pal(ui).text));
-    ui.add_space(4.0);
-}
-
 /// One version: its number and date, what it is in short (set off, as
 /// that's all most people read), then all of it.
 fn release(ui: &mut egui::Ui, r: &Release) {
     let p = theme::pal(ui);
     ui.horizontal(|ui| {
-        ui.label(theme::text(&r.version, 17.0, W::Semibold).color(p.text));
+        ui.label(theme::text(&r.version, theme::T_TITLE, W::Semibold).color(p.text));
         ui.add_space(2.0);
         if let Some(date) = chrono::DateTime::parse_from_rfc3339(&r.published).ok().map(|t| t.with_timezone(&chrono::Local).format("%-d %B %Y").to_string()) {
-            ui.label(theme::text(date, 13.0, W::Regular).color(p.text3));
+            ui.label(theme::text(date, theme::T_SMALL, W::Regular).color(p.text3));
         }
     });
     ui.add_space(10.0);
@@ -348,7 +343,7 @@ fn markdown(ui: &mut egui::Ui, body: &str) {
                 ui.add_space(16.0);
             } else if !skipping {
                 ui.add_space(16.0);
-                ui.label(theme::text(head, 15.0, W::Semibold).color(p.text));
+                ui.label(theme::text(head, theme::T_BODY, W::Semibold).color(p.text));
                 ui.add_space(8.0);
             }
             continue;
@@ -359,7 +354,7 @@ fn markdown(ui: &mut egui::Ui, body: &str) {
         if let Some(head) = t.strip_prefix("### ") {
             flush(ui, &mut para);
             ui.add_space(16.0);
-            ui.label(theme::text(head.trim(), 14.0, W::Semibold).color(p.text));
+            ui.label(theme::text(head.trim(), theme::T_BODY, W::Medium).color(p.text));
             ui.add_space(6.0);
         } else if let Some(item) = t.strip_prefix("- ").or_else(|| t.strip_prefix("* ")) {
             flush(ui, &mut para);
