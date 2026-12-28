@@ -39,11 +39,12 @@ use crate::theme::{self, T_SMALL, T_TITLE, T_TINY, W};
 
 /// The timeline: ruler, filmstrip and sound, and the space under it.
 const TIMELINE_H: f32 = crate::transport::RULER_H + 56.0 + 4.0 + 48.0 + 14.0;
+/// The transport and the timeline under the video.
+const CONTROLS_H: f32 = crate::transport::BAR_H + TIMELINE_H + 14.0;
 
 fn preview_height(ui: &egui::Ui, fullscreen: bool) -> f32 {
     let height = ui.available_height();
-    let controls = crate::transport::BAR_H + TIMELINE_H + 14.0;
-    if fullscreen { height } else { (height - controls + ui.spacing().item_spacing.y).max(160.0) }
+    if fullscreen { height } else { (height - CONTROLS_H + ui.spacing().item_spacing.y).max(160.0) }
 }
 /// Scrolling counts as scrubbing until it's been still this long.
 const SCROLL_SETTLE: Duration = Duration::from_millis(200);
@@ -922,7 +923,7 @@ impl Ready {
             // Over the bottom of the picture while the mouse moves (and a few
             // seconds after) or rests on them; hidden otherwise, cursor too,
             // paused or not (a paused frame is often for a screenshot).
-            let bar = Rect::from_min_max(egui::pos2(preview.left(), preview.bottom() - controls_h - 110.0), preview.max);
+            let bar = Rect::from_min_max(egui::pos2(preview.left(), preview.bottom() - CONTROLS_H - 110.0), preview.max);
             let shown = self.controls_shown(&ctx, bar);
             if shown > 0.0 {
                 // Clear at the top, near-black at the bottom: readable over
@@ -945,7 +946,7 @@ impl Ready {
                     texture_id: Default::default(),
                 };
                 ui.painter().add(fade);
-                let area = Rect::from_min_max(egui::pos2(bar.left() + 10.0, preview.bottom() - controls_h - 4.0 + 8.0 * (1.0 - shown)), egui::pos2(bar.right() - 10.0, bar.bottom()));
+                let area = Rect::from_min_max(egui::pos2(bar.left() + 10.0, preview.bottom() - CONTROLS_H - 4.0 + 8.0 * (1.0 - shown)), egui::pos2(bar.right() - 10.0, bar.bottom()));
                 let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area));
                 child.multiply_opacity(shown);
                 // White on the shade, whatever the look.
