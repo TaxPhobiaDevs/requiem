@@ -263,6 +263,9 @@ fn generate(key: u64, video: &Path) -> (Option<egui::ColorImage>, Option<Duratio
 /// decoder playback uses: ~30 ms where ffmpeg took ~150 ms (and twice the
 /// CPU time) to start and write it. `None` where that can't open the clip.
 fn first_frame(video: &Path) -> Option<(usize, usize, Vec<u8>)> {
+    #[cfg(windows)]
+    let mut dec = capture::decode::Decoder::open_thumbnail(video, WIDTH).ok()?;
+    #[cfg(not(windows))]
     let mut dec = capture::decode::Decoder::open_rgba(video, WIDTH).ok()?;
     let p = dec.frame(0).ok()??;
     (p.rgba.len() == p.width as usize * p.height as usize * 4 && p.width > 0).then(|| (p.width as usize, p.height as usize, p.rgba))
