@@ -63,7 +63,7 @@ pub const CARD_RADIUS: u8 = 8;
 pub const ROW_PAD: f32 = 16.0;
 pub const ROW_H: f32 = 52.0;
 /// A row in a well ([`well`]): a little smaller.
-pub const WELL_ROW_PAD: f32 = 12.0;
+pub const WELL_ROW_PAD: f32 = 8.0;
 pub const WELL_ROW_H: f32 = 44.0;
 /// A well's gap from its group's sides and bottom, and above and below
 /// its rows.
@@ -82,7 +82,7 @@ pub const STACK_GAP: f32 = 16.0;
 /// "Original (240 fps)" and "Balanced (15 Mbps)".
 pub const FIELD_W: f32 = 176.0;
 /// Above a heading that starts another part of a page.
-pub const SECTION_GAP: f32 = 32.0;
+pub const SECTION_GAP: f32 = 28.0;
 
 /// Leave exactly `px` between what's above and what comes next (egui adds
 /// its item spacing between the two on top of any space added).
@@ -225,6 +225,12 @@ fn style_for(style: &mut egui::Style, p: &Pal) {
 pub fn repaint_after(ctx: &egui::Context, delay: std::time::Duration) {
     let frame = ctx.input(|i| i.predicted_dt).max(0.0);
     ctx.request_repaint_after(delay + std::time::Duration::from_secs_f32(frame));
+}
+
+/// The border every picture has, just inside `rect`, whose corners are
+/// `radius`: drawn over the picture.
+pub fn picture_edge(painter: &egui::Painter, rect: Rect, radius: u8) {
+    painter.rect_stroke(rect, radius, Stroke::new(1.0, theme::ctx_pal(painter.ctx()).edge), StrokeKind::Inside);
 }
 
 // --- Size changes ---

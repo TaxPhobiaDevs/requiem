@@ -50,6 +50,8 @@ pub struct Pal {
     pub stream: Color32,
     pub warn: Color32,
     pub danger: Color32,
+    /// Fill of a destructive button, under white text.
+    pub danger_fill: Color32,
     /// Settings that open under a switch sit in this, recessed.
     pub well: Color32,
     /// Behind video, in both looks.
@@ -63,7 +65,11 @@ pub struct Pal {
     pub meter_y: Color32,
     pub meter_r: Color32,
     pub wave_hi: Color32,
-    /// The library panel's chosen filter: a shade darker than its card.
+    /// The border just inside every picture, so one as dark (or as light) as
+    /// the page still has an edge ([`crate::ui_kit::picture_edge`]).
+    pub edge: Color32,
+    /// The chosen row of a side panel: always brighter than one under the
+    /// pointer (darker in the light look).
     pub sb_sel: Color32,
     pub sb_hover: Color32,
     /// Behind a dialog.
@@ -92,8 +98,8 @@ pub const DARK: Pal = Pal {
     line: rgba(0xFFFFFF, 0.065),
     line2: rgba(0xFFFFFF, 0.11),
     text: rgb(0xECECEE),
-    text2: rgb(0xA2A4AB),
-    text3: rgb(0x6E7179),
+    text2: rgb(0xB4B6BC),
+    text3: rgb(0x8F939C),
     primary: rgb(0xF2F2F3),
     primary_fg: rgb(0x141518),
     live: rgb(0x3DD68C),
@@ -101,6 +107,7 @@ pub const DARK: Pal = Pal {
     stream: rgb(0xA970FF),
     warn: rgb(0xF2B544),
     danger: rgb(0xFF6B6B),
+    danger_fill: rgb(0xC93636),
     well: rgba(0x000000, 0.22),
     stage: rgb(0x0A0A0B),
     pop: rgb(0x222328),
@@ -109,45 +116,48 @@ pub const DARK: Pal = Pal {
     meter_g: rgb(0x3DD68C),
     meter_y: rgb(0xF2C94C),
     meter_r: rgb(0xFF5050),
-    wave_hi: rgb(0xAAB6D6),
-    sb_sel: rgba(0x000000, 0.12),
-    sb_hover: rgba(0xFFFFFF, 0.06),
+    wave_hi: rgb(0xA6A8AF),
+    edge: rgba(0xFFFFFF, 0.08),
+    sb_sel: rgba(0xFFFFFF, 0.09),
+    sb_hover: rgba(0xFFFFFF, 0.05),
     scrim: rgba(0x060709, 0.5),
 };
 
 pub const LIGHT: Pal = Pal {
     dark: false,
-    ground: rgb(0xECEDF0),
-    base: rgb(0xF8F8F9),
+    ground: rgb(0xE6E7EB),
+    base: rgb(0xF1F2F4),
     raise: rgb(0xFFFFFF),
     raise2: rgb(0xF2F3F5),
-    control: rgb(0xE9EAED),
-    control_h: rgb(0xDFE0E4),
+    control: rgb(0xE4E5E9),
+    control_h: rgb(0xD8DADF),
     sel: rgb(0xFFFFFF),
     seg_on: rgb(0xFFFFFF),
     line: rgba(0x101218, 0.08),
     line2: rgba(0x101218, 0.14),
     text: rgb(0x17181B),
-    text2: rgb(0x5A5D66),
-    text3: rgb(0x90939B),
+    text2: rgb(0x4A4D56),
+    text3: rgb(0x62666F),
     primary: rgb(0x17181B),
     primary_fg: rgb(0xFFFFFF),
     live: rgb(0x12A467),
     rec: rgb(0xE0362F),
     stream: rgb(0x7C3AED),
-    warn: rgb(0xB07615),
-    danger: rgb(0xD23B3B),
+    warn: rgb(0x8A5A0A),
+    danger: rgb(0xC93636),
+    danger_fill: rgb(0xC93636),
     well: rgb(0xF3F4F6),
     stage: rgb(0x0A0A0B),
     pop: rgb(0xFFFFFF),
-    dim: rgba(0xF8F8F9, 0.7),
+    dim: rgba(0xF1F2F4, 0.7),
     meter_bg: rgba(0x101218, 0.07),
     meter_g: rgb(0x12A467),
     meter_y: rgb(0xE0A82E),
     meter_r: rgb(0xE0362F),
-    wave_hi: rgb(0x56607A),
-    sb_sel: rgba(0x101218, 0.045),
-    sb_hover: rgba(0xFFFFFF, 0.4),
+    wave_hi: rgb(0x5E626B),
+    edge: rgba(0x000000, 0.08),
+    sb_sel: rgb(0xE3E4E7),
+    sb_hover: rgba(0x101218, 0.045),
     scrim: rgba(0x14161E, 0.22),
 };
 
@@ -165,6 +175,17 @@ pub fn ctx_pal(ctx: &egui::Context) -> &'static Pal {
 }
 
 // --- Type ---
+
+/// The five sizes of text. Rail labels, badges, rulers (Medium).
+pub const T_TINY: f32 = 11.5;
+/// Secondary text: hints, counts, metadata.
+pub const T_SMALL: f32 = 12.5;
+/// Controls, rows, card titles.
+pub const T_BODY: f32 = 13.5;
+/// Titles of panes, filters, dialogs and groups (Semibold).
+pub const T_TITLE: f32 = 16.0;
+/// A page's title (Semibold).
+pub const T_PAGE: f32 = 20.0;
 
 /// Hanken Grotesk's weights, each its own family (the font is variable: one
 /// file, set to a weight per family).
