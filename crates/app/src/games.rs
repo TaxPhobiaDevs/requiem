@@ -87,7 +87,7 @@ pub struct Tracker {
 }
 
 impl Tracker {
-    pub fn new() -> Self {
+    pub fn new(ctx: egui::Context) -> Self {
         let state: Arc<Mutex<State>> = Default::default();
         let tracker = Self { state, events: crate::game_events::Events::new() };
         let t = tracker.clone();
@@ -99,7 +99,9 @@ impl Tracker {
                     let start = std::time::Instant::now();
                     let apps = t.state.lock().unwrap().apps.clone();
                     let poll = detector.poll(&apps);
-                    sample(&t, poll);
+                    if sample(&t, poll) {
+                        ctx.request_repaint();
+                    }
                     std::thread::sleep(Duration::from_secs(1).saturating_sub(start.elapsed()));
                 }
             })
@@ -240,8 +242,10 @@ fn longest(counts: impl Iterator<Item = (Option<String>, u32)>) -> Option<String
     counts.max_by(|(a, n), (b, m)| n.cmp(m).then(a.is_some().cmp(&b.is_some())).then(b.cmp(a))).and_then(|(g, _)| g)
 }
 
-fn sample(tracker: &Tracker, poll: detection::Poll) {
+fn sample(tracker: &Tracker, poll: detection::Poll) -> bool {
     let mut s = tracker.state.lock().unwrap();
+    let warnings = s.keeping_keys.len();
+    let games_changed = s.selection.open != poll.open;
     s.listed_open = s.watching && poll.listed;
     keys_kept(&mut s, poll.elevated);
     let selection = &mut s.selection;
@@ -258,6 +262,7 @@ fn sample(tracker: &Tracker, poll: detection::Poll) {
     if s.capturing.record {
         *s.totals.entry(game).or_default() += 1;
     }
+    games_changed || warnings != s.keeping_keys.len()
 }
 
 /// Note a game in front that keeps keys from Requiem: no shortcut can be

@@ -847,7 +847,9 @@ struct App {
     last_poll: Option<Instant>,
     library_stamp: Vec<Option<SystemTime>>,
     #[cfg(windows)]
-    library_watch: clips::LibraryWatch,
+    library_poll: Option<clips::LibraryPoll>,
+    #[cfg(windows)]
+    poll_after_input: bool,
     /// Which of the library's folders (games) the library shows.
     pub(crate) library_filter: library::Filter,
     /// And whether clips, screenshots or both.
@@ -915,7 +917,7 @@ impl App {
         store::sweep_orphans(&settings.output_dir, &clips);
         let live_audio = capture::mixer::LiveAudio::new();
         let service = CaptureService::new(live_audio.clone(), ctx.clone());
-        let games = games::Tracker::new();
+        let games = games::Tracker::new(ctx.clone());
         let quick_save = service.quick_save(games.clone());
         let hotkeys = shortcuts::Registered::new(ctx.clone(), quick_save.clone()).map(|mut h| {
             h.sync(&settings.shortcuts);
@@ -1065,7 +1067,9 @@ impl App {
             last_poll: None,
             library_stamp,
             #[cfg(windows)]
-            library_watch: Default::default(),
+            library_poll: None,
+            #[cfg(windows)]
+            poll_after_input: true,
             library_filter: library::Filter::All,
             library_kind: library::ShowKind::All,
             collections,
@@ -1244,6 +1248,10 @@ impl App {
     fn refresh_clips(&mut self) {
         store::set_library(&self.settings.output_dir);
         (self.clips, self.library_stamp) = clips::scan_with_stamp(&self.settings.output_dir);
+        #[cfg(windows)]
+        if let Some(poll) = &self.library_poll {
+            poll.watched(&self.settings.output_dir, &self.library_stamp);
+        }
         self.library_version += 1;
         if self.collections.library() != self.settings.output_dir {
             self.collections = collections::Collections::load(&self.settings.output_dir);
@@ -1835,6 +1843,11 @@ impl eframe::App for App {
         ui_kit::lenient_clicks(&ctx);
         self.thumbs.finish_frame(ctx.cumulative_frame_nr());
         #[cfg(windows)]
+        if self.persist_settings && (ctx.cumulative_frame_nr() < 2 || ctx.input(|i| !i.events.is_empty())) {
+            self.poll_after_input = true;
+            self.schedule_poll(&ctx);
+        }
+        #[cfg(windows)]
         if let Some(warmup) = &self.present_warmup {
             if warmup.is_complete() {
                 self.present_warmup = None;
@@ -1981,10 +1994,14 @@ impl eframe::App for App {
         #[cfg(windows)]
         self.come_to_front(ctx, _frame);
         self.background(ctx);
+        #[cfg(windows)]
+        self.poll_library(ctx);
         self.pump_tray(ctx);
         // Once all of this frame's changes are in.
         self.tell_control();
         self.handle_close(ctx);
+        #[cfg(windows)]
+        self.tell_keys_kept();
         self.every_second();
         self.keep_open(ctx);
         self.schedule_poll(ctx);
@@ -2011,7 +2028,15 @@ impl App {
             || !self.renders.is_empty()
             || self.settings.record_sessions
             || self.steam_pause_on()
-            || self.settle_until.is_some_and(|t| t > Instant::now());
+            || self.settle_until.is_some_and(|t| t > Instant::now())
+            || self.clipped_game.is_some();
+        #[cfg(windows)]
+        if !active && !self.poll_after_input {
+            static DEV_TICKS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+            if !*DEV_TICKS.get_or_init(|| ["PAGES", "SCREENSHOT", "SCENES", "SWITCH", "CAMERA_PANEL", "BUFFER_QUIT"].iter().any(|name| std::env::var_os(format!("REQUIEM_DEV_{name}")).is_some())) {
+                return;
+            }
+        }
         let until_poll = self.last_poll.map_or(POLL_EVERY, |t| POLL_EVERY.saturating_sub(t.elapsed()));
         ui_kit::repaint_after(ctx, if active { until_poll.min(Duration::from_millis(300)) } else { until_poll });
     }
@@ -2028,6 +2053,14 @@ const BEHIND_FOR: Duration = Duration::from_secs(10);
 
 // --- Running in the background: the tray, closing the window ---
 impl App {
+    #[cfg(windows)]
+    fn poll_library(&mut self, ctx: &egui::Context) {
+        let poll = self.library_poll.get_or_insert_with(|| clips::LibraryPoll::start(ctx.clone(), self.settings.output_dir.clone(), self.library_stamp.clone()));
+        if poll.changed(&self.settings.output_dir) {
+            self.refresh_clips();
+        }
+    }
+
     /// Windows, started with the computer: the window opened cloaked (see
     /// `main`), kept off the screen and out of the taskbar while eframe
     /// draws its first frame and shows it (as it does whatever was asked);
@@ -2071,18 +2104,18 @@ impl App {
         }
         let mut laps = Laps::start();
         self.last_poll = Some(now);
-        self.permission = permission_now();
+        #[cfg(target_os = "macos")]
+        {
+            self.permission = permission_now();
+        }
         laps.lap("permission");
-        // The notification handle avoids enumerating a quiet library on Windows.
-        #[cfg(windows)]
-        let check_library = self.library_watch.needs_check(&self.settings.output_dir);
         #[cfg(not(windows))]
-        let check_library = true;
-        if check_library && clips::stamp(&self.settings.output_dir) != self.library_stamp {
+        if clips::stamp(&self.settings.output_dir) != self.library_stamp {
             self.refresh_clips();
         }
         laps.lap("library scan");
         self.clipped_game = if self.rec_state.idle() { None } else { self.games.active().map(|g| g.game) };
+        #[cfg(not(windows))]
         self.tell_keys_kept();
         self.update_presence();
         laps.lap("game, discord");
@@ -2095,6 +2128,10 @@ impl App {
         }
         laps.lap("settings");
         laps.report();
+        #[cfg(windows)]
+        {
+            self.poll_after_input = false;
+        }
     }
 
     /// What the player and the editor keep open, by what the window is
@@ -2156,6 +2193,10 @@ impl App {
                 // Changed in the desktop's own settings: ours follow.
                 for (action, keys) in h.adopted() {
                     self.settings.shortcuts.set(action, keys);
+                    #[cfg(windows)]
+                    {
+                        self.poll_after_input = true;
+                    }
                 }
                 h.pressed()
             }
@@ -2181,6 +2222,10 @@ impl App {
         self.pump_control(ctx);
         // A scene or preset asked for: before the capture's kept in step
         // below (and the boxes refitted), never mid-change on a page.
+        #[cfg(windows)]
+        {
+            self.poll_after_input |= self.pending_switch.is_some();
+        }
         self.apply_switch();
 
         // The phrase was said: saved already, as it was heard.
@@ -3663,6 +3708,7 @@ impl Laps {
 /// Whether the app may record the screen, as last checked. Asking macOS
 /// takes about 15 ms, so it's asked on a thread of its own, once a second,
 /// not in the middle of drawing a frame.
+#[cfg(target_os = "macos")]
 fn permission_now() -> capture::Permission {
     static NOW: std::sync::Mutex<Option<capture::Permission>> = std::sync::Mutex::new(None);
     static STARTED: std::sync::Once = std::sync::Once::new();

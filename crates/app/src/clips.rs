@@ -225,6 +225,51 @@ pub fn stamp(lib: &Path) -> Vec<Option<SystemTime>> {
     std::iter::once(modified(lib)).chain(names.iter().map(|n| modified(&lib.join(n)))).collect()
 }
 
+#[cfg(windows)]
+pub struct LibraryPoll {
+    update: std::sync::mpsc::Sender<(PathBuf, Vec<Option<SystemTime>>)>,
+    changed: std::sync::mpsc::Receiver<PathBuf>,
+}
+
+#[cfg(windows)]
+impl LibraryPoll {
+    pub fn start(ctx: egui::Context, mut path: PathBuf, mut previous: Vec<Option<SystemTime>>) -> Self {
+        use std::sync::mpsc::{self, RecvTimeoutError};
+        let (update, updates) = mpsc::channel();
+        let (changed, received) = mpsc::channel();
+        std::thread::Builder::new().name("library changes".into()).spawn(move || {
+            let mut watch = LibraryWatch::default();
+            loop {
+                match updates.recv_timeout(std::time::Duration::from_secs(1)) {
+                    Ok((next, stamp)) => (path, previous) = (next, stamp),
+                    Err(RecvTimeoutError::Disconnected) => break,
+                    Err(RecvTimeoutError::Timeout) => {
+                        if watch.needs_check(&path) {
+                            let next = stamp(&path);
+                            if next != previous {
+                                previous = next;
+                                if changed.send(path.clone()).is_err() {
+                                    break;
+                                }
+                                ctx.request_repaint();
+                            }
+                        }
+                    }
+                }
+            }
+        }).expect("spawn library watch");
+        Self { update, changed: received }
+    }
+
+    pub fn watched(&self, path: &Path, stamp: &[Option<SystemTime>]) {
+        let _ = self.update.send((path.to_owned(), stamp.to_vec()));
+    }
+
+    pub fn changed(&self, path: &Path) -> bool {
+        self.changed.try_iter().fold(false, |found, changed| found || changed == path)
+    }
+}
+
 /// Windows can tell the regular library poll that the directory tree is
 /// unchanged without enumerating every file. Other systems poll the stamp.
 #[cfg(windows)]
