@@ -981,11 +981,15 @@ impl Ready {
         let before = self.edit.output;
         let mut crop_on_picture = false;
         let frame = crate::ui_kit::pop_frame(ui).inner_margin(egui::Margin::symmetric(14, 8));
-        let width = crate::export_ui::WIDTH + frame.total_margin().sum().x;
-        let x = export.rect.right().max(preview.left() + width + 8.0);
+        let margin = frame.total_margin().sum();
+        let edges = ui.ctx().content_rect().shrink2(Vec2::new(12.0, 0.0));
+        let right = export.rect.right().min(edges.right());
+        let content_w = (right - edges.left() - margin.x - 12.0).clamp(crate::export_ui::MIN_WIDTH, crate::export_ui::WIDTH);
+        let width = content_w + margin.x;
+        let x = right.max(edges.left() + width);
         let top = export.rect.bottom() + 6.0;
         let transport_top = preview.bottom() + DIVIDER_H + 2.0 * ui.spacing().item_spacing.y;
-        let room = transport_top - top - frame.total_margin().sum().y - 2.0;
+        let room = transport_top - top - margin.y - 2.0;
         let sizes = (self.clip_bytes, self.original_bytes);
         let shown = egui::Popup::from_response(export)
             .open_bool(&mut self.export_open)
@@ -995,7 +999,7 @@ impl Ready {
             .align_alternatives(&[])
             .width(width)
             .frame(frame)
-            .show(|ui| crate::export_ui::ui(ui, &self.info, &mut self.edit, sizes, room, &mut crop_on_picture));
+            .show(|ui| crate::export_ui::ui(ui, &self.info, &mut self.edit, sizes, Vec2::new(content_w, room), &mut crop_on_picture));
         if shown.is_some_and(|r| r.response.clicked_elsewhere()) && !dropdown_open && !export.clicked() {
             self.export_open = false;
         }
@@ -1029,10 +1033,8 @@ impl Ready {
         let full = self.info.duration.max(1e-6);
         let zoom_frac = (1.0 - ((self.view.1 / full).ln() / (self.min_span() / full).ln()).clamp(0.0, 1.0)) as f32;
         let zoom_frac = 1.0 - zoom_frac;
-        // Narrower windows: Start, End and Split become their brackets and
-        // icons and the sliders go (the zoom's buttons stay), then the time
-        // moves out of the middle to make room. (Where each side's buttons
-        // still fit beside the middle's.)
+        // As the window narrows, Split and Crop become icons, and the time
+        // moves beside the trim buttons. Play keeps its place.
         let medium = bar.width() < 1040.0;
         let narrow = bar.width() < 740.0;
         let centre_w = if narrow { 44.0 } else { 250.0 };
@@ -1041,8 +1043,12 @@ impl Ready {
                 // Narrow: the time joins these (there's no room in the
                 // middle), so they're smaller, with no rules between them,
                 // and narrower still, Redo goes (Shift Cmd Z stays).
-                let icon_btn = |kind, glyph| if narrow { Btn::icon(kind, glyph).small() } else { Btn::icon(kind, glyph) };
+                const COMPACT_ICON_W: f32 = 24.0;
+                let icon_btn = |kind, glyph| if narrow { Btn::icon(kind, glyph).small().exact_width(COMPACT_ICON_W) } else { Btn::icon(kind, glyph) };
                 let rule = |ui: &mut egui::Ui| if !narrow { crate::transport::vrule(ui) };
+                if narrow {
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                }
                 undo = icon_btn(Kind::Ghost, icon::ARROW_U_UP_LEFT).enabled(can_undo).tip(format!("Undo  ({} Z)", crate::shortcuts::cmd_name())).show(ui).clicked();
                 if bar.width() >= 600.0 {
                     redo = icon_btn(Kind::Ghost, icon::ARROW_U_UP_RIGHT).enabled(can_redo).tip(format!("Redo  (Shift {} Z)", crate::shortcuts::cmd_name())).show(ui).clicked();
@@ -1050,23 +1056,38 @@ impl Ready {
                 rule(ui);
                 let (start_tip, end_tip) = (format!("Start {whose} here  (I)"), format!("End {whose} here  (O)"));
                 let split_tip = if can_split { "Split at the playhead, to cut a part out  (S)" } else { "Move the playhead to where you want to split  (S)" };
-                if medium {
-                    set_in = Btn::ghost("[").small().tip(start_tip).show(ui).clicked();
-                    set_out = Btn::ghost("]").small().tip(end_tip).show(ui).clicked();
-                    split = icon_btn(Kind::Ghost, icon::SCISSORS).enabled(can_split).tip(split_tip).show(ui).clicked();
+                let time = narrow.then(|| crate::transport::Timecode::new(ui, t, 0.0, self.info.fps, frames));
+                let start_button = || Btn::ghost("Start").with_icon("[").small();
+                let end_button = || Btn::ghost("End").trail("]").small();
+                let compact_widths = time.as_ref().and_then(|time| {
+                    let id = egui::Id::new(("editor_trim_widths", ui.ctx().pixels_per_point().to_bits()));
+                    let widths = ui.data(|d| d.get_temp::<(f32, f32)>(id)).unwrap_or_else(|| {
+                        let widths = (start_button().width(ui) - 10.0, end_button().width(ui) - 10.0);
+                        ui.data_mut(|d| d.insert_temp(id, widths));
+                        widths
+                    });
+                    let needed = widths.0 + widths.1 + 2.0 * COMPACT_ICON_W + 4.0 * ui.spacing().item_spacing.x + time.width();
+                    (needed <= ui.available_width()).then_some(widths)
+                });
+                if let Some((start_w, end_w)) = compact_widths {
+                    set_in = start_button().id("trim_start_word").exact_width(start_w).tip(start_tip).show(ui).clicked();
+                    set_out = end_button().id("trim_end_word").exact_width(end_w).tip(end_tip).show(ui).clicked();
+                } else if medium {
+                    set_in = Btn::ghost("[").id("trim_start_bracket").small().tip(start_tip).show(ui).clicked();
+                    set_out = Btn::ghost("]").id("trim_end_bracket").small().tip(end_tip).show(ui).clicked();
                 } else {
-                    set_in = Btn::ghost("Start").with_icon("[").small().tip(start_tip).show(ui).clicked();
-                    set_out = Btn::ghost("End").trail("]").small().tip(end_tip).show(ui).clicked();
-                    split = Btn::ghost("Split").with_icon(icon::SCISSORS).small().enabled(can_split).tip(split_tip).show(ui).clicked();
+                    set_in = start_button().tip(start_tip).show(ui).clicked();
+                    set_out = end_button().tip(end_tip).show(ui).clicked();
                 }
+                let split_button = if medium { icon_btn(Kind::Ghost, icon::SCISSORS) } else { Btn::ghost("Split").with_icon(icon::SCISSORS).small() };
+                split = split_button.enabled(can_split).tip(split_tip).show(ui).clicked();
                 rule(ui);
                 let kind = if cropping { Kind::On } else { Kind::Ghost };
                 let btn = if medium { icon_btn(kind, icon::CROP) } else { Btn::new(kind, "Crop").with_icon(icon::CROP).small() };
                 crop = btn.tip("Crop the picture: keep a part of it, like 16:9 out of an ultrawide screen  (C)").show(ui).clicked();
                 // No room in the middle: the time here, without the length.
-                if narrow {
-                    ui.add_space(4.0);
-                    crate::transport::timecode(ui, t, 0.0, self.info.fps, &mut frames);
+                if let Some(time) = time {
+                    time.show(ui, &mut frames, false);
                 }
             }
             crate::transport::Part::Centre => {

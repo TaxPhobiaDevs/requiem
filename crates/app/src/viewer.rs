@@ -230,13 +230,13 @@ fn decode_poster(file: File) -> Option<image::DynamicImage> {
     image::load_from_memory_with_format(&frame.stdout, image::ImageFormat::Png).ok()
 }
 
-fn wait_status(ui: &mut egui::Ui, rect: Rect, saving: Option<f32>) {
+fn wait_status(ui: &mut egui::Ui, rect: Rect, picture: Rect, saving: Option<f32>) {
     use std::fmt::Write as _;
 
     let pal = &theme::DARK;
-    let at = rect.center();
+    let at = picture.center();
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 0, Color32::from_black_alpha(140));
+    painter.rect_filled(picture, 0, Color32::from_black_alpha(140));
     let card = Rect::from_center_size(at, Vec2::new(320.0_f32.min(rect.width()), 76.0));
     painter.rect_filled(card, 8, theme::fade(pal.base, 0.94));
     let mut text = egui::text::LayoutJob::default();
@@ -489,7 +489,7 @@ impl Viewer {
             State::Saving(poster) => {
                 let rect = Rect::from_min_size(ui.cursor().min, Vec2::new(ui.available_width(), preview_height(ui, is_fullscreen(&ctx))));
                 let picture = poster.show(ui, rect, &self.clip);
-                wait_status(ui, picture, Some(nav.saving.unwrap_or(0.0)));
+                wait_status(ui, rect, picture, Some(nav.saving.unwrap_or(0.0)));
                 if nav.saving.is_some() {
                     crate::ui_kit::repaint_after(&ctx, Duration::from_millis(100));
                 }
@@ -504,7 +504,7 @@ impl Viewer {
                         c.paint(ui.painter(), r);
                     }
                 });
-                wait_status(ui, rect, None);
+                wait_status(ui, rect, rect, None);
             }
             State::Failed(e) => {
                 let p = crate::theme::pal(ui);

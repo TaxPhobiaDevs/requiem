@@ -110,19 +110,23 @@ pub fn summary(info: &ClipInfo, edit: &Edit) -> String {
 
 /// How wide the editor's Export settings are.
 pub(crate) const WIDTH: f32 = 440.0;
+pub(crate) const MIN_WIDTH: f32 = ui_kit::FIELD_W + 2.0 * ui_kit::WELL_ROW_PAD + 16.0;
 
-/// The editor's Export settings, in a popover with `room` under its button:
+/// The editor's Export settings, in a popover with `space` under its button:
 /// what saving the clip comes to next to its file now, and its settings.
 /// `clip` and `original`: how big the clip's file is, and the recording it's
 /// made from (what it is with nothing changed). `crop_on_picture`: set when
 /// the crop is to be chosen on the picture (the crop tool).
-pub fn ui(ui: &mut egui::Ui, info: &ClipInfo, edit: &mut Edit, (clip, original): (Option<u64>, u64), room: f32, crop_on_picture: &mut bool) {
-    ui_kit::popover_body(ui, "export", WIDTH, room, |ui| {
+pub fn ui(ui: &mut egui::Ui, info: &ClipInfo, edit: &mut Edit, (clip, original): (Option<u64>, u64), space: egui::Vec2, crop_on_picture: &mut bool) {
+    ui_kit::popover_body(ui, "export", space.x, space.y, |ui| {
         let pal = theme::pal(ui);
         ui.horizontal(|ui| {
             ui.set_min_height(ui_kit::SMALL_H);
+            ui.spacing_mut().item_spacing.x = 0.0;
+            ui.add_space(ui_kit::WELL_ROW_PAD);
             ui.label(theme::text("Export settings", T_TITLE, W::Semibold).color(pal.text));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.add_space(ui_kit::WELL_ROW_PAD);
                 if video_form::reset(ui, edit.output != Output::default()) {
                     edit.output = Output::default();
                 }
@@ -145,7 +149,7 @@ pub fn ui(ui: &mut egui::Ui, info: &ClipInfo, edit: &mut Edit, (clip, original):
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
             ui.add_space(sizes.pad);
-            ui.allocate_ui_with_layout(egui::vec2(WIDTH - 2.0 * sizes.pad, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+            ui.allocate_ui_with_layout(egui::vec2(space.x - 2.0 * sizes.pad, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
                 video_form::size_comparison(ui, egui::Id::new(("size_card", "export")), &sizes);
             });
         });

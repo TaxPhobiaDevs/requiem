@@ -29,8 +29,8 @@ pub enum Part {
 }
 
 pub struct ClipTitle {
-    name: String,
-    time: Option<String>,
+    label: String,
+    name_end: egui::text::ByteIndex,
     pub full: String,
 }
 
@@ -47,7 +47,12 @@ impl ClipTitle {
             None
         };
         let full = crate::clips::title_for_stem(&stem);
-        Self { name: name.text, time, full }
+        let mut label = name.text;
+        let name_end = egui::text::ByteIndex(label.len());
+        if let Some(time) = time {
+            label.push_str(&time);
+        }
+        Self { label, name_end, full }
     }
 }
 
@@ -88,10 +93,27 @@ pub fn header(ui: &mut egui::Ui, title: &ClipTitle, unsaved: bool, centre_w: f32
     // The name: a quiet box on hover, a pencil appearing.
     let font = theme::font(T_BODY, W::Semibold);
     let room = (lui.available_width() - 12.0 - 20.0 - if unsaved { 13.0 } else { 0.0 }).max(30.0);
-    let mut job = ui_kit::single_line_job(&title.name, font, p.text, room);
-    if let Some(time) = &title.time {
-        job.append(time, 8.0, egui::TextFormat::simple(theme::font(T_SMALL, W::Regular), p.text3));
+    let end = egui::text::ByteIndex(title.label.len());
+    let mut sections = Vec::with_capacity(if title.name_end < end { 2 } else { 1 });
+    sections.push(egui::text::LayoutSection {
+        leading_space: 0.0,
+        byte_range: egui::text::ByteIndex(0)..title.name_end,
+        format: egui::TextFormat::simple(font, p.text),
+    });
+    if title.name_end < end {
+        sections.push(egui::text::LayoutSection {
+            leading_space: 8.0,
+            byte_range: title.name_end..end,
+            format: egui::TextFormat::simple(theme::font(T_SMALL, W::Regular), p.text3),
+        });
     }
+    let job = egui::text::LayoutJob {
+        text: title.label.clone(),
+        sections,
+        wrap: egui::text::TextWrapping::truncate_at_width(room),
+        break_on_newline: false,
+        ..Default::default()
+    };
     let g = lui.painter().layout_job(job);
     let w = g.size().x + 12.0 + 19.0 + if unsaved { 13.0 } else { 0.0 };
     let (r, resp) = lui.allocate_exact_size(vec2(w, 30.0), Sense::click());
@@ -264,27 +286,52 @@ fn glyph_centred(painter: &egui::Painter, c: Pos2, glyph: &str, size: f32, color
 /// The time: "0:22.13 / 0:59.80", or frames. Click to switch. Fixed-width
 /// digits, so it doesn't jitter. `total` 0: just the time (narrow windows).
 pub fn timecode(ui: &mut egui::Ui, t: f64, total: f64, fps: f64, frames: &mut bool) {
-    let p = theme::pal(ui);
-    let (now, all) = if *frames {
-        let f = |s: f64| (s * fps).round() as u64;
-        (f(t).to_string(), if total > 0.0 { format!("/ {} frames", f(total)) } else { String::new() })
-    } else {
-        (clock(t), if total > 0.0 { format!("/ {}", clock(total)) } else { String::new() })
-    };
-    let a = ui.painter().layout_no_wrap(now, theme::font(T_BODY, W::Medium), p.text);
-    let b = ui.painter().layout_no_wrap(all, theme::font(T_BODY, W::Regular), p.text3);
-    let w = a.size().x + if b.size().x > 0.0 { 6.0 + b.size().x } else { 0.0 } + 16.0;
-    let id = ui.next_auto_id();
-    let w = theme::value(ui.ctx(), id.with("w"), w, theme::NORMAL);
-    let (r, resp) = ui.allocate_exact_size(vec2(w, 30.0), Sense::click());
-    let hv = theme::toggle(ui.ctx(), resp.id.with("hv"), resp.hovered(), theme::FAST);
-    let painter = ui.painter_at(r);
-    painter.rect_filled(r, 5, theme::fade(p.sel, hv));
-    painter.galley(Pos2::new(r.left() + 8.0, r.center().y - a.size().y / 2.0), a.clone(), p.text);
-    painter.galley(Pos2::new(r.left() + 8.0 + a.size().x + 6.0, r.center().y - b.size().y / 2.0), b, p.text3);
-    ui_kit::focus_ring(ui, &resp, 5);
-    if resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Click to switch between time and frames").clicked() {
-        *frames = !*frames;
+    Timecode::new(ui, t, total, fps, *frames).show(ui, frames, true);
+}
+
+pub(crate) struct Timecode {
+    current: std::sync::Arc<egui::Galley>,
+    total: Option<std::sync::Arc<egui::Galley>>,
+}
+
+impl Timecode {
+    pub(crate) fn new(ui: &egui::Ui, t: f64, total: f64, fps: f64, frames: bool) -> Self {
+        let p = theme::pal(ui);
+        let (now, all) = if frames {
+            let f = |s: f64| (s * fps).round() as u64;
+            (f(t).to_string(), (total > 0.0).then(|| format!("/ {} frames", f(total))))
+        } else {
+            (clock(t), (total > 0.0).then(|| format!("/ {}", clock(total))))
+        };
+        let current = ui.painter().layout_no_wrap(now, theme::font(T_BODY, W::Medium), p.text);
+        let total = all.map(|s| ui.painter().layout_no_wrap(s, theme::font(T_BODY, W::Regular), p.text3));
+        Self { current, total }
+    }
+
+    pub(crate) fn width(&self) -> f32 {
+        self.current.size().x + self.total.as_ref().map_or(0.0, |g| 6.0 + g.size().x) + 16.0
+    }
+
+    pub(crate) fn show(self, ui: &mut egui::Ui, frames: &mut bool, animate_width: bool) {
+        let p = theme::pal(ui);
+        let w = self.width();
+        let id = ui.next_auto_id();
+        let w = if animate_width { theme::value(ui.ctx(), id.with("w"), w, theme::NORMAL) } else { w };
+        let (r, resp) = ui.allocate_exact_size(vec2(w, 30.0), Sense::click());
+        let hv = theme::toggle(ui.ctx(), resp.id.with("hv"), resp.hovered(), theme::FAST);
+        let painter = ui.painter_at(r);
+        painter.rect_filled(r, 5, theme::fade(p.sel, hv));
+        let x = r.left() + 8.0;
+        let cy = r.center().y;
+        let next = x + self.current.size().x + 6.0;
+        painter.galley(Pos2::new(x, cy - self.current.size().y / 2.0), self.current, p.text);
+        if let Some(total) = self.total {
+            painter.galley(Pos2::new(next, cy - total.size().y / 2.0), total, p.text3);
+        }
+        ui_kit::focus_ring(ui, &resp, 5);
+        if resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Click to switch between time and frames").clicked() {
+            *frames = !*frames;
+        }
     }
 }
 
