@@ -813,7 +813,8 @@ impl App {
             if f.shows(&["delete", "trash", "recycle", "permanently"]) {
                 let bin = crate::store::bin_name();
                 l.row(Row::new("When you delete a clip"), |ui| {
-                    let opts = [Seg::from(&*format!("Move to {bin}").leak()), Seg::from("Delete for good")];
+                    let move_to_bin = format!("Move to {bin}");
+                    let opts = [Seg::from(move_to_bin.as_str()), Seg::from("Delete for good")];
                     if let Some(i) = ui_kit::segmented_opts(ui, "delete_mode", &opts, usize::from(self.settings.delete_permanently), None, true) {
                         self.settings.delete_permanently = i == 1;
                     }
@@ -1215,7 +1216,7 @@ impl App {
                 let place = if cfg!(target_os = "macos") { "menu bar" } else { "tray" };
                 l.row(Row::new("Closing the window").tip("Closing the window", "In the menu bar or tray, clipping and shortcuts keep working, so you can still save clips."), |ui| {
                     let keep = format!("Keeps it in the {place}");
-                    let opts = [Seg::from(&*keep.leak()), Seg::from("Quits")];
+                    let opts = [Seg::from(keep.as_str()), Seg::from("Quits")];
                     if let Some(i) = ui_kit::segmented_opts(ui, "close_mode", &opts, usize::from(!self.settings.close_to_tray), None, true) {
                         self.settings.close_to_tray = i == 0;
                         self.settings.close_asked = true;
