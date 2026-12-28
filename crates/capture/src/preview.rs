@@ -25,8 +25,9 @@ use crate::VideoSource;
 /// Whether this platform can show a preview.
 pub const AVAILABLE: bool = cfg!(any(target_os = "windows", target_os = "macos", target_os = "linux"));
 
-/// One preview picture: RGBA on Windows and Linux; on macOS the recording's own NV12
-/// frame on the GPU (`surface`, drawn without a copy) and `rgba` empty.
+/// One preview picture: RGBA on Linux; on macOS the recording's own NV12 frame on
+/// the GPU (`surface`, drawn without a copy) and `rgba` empty; on Windows RGBA on the
+/// GPU the same way where the view can draw it ([`share_frames_on`]), else in memory.
 pub struct PreviewFrame {
     pub width: u32,
     pub height: u32,
@@ -34,7 +35,7 @@ pub struct PreviewFrame {
     /// Windows past 1440p (a 4K recording's is shrunk to 1440p).
     pub recorded: (u32, u32),
     pub rgba: Vec<u8>,
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     pub surface: Option<crate::decode::Surface>,
     /// Increases with every new frame, to notice changes cheaply.
     pub seq: u64,
@@ -56,6 +57,23 @@ static WAKE_ENABLED: AtomicBool = AtomicBool::new(false);
 static TAKEN: AtomicBool = AtomicBool::new(true);
 /// The last generation handed out.
 static GENERATION: AtomicU64 = AtomicU64::new(0);
+
+/// The graphics card (its LUID) the view can draw shared frames on, 0 for none.
+#[cfg(target_os = "windows")]
+static SHARE_ON: AtomicU64 = AtomicU64::new(0);
+
+/// Have frames captured on this graphics card (its LUID) handed over on it, as
+/// `surface`; `None`: every frame comes through memory, as `rgba`.
+#[cfg(target_os = "windows")]
+pub fn share_frames_on(luid: Option<u64>) {
+    SHARE_ON.store(luid.unwrap_or(0), Ordering::Relaxed);
+}
+
+/// See [`share_frames_on`].
+#[cfg(target_os = "windows")]
+pub(crate) fn shares_frames_on(luid: u64) -> bool {
+    luid != 0 && SHARE_ON.load(Ordering::Relaxed) == luid
+}
 
 struct Shown {
     frame: Option<Arc<PreviewFrame>>,
@@ -147,7 +165,7 @@ pub(crate) fn publish(generation: u64, (width, height): (u32, u32), recorded: (u
         height,
         recorded,
         rgba,
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
         surface: None,
         seq: 0,
         waiting,

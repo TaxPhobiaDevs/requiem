@@ -46,7 +46,7 @@ use eframe::wgpu;
 #[cfg(windows)]
 mod dx12;
 #[cfg(windows)]
-pub use dx12::{Frames, share_luid};
+pub use dx12::{Frames, PreviewTextures, share_luid};
 #[cfg(target_os = "macos")]
 mod metal;
 #[cfg(target_os = "macos")]
@@ -75,6 +75,12 @@ pub(crate) use present_warmup::PresentWarmup;
 pub fn init(state: Option<&RenderState>, ctx: &egui::Context) {
     let Some(s) = state else { return };
     let _ = RENDER.set(s.clone());
+    // `REQUIEM_DEV_PREVIEW_COPY=1`: the live preview through memory, as where
+    // its frames can't be shared, to compare the two.
+    #[cfg(windows)]
+    if std::env::var_os("REQUIEM_DEV_PREVIEW_COPY").is_none() {
+        capture::preview::share_frames_on(share_luid());
+    }
     let (s, ctx) = (s.clone(), ctx.clone());
     std::thread::Builder::new()
         .name("frame filter".into())

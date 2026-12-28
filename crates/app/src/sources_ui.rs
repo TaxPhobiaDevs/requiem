@@ -179,6 +179,12 @@ pub(crate) struct SourcesView {
     preview_gpu: Option<(crate::gpu_frames::Shown, u64)>,
     #[cfg(target_os = "macos")]
     preview_frames: crate::gpu_frames::Frames,
+    /// Windows: the preview frame shared by the capture on the GPU, its size
+    /// and which it is, and the textures opened for them.
+    #[cfg(windows)]
+    preview_shared: Option<(egui::TextureId, (u32, u32), u64)>,
+    #[cfg(windows)]
+    preview_textures: crate::gpu_frames::PreviewTextures,
     /// Preview frames shown in the current second, when it started, and the
     /// rate over the last full second.
     preview_rate: (u32, Option<Instant>, u32),
@@ -2335,6 +2341,10 @@ impl App {
         if self.sources_view.preview_gpu.as_ref().is_some_and(|(_, seq)| *seq == f.seq) {
             return;
         }
+        #[cfg(windows)]
+        if self.sources_view.preview_shared.as_ref().is_some_and(|(_, _, seq)| *seq == f.seq) {
+            return;
+        }
         self.count_preview_frame();
         // macOS: the frame itself, on the GPU, drawn as it is.
         #[cfg(target_os = "macos")]
@@ -2344,15 +2354,32 @@ impl App {
             }
             return;
         }
+        // Windows: the same, where the capture is on the graphics card we draw
+        // with. Not opened after all: the next ones come through memory.
+        #[cfg(windows)]
+        if let Some(s) = &f.surface {
+            match self.sources_view.preview_textures.show(s, f.width, f.height) {
+                Some(id) => {
+                    self.sources_view.preview_shared = Some((id, (f.width, f.height), f.seq));
+                    self.sources_view.preview = None;
+                }
+                None => capture::preview::share_frames_on(None),
+            }
+            return;
+        }
         if f.rgba.is_empty() {
             return;
+        }
+        #[cfg(windows)]
+        {
+            self.sources_view.preview_shared = None;
         }
         // Opaque, so it's already premultiplied: one copy, no per-pixel work.
         let pixels: Vec<egui::Color32> = bytemuck::cast_slice(&f.rgba).to_vec();
         let image = egui::ColorImage::new([f.width as usize, f.height as usize], pixels);
         match &mut self.sources_view.preview {
             Some((tex, seq)) => {
-                tex.set(image, egui::TextureOptions::LINEAR);
+                crate::ui_kit::refill(tex, image);
                 *seq = f.seq;
             }
             None => self.sources_view.preview = Some((ctx.load_texture("capture_preview", image, egui::TextureOptions::LINEAR), f.seq)),
@@ -2365,6 +2392,11 @@ impl App {
         #[cfg(target_os = "macos")]
         if let Some((shown, _)) = &self.sources_view.preview_gpu {
             shown.paint(p, rect);
+            return true;
+        }
+        #[cfg(windows)]
+        if let Some((id, ..)) = &self.sources_view.preview_shared {
+            p.image(*id, rect, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
             return true;
         }
         match &self.sources_view.preview {
@@ -2381,6 +2413,10 @@ impl App {
         #[cfg(target_os = "macos")]
         if let Some((shown, _)) = &self.sources_view.preview_gpu {
             return Some(shown.size());
+        }
+        #[cfg(windows)]
+        if let Some((_, size, _)) = &self.sources_view.preview_shared {
+            return Some(*size);
         }
         self.sources_view.preview.as_ref().map(|(t, _)| t.size()).map(|[w, h]| (w as u32, h as u32))
     }
@@ -2579,6 +2615,12 @@ impl App {
         if !self.wants_sources_capture() && self.sources_view.preview_gpu.is_some() {
             self.sources_view.preview_gpu = None;
             self.sources_view.preview_frames = Default::default();
+        }
+        #[cfg(windows)]
+        if !self.wants_sources_capture()
+            && let Some((id, ..)) = self.sources_view.preview_shared
+        {
+            self.sources_view.preview_textures.keep_only(id);
         }
         // While clipping, the capture shows what it records; the crop's page
         // has one of its own, of all of the screen (shown over it till it closes).
