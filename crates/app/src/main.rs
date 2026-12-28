@@ -320,7 +320,9 @@ fn main() -> eframe::Result<()> {
             }
             // Before the window shows, so its caption is never seen.
             #[cfg(windows)]
-            window_frame::install(cc);
+            if !perf_without("window-frame") {
+                window_frame::install(cc);
+            }
             #[cfg(target_os = "macos")]
             shell::centre_window_buttons(cc);
             ui_kit::apply(&cc.egui_ctx);
@@ -494,6 +496,15 @@ pub(crate) fn test_instance() -> bool {
         let k = k.to_string_lossy();
         ["REQUIEM_OPEN_", "REQUIEM_DEMO_", "REQUIEM_LIBRARY", "REQUIEM_SETTINGS"].iter().any(|p| k.starts_with(p))
     })
+}
+
+/// Isolate one startup or idle path at a time in a release build.
+/// REQUIEM_DEV_PERF_WITHOUT accepts comma-separated path names.
+pub(crate) fn perf_without(path: &str) -> bool {
+    static PATHS: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    PATHS.get_or_init(|| std::env::var("REQUIEM_DEV_PERF_WITHOUT").ok())
+        .as_deref()
+        .is_some_and(|paths| paths.split(',').any(|disabled| disabled == path))
 }
 
 /// Quit from outside the UI's loop (a signal; the tray while the window's
@@ -977,9 +988,17 @@ impl App {
                     // Free up space and the player, which only read it:
                     // trial encodes and decoders opened, so a moment, and
                     // never on the window's thread.
-                    capture::av1_support();
+                    if !perf_without("av1-encode") {
+                        log::debug!(target: "requiem::perf", "starting AV1 capture encoder probe");
+                        capture::av1_support();
+                        log::debug!(target: "requiem::perf", "finished AV1 capture encoder probe");
+                    }
                     media::check_av1();
-                    capture::av1_decode_available();
+                    if !perf_without("av1-decode") {
+                        log::debug!(target: "requiem::perf", "starting AV1 decoder probe");
+                        capture::av1_decode_available();
+                        log::debug!(target: "requiem::perf", "finished AV1 decoder probe");
+                    }
                     ctx.request_repaint();
                 });
                 problem
@@ -1614,6 +1633,7 @@ impl eframe::App for App {
         #[cfg(target_os = "macos")]
         shell::keep_window_buttons(frame);
         let ctx = ui.ctx().clone();
+        log::trace!(target: "requiem::perf", "UI frame {} repaint causes: {:?}", ctx.cumulative_frame_nr(), ctx.repaint_causes());
         let mut laps = Laps::start();
         // Debug log: playing a clip, a long wait between one UI update
         // starting and the next (the update itself is timed by `laps`; this
@@ -1668,7 +1688,7 @@ impl eframe::App for App {
         // still work); the top bar over them all.
         let full = matches!(self.page, Page::Edit | Page::View);
         #[cfg(windows)]
-        {
+        if !perf_without("window-frame") {
             window_frame::follow_look(frame, theme::pal(ui).dark);
             shell::keep_drawing_while_held(frame);
             // Pressing the bar to drag it closes a menu, as pressing
@@ -1823,7 +1843,7 @@ impl eframe::App for App {
         // tick so capture-thread events and folder changes are picked up promptly.
         if !self.rec_state.idle() || self.toast.is_some() {
             ctx.request_repaint_after(Duration::from_millis(100));
-        } else {
+        } else if !perf_without("heartbeat") {
             ctx.request_repaint_after(Duration::from_millis(300));
         }
         // Last: a demo records every frame.
@@ -1969,7 +1989,11 @@ impl eframe::App for App {
         self.every_second();
         self.keep_open(ctx);
         // A steady tick, also while hidden (nothing else wakes it then).
-        ctx.request_repaint_after(if !self.rec_state.idle() { Duration::from_millis(100) } else { Duration::from_millis(300) });
+        if !self.rec_state.idle() {
+            ctx.request_repaint_after(Duration::from_millis(100));
+        } else if !perf_without("heartbeat") {
+            ctx.request_repaint_after(Duration::from_millis(300));
+        }
     }
 
     fn on_exit(&mut self) {

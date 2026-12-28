@@ -65,11 +65,15 @@ static RENDER: OnceLock<RenderState> = OnceLock::new();
 pub fn init(state: Option<&RenderState>, ctx: &egui::Context) {
     let Some(s) = state else { return };
     let _ = RENDER.set(s.clone());
+    if crate::perf_without("frame-filter") {
+        return;
+    }
     let (s, ctx) = (s.clone(), ctx.clone());
     std::thread::Builder::new()
         .name("frame filter".into())
         .spawn(move || {
             let started = std::time::Instant::now();
+            log::debug!(target: "requiem::perf", "starting frame filter compilation");
             let scaler = Scaler::new(&s.device, s.target_format);
             s.renderer.write().callback_resources.insert(scaler);
             // A picture waiting for it is drawn now.
