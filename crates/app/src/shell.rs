@@ -424,8 +424,12 @@ impl App {
         let focus = (age.as_secs_f32() / ui_kit::FOCUS_SECS).min(1.0);
         let fade_out = 1.0 - ((age.as_secs_f32() - t.for_.as_secs_f32()) / 0.25).clamp(0.0, 1.0);
         // Every frame while it moves (the page otherwise repaints only now and then).
-        if rise < 1.0 || fade_out < 1.0 {
+        if rise < 1.0 || focus < 1.0 || fade_out < 1.0 {
             ctx.request_repaint();
+        } else if hovered {
+            ui_kit::repaint_after(ctx, Duration::from_millis(100));
+        } else {
+            ui_kit::repaint_after(ctx, t.for_.saturating_sub(age));
         }
         let bottom = self.toast_bottom;
         let mut act = None;

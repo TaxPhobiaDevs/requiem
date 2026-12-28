@@ -224,7 +224,7 @@ impl InFlight {
 
 impl CaptureService {
     /// `live` carries per-source volume in and meters out while capturing.
-    pub fn new(live: std::sync::Arc<capture::mixer::LiveAudio>) -> Self {
+    pub fn new(live: std::sync::Arc<capture::mixer::LiveAudio>, ctx: egui::Context) -> Self {
         let (cmd_tx, cmd_rx) = std::sync::mpsc::channel::<Cmd>();
         let (evt_tx, evt_rx) = std::sync::mpsc::channel::<Evt>();
         if crate::perf_without("services") || crate::perf_without("capture-service") {
@@ -237,6 +237,7 @@ impl CaptureService {
             let thread = crate::demo::capture_thread(cmd_rx, evt_tx);
             return Self { cmd_tx: Some(cmd_tx), evt_rx, thread: Some(thread), in_flight: InFlight::default() };
         }
+        let evt_tx = EventSender { tx: evt_tx, ctx };
         let thread = thread::spawn(move || {
             // The backend lives entirely on this thread.
             let mut recorder = capture::default_recorder(live);
@@ -436,8 +437,16 @@ impl Drop for CaptureService {
     }
 }
 
-fn send(tx: &Sender<Evt>, evt: Evt) {
-    let _ = tx.send(evt);
+#[derive(Clone)]
+struct EventSender {
+    tx: Sender<Evt>,
+    ctx: egui::Context,
+}
+
+fn send(sender: &EventSender, evt: Evt) {
+    if sender.tx.send(evt).is_ok() {
+        sender.ctx.request_repaint();
+    }
 }
 
 /// A just-saved clip: named after what happened in the game, its moments

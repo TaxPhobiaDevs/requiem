@@ -942,7 +942,7 @@ impl App {
         // Assets of clips deleted in Finder go to the Bin.
         store::sweep_orphans(&settings.output_dir, &clips);
         let live_audio = capture::mixer::LiveAudio::new();
-        let service = CaptureService::new(live_audio.clone());
+        let service = CaptureService::new(live_audio.clone(), ctx.clone());
         let games = games::Tracker::new();
         let quick_save = service.quick_save(games.clone());
         let hotkeys = if services && !perf_without("hotkeys") {
@@ -1886,13 +1886,6 @@ impl eframe::App for App {
         laps.lap("dialogs");
         laps.report();
 
-        // Keep repainting: every frame while capturing (live timer), else a steady
-        // tick so capture-thread events and folder changes are picked up promptly.
-        if !self.rec_state.idle() || self.toast.is_some() {
-            ctx.request_repaint_after(Duration::from_millis(100));
-        } else if !perf_without("heartbeat") {
-            ctx.request_repaint_after(Duration::from_millis(300));
-        }
         // Last: a demo records every frame.
         if let Some(demo) = &mut self.demo {
             demo.after(&ctx);
@@ -2039,12 +2032,7 @@ impl eframe::App for App {
             self.every_second();
         }
         self.keep_open(ctx);
-        // A steady tick, also while hidden (nothing else wakes it then).
-        if !self.rec_state.idle() {
-            ctx.request_repaint_after(Duration::from_millis(100));
-        } else if !perf_without("heartbeat") {
-            ctx.request_repaint_after(Duration::from_millis(300));
-        }
+        self.schedule_poll(ctx);
     }
 
     fn on_exit(&mut self) {
@@ -2053,6 +2041,31 @@ impl eframe::App for App {
         self.updater.install_on_exit(false);
     }
 }
+
+impl App {
+    fn schedule_poll(&self, ctx: &egui::Context) {
+        if !self.rec_state.idle() {
+            ctx.request_repaint_after(Duration::from_millis(100));
+            return;
+        }
+        if perf_without("heartbeat") {
+            return;
+        }
+        // These paths poll progress, follow another app, or retire decoders.
+        let active = self.page != Page::Clips
+            || self.demo.is_some()
+            || self.transfer.is_some()
+            || self.admin_turning.is_some()
+            || !self.renders.is_empty()
+            || self.settings.record_sessions
+            || self.steam_pause_on()
+            || self.settle_until.is_some_and(|t| t > Instant::now());
+        let until_poll = self.last_poll.map_or(POLL_EVERY, |t| POLL_EVERY.saturating_sub(t.elapsed()));
+        ui_kit::repaint_after(ctx, if active { until_poll.min(Duration::from_millis(300)) } else { until_poll });
+    }
+}
+
+const POLL_EVERY: Duration = Duration::from_secs(1);
 
 /// Not used this long (another window has the focus, a game say, and
 /// nothing's scrolled or pressed over this one), the player and the editor
@@ -2101,7 +2114,7 @@ impl App {
     /// clipped and what Discord shows, and the settings saved.
     fn every_second(&mut self) {
         let now = Instant::now();
-        if self.last_poll.is_some_and(|t| now.duration_since(t) < Duration::from_secs(1)) {
+        if self.last_poll.is_some_and(|t| now.duration_since(t) < POLL_EVERY) {
             return;
         }
         let mut laps = Laps::start();
