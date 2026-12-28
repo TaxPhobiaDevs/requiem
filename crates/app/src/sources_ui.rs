@@ -408,7 +408,8 @@ impl App {
         let inner = ui.max_rect();
         let top = 4.0;
         let page = egui::Rect::from_min_max(inner.min - egui::vec2(PAD, top), inner.max + egui::vec2(PAD, 0.0));
-        let preview_aspect = self.preview_size().map_or(aspect, |(w, h)| w as f32 / h.max(1) as f32);
+        let frame = self.pull_preview(ui.ctx());
+        let preview_aspect = frame.as_ref().map(|f| (f.width, f.height)).or_else(|| self.preview_size()).map_or(aspect, |(w, h)| w as f32 / h.max(1) as f32);
         let places = self.sections(ui.ctx(), page, preview_aspect);
         // A click anywhere nothing else takes it (the heading, the panel,
         // round the preview and the lists; under them all, so only there)
@@ -421,7 +422,7 @@ impl App {
         self.source_keys(head_ui.ctx(), aspect);
         self.sources_head(&mut head_ui, places.scenes.is_some());
         let mut under = child(ui, egui::Rect::from_min_max(places.preview.min, page.max - egui::vec2(PAD, 0.0)));
-        let frame = crate::ui_kit::arrive(&mut under, |ui| self.scene_editor(ui, &places, aspect, now, dt));
+        crate::ui_kit::arrive(&mut under, |ui| self.scene_editor(ui, &places, aspect, (frame.as_deref(), preview_aspect), now, dt));
         if let Some(scenes) = places.scenes {
             self.sources_panel(&mut child(ui, egui::Rect::from_min_max(scenes.min + egui::vec2(0.0, top), scenes.max)));
             crate::ui_kit::split_line(ui, scenes_line(), scenes.right_top(), scenes.right_bottom(), "Drag to resize the scenes. Double-click for their usual width.");
@@ -483,8 +484,8 @@ impl App {
     /// its layers and the preset's sound (the same in every scene), side by
     /// side, or, in a narrow window, one under another in one list. Their
     /// headings stay where they are as their rows scroll. A source's
-    /// settings are in a dialog (see `inspector_ui`). The frame shown.
-    fn scene_editor(&mut self, ui: &mut egui::Ui, places: &Sections, aspect: f32, now: Instant, dt: f32) -> Option<std::sync::Arc<capture::preview::PreviewFrame>> {
+    /// settings are in a dialog (see `inspector_ui`).
+    fn scene_editor(&mut self, ui: &mut egui::Ui, places: &Sections, aspect: f32, (frame, preview_aspect): (Option<&capture::preview::PreviewFrame>, f32), now: Instant, dt: f32) {
         use egui::{Rect, pos2, vec2};
         let pal = crate::theme::pal(ui);
         // A section's own `Ui`, its margins off its sides.
@@ -500,13 +501,13 @@ impl App {
         ui.painter().rect_filled(places.preview, 0, pal.ground);
         let mut stage = ui.new_child(egui::UiBuilder::new().max_rect(places.preview));
         stage.set_clip_rect(places.preview.intersect(ui.clip_rect()));
-        let frame = self.picture_column(&mut stage);
+        self.picture_column(&mut stage, frame, preview_aspect);
         let tip = "Drag to resize the preview and what's under it. Double-click to fit them again.";
         if let Some(sound) = places.sound {
             let mut lui = section(ui, places.layers, PAD, PAD_INNER);
             self.layers_head(&mut lui, aspect);
             crate::ui_kit::scroll_beside(&mut lui, "scene_layers", PAD_INNER, |ui| {
-                self.layers_rows(ui, frame.as_deref(), aspect);
+                self.layers_rows(ui, frame, aspect);
                 ui.add_space(PAD_BOTTOM);
             });
             let mut sui = section(ui, sound, PAD_INNER, PAD);
@@ -525,7 +526,7 @@ impl App {
             let mut both = section(ui, places.layers, PAD, PAD);
             crate::ui_kit::scroll(&mut both, "scene_lists", |ui| {
                 self.layers_head(ui, aspect);
-                self.layers_rows(ui, frame.as_deref(), aspect);
+                self.layers_rows(ui, frame, aspect);
                 ui.add_space(PAD_BOTTOM);
                 let y = ui.cursor().top();
                 ui.painter().hline(ui.max_rect().x_range().expand(PAD), y, egui::Stroke::new(1.0, pal.line));
@@ -542,7 +543,6 @@ impl App {
         let y = places.preview.bottom();
         crate::ui_kit::split_line(ui, under_line(), pos2(places.preview.left(), y), pos2(places.preview.right(), y), tip);
         ui.allocate_rect(ui.max_rect(), Sense::hover());
-        frame
     }
 
     /// How tall the layers are with all of them showing: their head, then a
@@ -592,9 +592,8 @@ impl App {
     }
 
     /// The preview, as big as its section has room for with the margin round
-    /// it, in the middle of it. The frame shown.
-    fn picture_column(&mut self, ui: &mut egui::Ui) -> Option<std::sync::Arc<capture::preview::PreviewFrame>> {
-        let frame = self.pull_preview(ui.ctx());
+    /// it, in the middle of it.
+    fn picture_column(&mut self, ui: &mut egui::Ui, frame: Option<&capture::preview::PreviewFrame>, aspect: f32) {
         // Which listed apps are open, for their status; cheap, so every 2 s.
         let apps_mode = matches!(self.settings.capture, CaptureTarget::Apps { .. });
         if apps_mode && self.sources_view.apps_checked.is_none_or(|t| t.elapsed() > Duration::from_secs(2)) {
@@ -602,9 +601,8 @@ impl App {
             self.windowed_apps = capture::list_windowed_apps();
         }
         if capture::preview::AVAILABLE {
-            self.preview_picture(ui, frame.as_deref(), ui.max_rect());
+            self.preview_picture(ui, frame, ui.max_rect(), aspect);
         }
-        frame
     }
 
     /// The video's size and frame rate as recorded (as the last preview
@@ -2400,12 +2398,7 @@ impl App {
     /// The preview itself: as big as its `room` has space for, a margin
     /// round it (a source past the video's edge has its outline and handles
     /// there), the sources placed on it (see `canvas_ui`).
-    fn preview_picture(&mut self, ui: &mut egui::Ui, frame: Option<&capture::preview::PreviewFrame>, room: egui::Rect) {
-        // The frame's shape; between captures (none has a frame for a moment,
-        // starting to clip) the shape of the picture still shown, so it isn't
-        // drawn stretched.
-        let shown = self.preview_size().map(|(w, h)| w as f32 / h.max(1) as f32);
-        let aspect = frame.map(|f| f.width as f32 / f.height.max(1) as f32).or(shown).unwrap_or(16.0 / 9.0);
+    fn preview_picture(&mut self, ui: &mut egui::Ui, frame: Option<&capture::preview::PreviewFrame>, room: egui::Rect, aspect: f32) {
         let inner = room.shrink(OUTSIDE);
         let w = inner.width().min(inner.height().max(90.0) * aspect).max(1.0);
         let rect = egui::Rect::from_center_size(inner.center(), egui::vec2(w, w / aspect));
