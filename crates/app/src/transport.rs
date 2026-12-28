@@ -10,7 +10,7 @@
 
 use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, Vec2, vec2};
 
-use crate::theme::{self, W, icon};
+use crate::theme::{self, T_BODY, T_SMALL, T_TINY, W, icon};
 use crate::ui_kit::{self, Btn, Kind};
 
 /// The header's height.
@@ -18,7 +18,7 @@ pub const HEAD_H: f32 = 44.0;
 /// The transport bar's height.
 pub const BAR_H: f32 = 52.0;
 /// The timeline ruler's height.
-pub const RULER_H: f32 = 26.0;
+pub const RULER_H: f32 = 34.0;
 
 /// A part of the header or the transport bar, for the closure that fills it.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -63,7 +63,7 @@ pub fn header(ui: &mut egui::Ui, title: &str, unsaved: bool, centre_w: f32, mut 
     lui.spacing_mut().item_spacing.x = 6.0;
     let back = Btn::icon(Kind::Ghost, icon::CARET_LEFT).tip("Back  (Esc)").show(&mut lui).clicked();
     // The name: a quiet box on hover, a pencil appearing.
-    let font = theme::font(14.5, W::Semibold);
+    let font = theme::font(T_BODY, W::Semibold);
     let room = (lui.available_width() - 12.0 - 20.0 - if unsaved { 13.0 } else { 0.0 }).max(30.0);
     let g = lui.painter().layout_job(ui_kit::single_line_job(title, font, p.text, room));
     let w = g.size().x + 12.0 + 19.0 + if unsaved { 13.0 } else { 0.0 };
@@ -77,6 +77,7 @@ pub fn header(ui: &mut egui::Ui, title: &str, unsaved: bool, centre_w: f32, mut 
         x += 13.0;
     }
     lui.painter().text(Pos2::new(x + 6.0, r.center().y), Align2::CENTER_CENTER, icon::PENCIL_SIMPLE, FontId::proportional(13.0), theme::fade(p.text3, hv));
+    ui_kit::focus_ring(&lui, &resp, 5);
     let renamed = resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(format!("{title}\nRename  (F2)")).clicked();
     (back, renamed)
 }
@@ -90,24 +91,28 @@ pub fn stage(ui: &egui::Ui, rect: Rect, size: Option<Vec2>, glow: impl FnOnce(&e
     let p = theme::pal(ui);
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 0, p.stage);
-    let size = size?;
-    let scale = (rect.width() / size.x).min(rect.height() / size.y);
-    let ppp = ui.ctx().pixels_per_point();
-    let r = Rect::from_center_size(rect.center(), size * scale);
-    let r = Rect::from_min_size(((r.min.to_vec2() * ppp).round() / ppp).to_pos2(), r.size());
-    // The light: the picture's shape grown past the stage on every side, so
-    // what's at its edges spreads out to the stage's.
-    let cover = (rect.width() / size.x).max(rect.height() / size.y) * 1.15;
-    if glow(&painter, Rect::from_center_size(rect.center(), size * cover)) {
-        // Kept dark, so it sits behind the picture.
-        painter.rect_filled(rect, 0, theme::fade(p.stage, if p.dark { 0.82 } else { 0.7 }));
-        // A soft shadow under the picture.
-        let shadow = egui::Shadow { offset: [0, 10], blur: 48, spread: 0, color: Color32::from_black_alpha(140) };
-        painter.add(shadow.as_shape(r, 2));
+    let picture = size.map(|size| {
+        let scale = (rect.width() / size.x).min(rect.height() / size.y);
+        let ppp = ui.ctx().pixels_per_point();
+        let r = Rect::from_center_size(rect.center(), size * scale);
+        let r = Rect::from_min_size(((r.min.to_vec2() * ppp).round() / ppp).to_pos2(), r.size());
+        // Grow the blur past the stage so the edges spread to its sides.
+        let cover = (rect.width() / size.x).max(rect.height() / size.y) * 1.15;
+        if glow(&painter, Rect::from_center_size(rect.center(), size * cover)) {
+            painter.rect_filled(rect, 0, theme::fade(p.stage, if p.dark { 0.82 } else { 0.85 }));
+            let shadow = egui::Shadow { offset: [0, 10], blur: 48, spread: 0, color: Color32::from_black_alpha(140) };
+            painter.add(shadow.as_shape(r, 2));
+        }
+        painter.rect_filled(r, 0, Color32::BLACK);
+        paint(r);
+        r
+    });
+    if !p.dark {
+        let line = Stroke::new(1.0, theme::mix(p.base, p.text, 0.16));
+        painter.hline(rect.x_range(), rect.top() + 0.5, line);
+        painter.hline(rect.x_range(), rect.bottom() - 0.5, line);
     }
-    painter.rect_filled(r, 0, Color32::BLACK);
-    paint(r);
-    Some(r)
+    picture
 }
 
 /// A picture's colours as the stage's light, for one that isn't on the GPU
@@ -210,6 +215,7 @@ pub fn play_button(ui: &mut egui::Ui, playing: bool) -> Centre {
     if t > 0.0 {
         glyph_centred(ui.painter(), rr.center(), egui_phosphor::fill::PAUSE, 16.0 * (0.7 + 0.3 * t), theme::fade(fg, t), 0.0);
     }
+    ui_kit::focus_ring(ui, &resp, 18);
     c.play = resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Play or pause  (Space)").clicked();
     c
 }
@@ -236,8 +242,8 @@ pub fn timecode(ui: &mut egui::Ui, t: f64, total: f64, fps: f64, frames: &mut bo
     } else {
         (clock(t), if total > 0.0 { format!("/ {}", clock(total)) } else { String::new() })
     };
-    let a = ui.painter().layout_no_wrap(now, theme::font(14.0, W::Medium), p.text);
-    let b = ui.painter().layout_no_wrap(all, theme::font(14.0, W::Regular), p.text3);
+    let a = ui.painter().layout_no_wrap(now, theme::font(T_BODY, W::Medium), p.text);
+    let b = ui.painter().layout_no_wrap(all, theme::font(T_BODY, W::Regular), p.text3);
     let w = a.size().x + if b.size().x > 0.0 { 6.0 + b.size().x } else { 0.0 } + 16.0;
     let id = ui.next_auto_id();
     let w = theme::value(ui.ctx(), id.with("w"), w, theme::NORMAL);
@@ -247,6 +253,7 @@ pub fn timecode(ui: &mut egui::Ui, t: f64, total: f64, fps: f64, frames: &mut bo
     painter.rect_filled(r, 5, theme::fade(p.sel, hv));
     painter.galley(Pos2::new(r.left() + 8.0, r.center().y - a.size().y / 2.0), a.clone(), p.text);
     painter.galley(Pos2::new(r.left() + 8.0 + a.size().x + 6.0, r.center().y - b.size().y / 2.0), b, p.text3);
+    ui_kit::focus_ring(ui, &resp, 5);
     if resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Click to switch between time and frames").clicked() {
         *frames = !*frames;
     }
@@ -296,7 +303,7 @@ pub fn ruler(ui: &mut egui::Ui, rect: Rect, view: (f64, f64), fps: f64, frames: 
         if x >= rect.left() - 1.0 {
             painter.vline(x, rect.bottom() - 8.0..=rect.bottom() - 4.0, Stroke::new(1.0, theme::fade(p.text3, 0.6)));
             let label = if frames { format!("{}", (t * fps).round() as u64) } else { short_clock(t, step) };
-            let g = painter.layout_no_wrap(label, theme::font(11.0, W::Regular), p.text3);
+            let g = painter.layout_no_wrap(label, theme::font(T_TINY, W::Medium), p.text3);
             // A pin over its time hides it: the pin is what matters there.
             // One that doesn't fit before the edge isn't drawn (cut, the end's
             // "0:05.00" showed as a lone "0").
@@ -330,6 +337,7 @@ pub fn ruler(ui: &mut egui::Ui, rect: Rect, view: (f64, f64), fps: f64, frames: 
         painter.circle_filled(c, r, fill);
         let glyph = if m.marker { egui_phosphor::fill::BOOKMARK_SIMPLE } else { icon::CROSSHAIR_SIMPLE };
         painter.text(c, Align2::CENTER_CENTER, glyph, FontId::new(11.0, if m.marker { theme::fill_family() } else { egui::FontFamily::Proportional }), fg);
+        ui_kit::focus_ring(ui, &resp, 10);
         let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(&m.label);
         if resp.clicked() {
             clicked = Some(Pinned::Go(m.t));
@@ -354,16 +362,17 @@ fn short_clock(t: f64, step: f64) -> String {
     }
 }
 
-/// The playhead: a line with a tab at its top.
-pub fn playhead(painter: &egui::Painter, x: f32, top: f32, bottom: f32, color: Color32) {
+/// The playhead's tab stays above the ruler labels.
+pub fn playhead(painter: &egui::Painter, x: f32, ruler: Rect, bottom: f32, color: Color32) {
     // The line is drawn on whole pixels (egui puts it there); the tab goes
     // where the line goes. Drawn where it fell, it shimmered beside the line
     // as it moved.
-    let line = Stroke::new(2.0, color);
+    let line = Stroke::new(1.0, color);
     let mut x = x;
     line.round_center_to_pixel(painter.pixels_per_point(), &mut x);
-    painter.vline(x, top + 4.0..=bottom, line);
-    let pts = vec![Pos2::new(x - 6.0, top - 2.0), Pos2::new(x + 6.0, top - 2.0), Pos2::new(x + 6.0, top + 3.5), Pos2::new(x, top + 8.0), Pos2::new(x - 6.0, top + 3.5)];
+    painter.vline(x, ruler.bottom() - 4.0..=bottom, line);
+    let top = ruler.top();
+    let pts = vec![Pos2::new(x - 5.0, top), Pos2::new(x + 5.0, top), Pos2::new(x + 5.0, top + 4.0), Pos2::new(x, top + 8.0), Pos2::new(x - 5.0, top + 4.0)];
     painter.add(egui::Shape::convex_polygon(pts, color, Stroke::NONE));
 }
 
@@ -455,7 +464,7 @@ pub fn muted_note(ui: &mut egui::Ui, picture: Rect) {
         return;
     }
     let painter = ui.painter_at(picture);
-    let g = painter.layout_no_wrap(format!("{}  Muted", icon::SPEAKER_X), theme::font(12.5, W::Semibold), Color32::WHITE);
+    let g = painter.layout_no_wrap(format!("{}  Muted", icon::SPEAKER_X), theme::font(T_SMALL, W::Semibold), Color32::WHITE);
     let r = Rect::from_min_size(picture.left_top() + vec2(12.0, 12.0), g.size() + vec2(18.0, 10.0));
     let resp = ui.interact(r, egui::Id::new("muted_note_click"), Sense::click());
     let hv = theme::toggle(&ctx, resp.id.with("hv"), resp.hovered(), theme::FAST);
@@ -506,8 +515,9 @@ pub fn stepped_slider(ui: &mut egui::Ui, value: &mut f32, width: f32, stops: u32
         }
     }
     let k = 7.0 + hv;
-    ui.painter().circle_filled(Pos2::new(x, rect.center().y + 1.0), k, Color32::from_black_alpha(60));
-    ui.painter().circle_filled(Pos2::new(x, rect.center().y), k, Color32::WHITE);
+    let knob = Rect::from_center_size(Pos2::new(x, rect.center().y), Vec2::splat(2.0 * k));
+    ui_kit::thumb(ui.painter(), knob, k.round() as u8, Color32::WHITE);
+    ui_kit::focus_ring(ui, &resp, 5);
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 

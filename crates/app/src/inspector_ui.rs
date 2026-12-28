@@ -201,7 +201,7 @@ impl App {
         let painter = ui.painter_at(rect.expand(2.0));
         painter.rect_filled(rect, 6.0, pal.stage);
         if !self.paint_preview(&painter, rect) {
-            painter.text(rect.center(), egui::Align2::CENTER_CENTER, "Starting preview…", egui::FontId::proportional(12.5), Color32::from_gray(170));
+            painter.text(rect.center(), egui::Align2::CENTER_CENTER, "Starting preview…", theme::font(theme::T_SMALL, W::Regular), Color32::from_gray(170));
             return;
         }
         let Some(b) = self.layer_box(layer, aspect) else { return };
@@ -308,7 +308,7 @@ impl App {
             let name_w = (ui.available_width() - 90.0).max(60.0);
             ui.allocate_ui_with_layout(egui::vec2(name_w, 30.0), egui::Layout::left_to_right(egui::Align::Center), |ui| match renaming {
                 Some(mut draft) => {
-                    let done = crate::sources_ui::name_field(ui, rename_id, &mut draft, theme::font(16.0, W::Semibold), name_w - 8.0);
+                    let done = crate::sources_ui::name_field(ui, rename_id, &mut draft, theme::font(theme::T_TITLE, W::Semibold), name_w - 8.0);
                     if done {
                         // As it was (Esc), it keeps no name of its own.
                         if draft != title {
@@ -321,7 +321,7 @@ impl App {
                 }
                 None => {
                     crate::sources_ui::forget_name_field(ui, rename_id);
-                    let r = ui.add(egui::Label::new(theme::text(&title, 16.0, W::Semibold).color(pal.text)).truncate().sense(egui::Sense::click()));
+                    let r = ui.add(egui::Label::new(theme::text(&title, theme::T_TITLE, W::Semibold).color(pal.text)).truncate().sense(egui::Sense::click()));
                     if r.on_hover_text("Click to rename it").on_hover_cursor(egui::CursorIcon::Text).clicked() {
                         ui.data_mut(|d| d.insert_temp(draft_id, title.clone()));
                     }
@@ -342,12 +342,12 @@ impl App {
         let pad = 26.0;
         ui.horizontal(|ui| {
             ui.add_space(pad);
-            ui.add(egui::Label::new(theme::text(line, 12.5, W::Regular).color(pal.text3)).truncate());
+            ui.add(egui::Label::new(theme::text(line, theme::T_SMALL, W::Regular).color(pal.text3)).truncate());
         });
         if let Some(w) = warn {
             ui.horizontal(|ui| {
                 ui.add_space(pad);
-                ui.add(egui::Label::new(theme::text(w, 12.5, W::Regular).color(pal.warn)).wrap());
+                ui.add(egui::Label::new(theme::text(w, theme::T_SMALL, W::Regular).color(pal.warn)).wrap());
             });
         }
         // In other scenes too: the same source there, so what it shows
@@ -362,7 +362,7 @@ impl App {
                 ui.add_space(pad);
                 ui.spacing_mut().item_spacing.x = 5.0;
                 ui.label(theme::ic(icon::LINK_SIMPLE, 12.0).color(pal.text3));
-                let line = egui::Label::new(theme::text(format!("Also in {}", and_list(&also)), 12.5, W::Regular).color(pal.text3)).truncate().sense(egui::Sense::hover());
+                let line = egui::Label::new(theme::text(format!("Also in {}", and_list(&also)), theme::T_SMALL, W::Regular).color(pal.text3)).truncate().sense(egui::Sense::hover());
                 ui.add(line).on_hover_text(tip);
             });
         }
@@ -787,7 +787,7 @@ impl App {
                     let r = egui::Frame::new().fill(pal.control).corner_radius(ui_kit::RADIUS).inner_margin(egui::Margin::symmetric(10, 7)).show(ui, |ui| ui.add(edit)).inner;
                     done = r.lost_focus();
                     ui.add_space(4.0);
-                    ui.label(theme::text("Added to the page as it loads, over its own style. Taken when you click away.", 12.0, W::Regular).color(pal.text3));
+                    ui.label(theme::text("Added to the page as it loads, over its own style. Taken when you click away.", theme::T_SMALL, W::Regular).color(pal.text3));
                 });
                 if done {
                     l.ui.data_mut(|d| d.remove::<String>(css_id));
@@ -848,7 +848,7 @@ impl App {
             wide_row(l, "Words", &mut |ui| {
                 // Free text: the words a text source shows, a line each.
                 #[allow(clippy::disallowed_methods)]
-                let edit = egui::TextEdit::multiline(&mut s.text).id(egui::Id::new(("text_words", key))).desired_rows(2).desired_width(f32::INFINITY).font(theme::font(14.0, W::Regular));
+                let edit = egui::TextEdit::multiline(&mut s.text).id(egui::Id::new(("text_words", key))).desired_rows(2).desired_width(f32::INFINITY).font(theme::font(theme::T_BODY, W::Regular));
                 let pal = theme::pal(ui);
                 egui::Frame::new().fill(pal.control).corner_radius(ui_kit::RADIUS).inner_margin(egui::Margin::symmetric(10, 7)).show(ui, |ui| ui.add(edit));
             });
@@ -953,7 +953,7 @@ impl App {
                 l.row(Row::new("Moved").note("Right and down, in pixels").kid(), |ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
                     let pal = theme::pal(ui);
-                    ui.label(theme::text("px", 12.5, W::Regular).color(pal.text3));
+                    ui.label(theme::text("px", theme::T_SMALL, W::Regular).color(pal.text3));
                     if let Some(v) = ui_kit::signed_box(ui, egui::Id::new(("shadow_y", key)), i64::from(s.shadow_y), -200..=200, 56.0) {
                         s.shadow_y = v as i32;
                     }
@@ -1046,7 +1046,7 @@ pub(crate) fn wide_row(l: &mut ui_kit::List, label: &str, add: &mut dyn FnMut(&m
 pub(crate) fn px_field(ui: &mut egui::Ui, id: impl std::hash::Hash + std::fmt::Debug, value: i64, range: std::ops::RangeInclusive<i64>) -> Option<i64> {
     let pal = theme::pal(ui);
     ui.spacing_mut().item_spacing.x = 6.0;
-    ui.label(theme::text("px", 12.5, W::Regular).color(pal.text3));
+    ui.label(theme::text("px", theme::T_SMALL, W::Regular).color(pal.text3));
     ui_kit::signed_box(ui, egui::Id::new(id), value, range, 56.0)
 }
 

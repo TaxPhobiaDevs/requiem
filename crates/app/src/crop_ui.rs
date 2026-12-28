@@ -164,7 +164,7 @@ impl CropTool {
         let middle = Rect::from_center_size(rect.center(), vec2(field_w, rect.height()));
         if middle.left() - rect.left() - PAD >= 90.0 {
             let size = format!("{} × {}", c.w, c.h);
-            ui.painter().text(pos2(rect.left() + PAD, rect.center().y), egui::Align2::LEFT_CENTER, size, theme::font(13.0, W::Medium), pal.text2);
+            ui.painter().text(pos2(rect.left() + PAD, rect.center().y), egui::Align2::LEFT_CENTER, size, theme::font(theme::T_BODY, W::Medium), pal.text2);
         }
         let mut mid = ui.new_child(egui::UiBuilder::new().max_rect(middle).layout(egui::Layout::left_to_right(egui::Align::Center)));
         let from = crate::ui_kit::ratio_of(c.w as f64 / c.h.max(1) as f64);
