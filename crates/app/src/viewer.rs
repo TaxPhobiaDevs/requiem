@@ -1031,15 +1031,22 @@ impl Ready {
                 }
             }
             crate::transport::Part::Right => {
+                let gap = ui.spacing().item_spacing.x;
+                let room = ui.available_width();
+                let (speed_w, tracks_w) = transport_button_widths(ui);
+                let tracks_w = if self.tracks.is_some() { tracks_w + gap } else { 0.0 };
+                let buttons_w = crate::ui_kit::CONTROL_H + crate::ui_kit::SMALL_H + speed_w + 2.0 * gap + tracks_w;
+                let slider = (buttons_w + 100.0 + gap <= room).then_some(100.0);
+                let tracks_icon_only = buttons_w > room;
                 let full = is_fullscreen(ui.ctx());
                 let fs_icon = if full { egui_phosphor::regular::CORNERS_IN } else { egui_phosphor::regular::CORNERS_OUT };
                 if Btn::icon(Kind::Ghost, fs_icon).tip(if full { "Exit fullscreen  (F or Esc)" } else { "Fullscreen  (F, or double-click the picture)" }).show(ui).clicked() {
                     set_fullscreen(ui.ctx(), !full);
                 }
-                crate::transport::volume(ui, Some(100.0));
+                crate::transport::volume(ui, slider);
                 // Each track's volume, beside the clip's.
                 if let Some(t) = &mut self.tracks
-                    && let crate::track_mix::Asked::Save(sound) = t.button(ui, &self.player, &self.clip)
+                    && let crate::track_mix::Asked::Save(sound) = t.button(ui, &self.player, &self.clip, tracks_icon_only)
                 {
                     self.save_sound = Some(sound);
                 }
@@ -1530,6 +1537,22 @@ fn recording_span(path: &Path, duration: f64, kept: &Kept) -> Span {
 
 /// The speeds offered.
 const SPEEDS: [f32; 7] = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
+
+/// Reserve room for every speed so changing it cannot crowd the transport.
+fn transport_button_widths(ui: &egui::Ui) -> (f32, f32) {
+    use crate::ui_kit::{Btn, Kind};
+
+    let id = egui::Id::new("viewer_transport_widths");
+    let scale = ui.ctx().pixels_per_point().to_bits();
+    if let Some((_, widths)) = ui.data(|d| d.get_temp::<(u32, (f32, f32))>(id)).filter(|(at, _)| *at == scale) {
+        return widths;
+    }
+    let speed = SPEEDS.iter().map(|&s| Btn::new(Kind::Ghost, speed_label(s)).small().width(ui)).fold(0.0, f32::max);
+    let tracks = crate::track_mix::TrackMix::button_width(ui);
+    let widths = (speed, tracks);
+    ui.data_mut(|d| d.insert_temp(id, (scale, widths)));
+    widths
+}
 
 /// The speed last chosen (shared by every clip opened).
 fn speed(ctx: &egui::Context) -> f32 {
