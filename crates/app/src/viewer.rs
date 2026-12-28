@@ -1214,7 +1214,7 @@ impl Ready {
             if let Some(img) = self.player.proxy_frame(idx) {
                 match &mut self.hover {
                     Some((i, tex)) => {
-                        crate::ui_kit::refill(tex, img);
+                        tex.set(img, egui::TextureOptions::LINEAR);
                         *i = idx;
                     }
                     None => self.hover = Some((idx, ui.ctx().load_texture("hover_preview", img, egui::TextureOptions::LINEAR))),

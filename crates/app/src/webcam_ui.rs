@@ -1526,7 +1526,7 @@ fn picture_view(ui: &mut egui::Ui, panel: &mut CameraPanel, orient: Orientation,
     if let Some(p) = capture::webcam::camera_picture(&panel.device,(w * ui.ctx().pixels_per_point()) as u32, panel.seq) {
         let image = egui::ColorImage::from_rgba_unmultiplied([p.width as usize, p.height as usize], &p.rgba);
         match &mut panel.picture {
-            Some(t) => crate::ui_kit::refill(t, image),
+            Some(t) if t.size() == [p.width as usize, p.height as usize] => t.set(image, egui::TextureOptions::LINEAR),
             t => *t = Some(ui.ctx().load_texture("camera page", image, egui::TextureOptions::LINEAR)),
         }
         panel.seq = p.seq;

@@ -1955,11 +1955,11 @@ impl Player {
         // The stage's light, made here for a picture that isn't on the GPU.
         let glow = crate::transport::glow_image(&img);
         match &mut self.glow {
-            Some(tex) => crate::ui_kit::refill(tex, glow),
+            Some(tex) => tex.set(glow, egui::TextureOptions::LINEAR),
             None => self.glow = Some(ctx.load_texture("stage light", glow, egui::TextureOptions::LINEAR)),
         }
         match &mut self.texture {
-            Some(tex) => crate::ui_kit::refill(tex, img),
+            Some(tex) => tex.set(img, egui::TextureOptions::LINEAR),
             None => self.texture = Some(ctx.load_texture("preview", img, egui::TextureOptions::LINEAR)),
         }
         self.display = self.texture.as_ref().map(|t| Display::Image(t.id(), t.size_vec2()));

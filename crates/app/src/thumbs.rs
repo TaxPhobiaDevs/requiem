@@ -48,10 +48,6 @@ pub struct Thumbs {
     ctx: egui::Context,
     /// With when each was last asked for.
     ready: HashMap<u64, Ready>,
-    /// Textures of pictures let go of, for the next ones to be written into:
-    /// making and freeing one for each card that scrolls by costs the
-    /// graphics driver time, and memory it's slow to give back.
-    spare: Vec<egui::TextureHandle>,
     pending: HashSet<u64>,
     job_tx: Sender<(u64, PathBuf)>,
     done_rx: Receiver<Done>,
@@ -95,7 +91,7 @@ impl Thumbs {
                 }
             });
         }
-        Self { ctx: app_ctx, ready: HashMap::new(), spare: Vec::new(), pending: HashSet::new(), job_tx, done_rx, durations: HashMap::new(), lengths_version: 0, last_memory_report: None, smalls: HashMap::new() }
+        Self { ctx: app_ctx, ready: HashMap::new(), pending: HashSet::new(), job_tx, done_rx, durations: HashMap::new(), lengths_version: 0, last_memory_report: None, smalls: HashMap::new() }
     }
 
     pub fn ctx(&self) -> egui::Context {
@@ -137,16 +133,7 @@ impl Thumbs {
             ready.used = Instant::now();
             ready.drawn = Some(ctx.cumulative_frame_nr());
             if let Some(image) = ready.image.take() {
-                // One of its size nobody still holds, else a new one.
-                let free = |t: &egui::TextureHandle| ctx.tex_manager().read().meta(t.id()).is_some_and(|m| m.size == image.size && m.retain_count == 1);
-                ready.thumb.texture = Some(match self.spare.iter().position(free) {
-                    Some(i) => {
-                        let mut texture = self.spare.swap_remove(i);
-                        crate::ui_kit::refill(&mut texture, image);
-                        texture
-                    }
-                    None => ctx.load_texture(format!("thumb-{key}"), image, egui::TextureOptions::LINEAR),
-                });
+                ready.thumb.texture = Some(ctx.load_texture(format!("thumb-{key}"), image, egui::TextureOptions::LINEAR));
             }
         }
         Some(&ready.thumb)
@@ -164,8 +151,8 @@ impl Thumbs {
             let thumbnail_bytes = textures.read().allocated().filter(|(_, t)| t.name.starts_with("thumb-")).map(|(_, t)| t.bytes_used()).sum::<usize>();
             log::debug!(
                 target: "requiem::perf::memory",
-                "thumbnail queues {} keys, staged {staged} B, tiny images {small} B, egui thumbnail textures {thumbnail_bytes} B ({} spare), wgpu live and reserved bytes {:?}",
-                self.pending.len(), self.spare.len(), crate::gpu_frames::allocation_bytes()
+                "thumbnail queues {} keys, staged {staged} B, tiny images {small} B, egui thumbnail textures {thumbnail_bytes} B, wgpu live and reserved bytes {:?}",
+                self.pending.len(), crate::gpu_frames::allocation_bytes()
             );
         }
         let excess = self.ready.len().saturating_sub(KEEP);
@@ -178,11 +165,8 @@ impl Thumbs {
             unused.truncate(excess);
         }
         for (_, key) in unused {
-            self.spare.extend(self.ready.remove(&key).and_then(|r| r.thumb.texture));
+            self.ready.remove(&key);
         }
-        // Those in use and these together stay within what's kept.
-        let used = self.ready.values().filter(|r| r.thumb.texture.is_some()).count();
-        self.spare.truncate(KEEP.saturating_sub(used));
     }
 }
 
