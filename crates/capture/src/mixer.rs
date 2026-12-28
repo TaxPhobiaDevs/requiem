@@ -345,6 +345,10 @@ pub(crate) struct Clock {
     pub(crate) clip_audio_through: std::sync::atomic::AtomicI64,
     #[cfg(windows)]
     clip_sources: Mutex<()>,
+    /// Held from before a new source's feed starts until the mixer was told
+    /// of it: mixing early meanwhile would drop its first samples.
+    #[cfg(windows)]
+    pub(crate) adding_sources: Mutex<()>,
 }
 
 impl Clock {
@@ -1146,7 +1150,13 @@ pub(crate) fn spawn_changing_mixer(
                 #[cfg(windows)]
                 if !stopping {
                     let through = clock.clip_audio_through.load(Ordering::Acquire).min((at * f64::from(RATE)) as i64);
-                    if through > mixer.mixed.unwrap_or(0) {
+                    // Tried, not waited for: a new source's encoder can take a while.
+                    if through > mixer.mixed.unwrap_or(0)
+                        && let Ok(_adding) = clock.adding_sources.try_lock()
+                    {
+                        while let Ok(change) = changes.try_recv() {
+                            mixer.change(change);
+                        }
                         let _sources = clock.clip_sources.lock().unwrap();
                         mixer.mix_to(through, true);
                     }
@@ -1263,6 +1273,25 @@ impl Mixing {
         if let Some(slowest) = self.inputs.iter().filter(|i| !i.leaving).filter_map(|i| i.mix.feed.arrived()).filter(|&a| a > stalled).min() {
             target = target.min(slowest);
         }
+        self.meter_to(target);
+        if !stopping && self.moved.elapsed() > Duration::from_secs(2) {
+            if !self.said_stuck {
+                self.said_stuck = true;
+                let arrived: Vec<Option<i64>> = self.inputs.iter().map(|i| i.mix.feed.arrived()).collect();
+                log::warn!(
+                    "meters: stuck for {:.1} s at frame {}, aiming at {target} ({at:.3} s since the start), mixed to {:?}; newest audio per source: {arrived:?}",
+                    self.moved.elapsed().as_secs_f32(),
+                    self.metered.unwrap_or(0),
+                    self.mixed,
+                );
+            }
+        } else if self.said_stuck && self.moved.elapsed() < Duration::from_secs(1) {
+            self.said_stuck = false;
+            log::info!("meters: moving again");
+        }
+    }
+
+    fn meter_to(&mut self, target: i64) {
         let from = self.metered.get_or_insert(target.max(0));
         // Never meter what's already been written (and so is gone).
         *from = (*from).max(self.mixed.unwrap_or(0));
@@ -1297,21 +1326,6 @@ impl Mixing {
         if metered && (has_sound | std::mem::replace(&mut self.meter_had_sound, has_sound)) {
             crate::preview::wake_meters();
         }
-        if !stopping && self.moved.elapsed() > Duration::from_secs(2) {
-            if !self.said_stuck {
-                self.said_stuck = true;
-                let arrived: Vec<Option<i64>> = self.inputs.iter().map(|i| i.mix.feed.arrived()).collect();
-                log::warn!(
-                    "meters: stuck for {:.1} s at frame {}, aiming at {target} ({at:.3} s since the start), mixed to {:?}; newest audio per source: {arrived:?}",
-                    self.moved.elapsed().as_secs_f32(),
-                    self.metered.unwrap_or(0),
-                    self.mixed,
-                );
-            }
-        } else if self.said_stuck && self.moved.elapsed() < Duration::from_secs(1) {
-            self.said_stuck = false;
-            log::info!("meters: moving again");
-        }
     }
 
     /// Mix up to `latency` behind `at` (seconds on the clock; all of it,
@@ -1323,16 +1337,18 @@ impl Mixing {
     }
 
     fn mix_to(&mut self, target: i64, early: bool) {
-        let from = self.mixed.get_or_insert(0);
-        while *from < target {
-            let n = ((target - *from) as usize).min(RATE as usize / 50);
+        let mut from = *self.mixed.get_or_insert(0);
+        while from < target {
+            let n = ((target - from) as usize).min(RATE as usize / 50);
             #[cfg(any(windows, test))]
             let mut ready = if early {
-                let Some(blocks) = self.inputs.iter().map(|input| input.mix.feed.ready(*from, n)).collect::<Option<Vec<_>>>() else {
+                let Some(blocks) = self.inputs.iter().map(|input| input.mix.feed.ready(from, n)).collect::<Option<Vec<_>>>() else {
                     break;
                 };
+                // The meters and the voice detector run behind this: they'd miss it.
+                self.meter_to(from + n as i64);
                 for input in &self.inputs {
-                    input.mix.feed.discard_mixed(*from + n as i64);
+                    input.mix.feed.discard_mixed(from + n as i64);
                 }
                 Some(blocks.into_iter())
             } else {
@@ -1347,9 +1363,9 @@ impl Mixing {
             let (mut mix_silent, mut rest_silent, mut clip_rest_silent) = (true, true, true);
             for input in &mut self.inputs {
                 #[cfg(any(windows, test))]
-                let mut block = ready.as_mut().and_then(Iterator::next).unwrap_or_else(|| input.mix.feed.take(*from, n));
+                let mut block = ready.as_mut().and_then(Iterator::next).unwrap_or_else(|| input.mix.feed.take(from, n));
                 #[cfg(not(any(windows, test)))]
-                let mut block = input.mix.feed.take(*from, n);
+                let mut block = input.mix.feed.take(from, n);
                 // Ramp to the new volume across the block so fader moves don't click.
                 let target_gain = input.mix.channel.effective_gain();
                 // Muted all through it, or nothing came.
@@ -1375,25 +1391,26 @@ impl Mixing {
                     }
                 }
                 if let Some(t) = &input.mix.track {
-                    let _ = t.tx.send(TrackBlock { frame: *from, pcm: interleave(&block), silent });
+                    let _ = t.tx.send(TrackBlock { frame: from, pcm: interleave(&block), silent });
                 }
             }
             for (_, t) in &self.parked {
-                let _ = t.tx.send(TrackBlock { frame: *from, pcm: vec![0.0; n * 2], silent: true });
+                let _ = t.tx.send(TrackBlock { frame: from, pcm: vec![0.0; n * 2], silent: true });
             }
             if self.live.limiter.load(Ordering::Relaxed) {
                 self.limiter.process(&mut mix);
             }
             for (tx, sum, silent) in [(&self.sums.mix, mix, mix_silent), (&self.sums.rest, rest, rest_silent), (&self.sums.clip_rest, clip_rest, clip_rest_silent)] {
                 if let Some(tx) = tx {
-                    let _ = tx.send(TrackBlock { frame: *from, pcm: interleave(&sum), silent });
+                    let _ = tx.send(TrackBlock { frame: from, pcm: interleave(&sum), silent });
                 }
             }
-            *from += n as i64;
+            from += n as i64;
+            self.mixed = Some(from);
         }
         // Those taken out go once all their sound is mixed: their own
         // tracks go on, silent.
-        let mixed = *from;
+        let mixed = from;
         let parked = &mut self.parked;
         self.inputs.retain_mut(|input| {
             let gone = input.leaving && input.mix.feed.arrived().is_none_or(|a| a <= mixed);
