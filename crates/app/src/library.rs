@@ -711,10 +711,14 @@ impl App {
             ui_kit::dialog_title(ui, if r.folder { "Rename folder" } else { "Rename clip" });
             let out = ui_kit::text_field(ui, &mut r.name, "");
             if !r.focused {
-                // Open with the whole name selected, ready to type over.
+                // Leave the timestamp in place when typing over the name.
                 out.response.request_focus();
                 let mut state = out.state.clone();
-                state.cursor.set_char_range(Some(egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(r.name.chars().count()))));
+                let name = if r.folder { &r.name } else { clips::split_rename_time(&r.name).map_or(r.name.as_str(), |(name, _)| name) };
+                state.cursor.set_char_range(Some(egui::text::CCursorRange::two(
+                    egui::text::CCursor::new(egui::text::CharIndex(0)),
+                    egui::text::CCursor::new(egui::text::CharIndex(name.chars().count())),
+                )));
                 state.store(ui.ctx(), out.response.id);
                 r.focused = true;
             }

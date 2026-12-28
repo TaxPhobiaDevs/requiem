@@ -35,6 +35,8 @@ use crate::library_grid::{DAY_H, GridItem};
 /// The window is too narrow for the panel below this page width: its list
 /// moves into a menu on the title (Settings' too).
 pub(crate) const PANEL_FROM: f32 = 700.0;
+/// Room for the day row's chevron before its label.
+const DAY_LABEL_INSET: f32 = 18.0;
 /// What Free up space does, on its button and menu items.
 pub(crate) const FREE_UP_TIP: &str = "Trim or delete original recordings kept for edits, or make clips smaller by encoding them again";
 /// How long a freshly saved clip has its dot.
@@ -318,7 +320,7 @@ impl App {
     /// all and, with no panel to have it, the search on the right, their words
     /// ending where the cards do. With too little room for all of it the
     /// order and folding go in a menu. The search opens over all of the
-    /// heading, for as long as it has the focus or something in it.
+    /// heading while the field has focus.
     #[allow(clippy::too_many_arguments)]
     fn library_head(&mut self, ui: &mut egui::Ui, wide: bool, title: &str, count: &str, games: &[View], collections: &[View], days: &[chrono::NaiveDate]) -> Option<Action> {
         let p = theme::pal(ui);
@@ -326,7 +328,7 @@ impl App {
         let rect = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), crate::shell::HEAD_H));
         ui.advance_cursor_after_rect(rect);
         let from_right = egui::Layout::right_to_left(egui::Align::Center);
-        if !wide && (!self.library_query.is_empty() || ui.memory(|m| m.has_focus(egui::Id::new(SEARCH)))) {
+        if !wide && ui.memory(|m| m.has_focus(egui::Id::new(SEARCH))) {
             let mut sui = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(from_right));
             if !self.library_query.trim().is_empty() {
                 sui.label(theme::text(count, T_BODY, W::Regular).color(p.text3));
@@ -347,7 +349,8 @@ impl App {
         let pad = if !wide { 7.0 } else if tight { 6.0 } else { 9.0 };
         let mut rui = ui.new_child(egui::UiBuilder::new().id_salt("lib_head_right").max_rect(Rect::from_min_max(rect.min, rect.max + vec2(pad, 0.0))).layout(from_right));
         rui.spacing_mut().item_spacing.x = 4.0;
-        if !wide && Btn::icon(Kind::Ghost, icon::MAGNIFYING_GLASS).id("lib_search").tip(format!("Search  ({})", crate::hotkey_label_cmd("F"))).show(&mut rui).clicked() {
+        let search_kind = if self.library_query.trim().is_empty() { Kind::Ghost } else { Kind::On };
+        if !wide && Btn::icon(search_kind, icon::MAGNIFYING_GLASS).id("lib_search").tip(format!("Search  ({})", crate::hotkey_label_cmd("F"))).show(&mut rui).clicked() {
             rui.memory_mut(|m| m.request_focus(egui::Id::new(SEARCH)));
             rui.ctx().request_repaint();
         }
@@ -382,9 +385,12 @@ impl App {
         }
         let right = rui.min_rect().left() - 12.0;
 
-        let mut lui = ui.new_child(egui::UiBuilder::new().id_salt("lib_head_left").max_rect(Rect::from_min_max(rect.min, Pos2::new(right.max(rect.left()), rect.bottom()))).layout(egui::Layout::left_to_right(egui::Align::Center)));
+        let label_inset = if wide { DAY_LABEL_INSET } else { 0.0 };
+        let label_at = rect.min + vec2(label_inset, 0.0);
+        let left = Rect::from_min_max(label_at, Pos2::new(right.max(label_at.x), rect.bottom()));
+        let mut lui = ui.new_child(egui::UiBuilder::new().id_salt("lib_head_left").max_rect(left).layout(egui::Layout::left_to_right(egui::Align::Center)));
         // Folded, a long name is cut short before the count is.
-        let room = if tight { (right - rect.left() - 110.0).max(80.0) } else { f32::INFINITY };
+        let room = if tight { (right - label_at.x - 110.0).max(80.0) } else { f32::INFINITY };
         if wide {
             let name = lui.painter().layout_job(ui_kit::single_line_job(title, theme::font(T_TITLE, W::Semibold), p.text, room));
             let (at, r) = lui.allocate_exact_size(name.size(), Sense::click());
@@ -402,11 +408,12 @@ impl App {
         }
         // How many clips and screenshots are here, which is also where
         // they're picked between.
-        if let Some(a) = self.kind_counts(&mut lui, count, tight) {
+        let keep_kinds = !wide && !self.library_query.trim().is_empty() && self.shown.any_shots;
+        if let Some(a) = self.kind_counts(&mut lui, count, tight || keep_kinds, keep_kinds) {
             action = Some(a);
         }
         if !tight {
-            let full = lui.min_rect().width() + 12.0 + (rect.right() - rui.min_rect().left());
+            let full = label_inset + lui.min_rect().width() + 12.0 + (rect.right() - rui.min_rect().left());
             ui.data_mut(|d| d.insert_temp(key, full));
             if full > rect.width() {
                 ui.ctx().request_discard("the library's heading doesn't fit in full");
@@ -479,10 +486,10 @@ impl App {
     /// switch to. Otherwise `count`, in words. (Picking them had a control of
     /// its own, which took room the clipping bar needs.) `tight`: each kind
     /// as its icon and number.
-    fn kind_counts(&self, ui: &mut egui::Ui, count: &str, tight: bool) -> Option<Action> {
+    fn kind_counts(&self, ui: &mut egui::Ui, count: &str, tight: bool, keep_kinds: bool) -> Option<Action> {
         let (clips, shots) = self.shown.found;
         let kind = self.library_kind;
-        if kind == ShowKind::All && (clips == 0 || shots == 0) {
+        if !keep_kinds && kind == ShowKind::All && (clips == 0 || shots == 0) {
             ui.label(theme::text(count, T_BODY, W::Regular).color(theme::pal(ui).text3));
             return None;
         }
@@ -492,7 +499,7 @@ impl App {
             for (k, n, glyph, one, many) in [(ShowKind::Clips, clips, icon::FILM_STRIP, "clip", "clips"), (ShowKind::Screenshots, shots, icon::CAMERA, "screenshot", "screenshots")] {
                 let chosen = kind == k;
                 // A kind that isn't here, to switch to: left out.
-                if n == 0 && !chosen {
+                if !keep_kinds && n == 0 && !chosen {
                     continue;
                 }
                 let label = if tight { n.to_string() } else { format!("{n} {}", if n == 1 { one } else { many }) };
@@ -596,7 +603,7 @@ impl App {
             ui.painter().rect_stroke(rect, ui_kit::RADIUS, Stroke::new(1.5, p.text), StrokeKind::Inside);
         }
         ui_kit::focus_ring(ui, &resp, ui_kit::RADIUS);
-        let quiet = theme::mix(panel_quiet(p), p.text2, on);
+        let quiet = theme::mix(p.text2, p.text, on);
         let text = theme::mix(theme::mix(p.text2, p.text, hv), p.text, on);
         let lead = Rect::from_center_size(Pos2::new(rect.left() + 8.0 + 11.0, rect.center().y), Vec2::splat(22.0));
         self.filter_lead(ui, &view.filter, lead, text);
@@ -856,40 +863,40 @@ impl App {
         cui.add_space(8.0);
         let state = self.rec_state;
         let text = if state.clipping {
-            "Clipping. Play as usual.\nWhen something worth keeping happens,"
+            "Clipping. Play as usual."
         } else if state.recording {
             "Recording. Stop it to see your recording here."
         } else {
-            "Start clipping and play as usual.\nWhen something worth keeping happens,"
+            "Start clipping and play as usual."
         };
-        cui.allocate_ui(vec2(440.0, 60.0), |ui| {
-            ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
-                ui.add(egui::Label::new(theme::text(text, T_BODY, W::Regular).color(p.text2)).wrap().halign(egui::Align::Center));
-            });
-        });
-        // The sentence goes on in a row of its own, its keys as keys.
+        let centred = |ui: &mut egui::Ui, text| {
+            ui.add(egui::Label::new(theme::text(text, T_BODY, W::Regular).color(p.text2)).wrap().halign(egui::Align::Center));
+        };
+        centred(&mut cui, text);
         if state.clipping || !state.recording {
-            let id = egui::Id::new("empty_keys_w");
-            // As wide as it came to last frame, so it's centred (the first
-            // frame isn't seen: it's all still fading in).
-            let width = cui.data(|d| d.get_temp::<f32>(id)).unwrap_or(280.0);
-            let row = cui.allocate_ui_with_layout(vec2(width, 28.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 7.0;
-                let words = |ui: &mut egui::Ui, t: String| {
-                    ui.add(egui::Label::new(theme::text(t, T_BODY, W::Regular).color(p.text2)).wrap_mode(egui::TextWrapMode::Extend));
-                };
-                match &save {
-                    Some(keys) => {
-                        words(ui, "press".to_owned());
-                        // (Only shown here, not a button.)
-                        ui_kit::keycaps(ui, keys, false).on_hover_cursor(egui::CursorIcon::Default);
-                        words(ui, format!("to save the last {len}."));
-                    }
-                    None => words(ui, format!("press the shortcut to save the last {len}.")),
+            const BEFORE: &str = "When something worth keeping happens,";
+            if let Some(keys) = &save {
+                let caps = ui_kit::Keycaps::new(&cui, keys, false);
+                let words = |text| cui.painter().layout_no_wrap(text, theme::font(T_BODY, W::Regular), p.text2);
+                let mut before = words(format!("{BEFORE} press"));
+                let after = words(format!("to save the last {len}."));
+                let tail_w = caps.width() + after.size().x + 8.0;
+                let room = cui.available_width();
+                if before.size().x + tail_w > room {
+                    before = words("press".to_owned());
+                    centred(&mut cui, BEFORE);
                 }
-                ui.min_rect().width()
-            });
-            cui.data_mut(|d| d.insert_temp(id, row.inner));
+                let width = (before.size().x + tail_w).min(room);
+                let layout = egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true);
+                cui.allocate_ui_with_layout(vec2(width, 28.0), layout, |ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    ui.label(before);
+                    caps.show(ui, false);
+                    ui.label(after);
+                });
+            } else {
+                cui.add(egui::Label::new(theme::text(format!("{BEFORE} press the shortcut to save the last {len}."), T_BODY, W::Regular).color(p.text2)).wrap().halign(egui::Align::Center));
+            }
         }
         cui.add_space(18.0);
         // The row is as wide as its buttons, so it centres on them.
@@ -979,7 +986,7 @@ impl App {
             None => Self::progress_card(ui, rect, &label, &name.text, source.is_none().then_some("In progress"), p.text, Some(f)),
         }
         if let Some(src) = &source {
-            self.card_meta(ui, meta_rect(rect), src, name.named, false);
+            self.card_meta(ui, meta_rect(rect), src, &name, false);
         }
     }
 
@@ -992,7 +999,7 @@ impl App {
             Self::progress_card(ui, rect, &format!("Recording {}", thumbs::format_duration(Duration::from_secs(secs))), "Recording", Some("In progress"), p.rec, None);
         } else {
             let len = crate::settings_ui::length_words(self.settings.replay_seconds);
-            Self::progress_card(ui, rect, "Saving clip…", &format!("The last {len}"), Some("In progress"), p.text, None);
+            Self::progress_card(ui, rect, "Saving clip…", &format!("The last {len}"), Some("In progress"), p.text, Some(0.0));
         }
     }
 
@@ -1143,7 +1150,7 @@ impl App {
             }
         }
         let meta = meta_rect(rect);
-        self.card_meta(ui, meta, clip, name.named, true);
+        self.card_meta(ui, meta, clip, &name, true);
         let r = ui.interact(meta, resp.id.with("meta"), Sense::hover());
         if r.contains_pointer() {
             r.on_hover_text(clip_tip(clip));
@@ -1179,7 +1186,7 @@ impl App {
     /// its size (`size`), left out first when there isn't room. More kept
     /// beside the clip (an edited one's original) is in brackets, quieter:
     /// "2 MB (7 MB)".
-    fn card_meta(&mut self, ui: &mut egui::Ui, line: Rect, clip: &clips::Clip, time: bool, size: bool) {
+    fn card_meta(&mut self, ui: &mut egui::Ui, line: Rect, clip: &clips::Clip, name: &clips::CardName, size: bool) {
         let p = theme::pal(ui);
         let painter = ui.painter().clone();
         let font = || theme::font(T_SMALL, W::Regular);
@@ -1187,7 +1194,10 @@ impl App {
         self.filter_lead(ui, &clip.folder.clone().map_or(Filter::Loose, Filter::Folder), lead, p.text3);
         let put = |x: f32, g: std::sync::Arc<egui::Galley>| painter.galley(Pos2::new(x, line.center().y - g.size().y / 2.0), g, p.text3);
         let left = lead.right() + 6.0;
-        let time = time.then(|| painter.layout_no_wrap(format!(" · {}", crate::clock::hm(&clip.captured_at())), font(), p.text3));
+        let time = name.named.then(|| {
+            let time = name.time.unwrap_or_else(|| clip.captured_at().time());
+            painter.layout_no_wrap(format!(" · {}", crate::clock::hm(&time)), font(), p.text3)
+        });
         let time_w = time.as_ref().map_or(0.0, |g| g.size().x);
         let game = painter.layout_job(ui_kit::single_line_job(clip.folder.as_deref().unwrap_or("Other"), font(), p.text3, (line.right() - left - time_w).max(20.0)));
         let end = left + game.size().x + time_w;
@@ -1657,7 +1667,7 @@ fn day_header(ui: &mut egui::Ui, label: &str, clips: usize, shots: usize, folded
     let lg = ui.painter().layout_no_wrap(label.to_owned(), theme::font(T_BODY, W::Semibold), p.text);
     let count = count_words(clips - shots, shots);
     let cg = ui.painter().layout_no_wrap(count, theme::font(T_SMALL, W::Regular), p.text3);
-    let w = 18.0 + lg.size().x + 8.0 + cg.size().x;
+    let w = DAY_LABEL_INSET + lg.size().x + 8.0 + cg.size().x;
     let (rect, resp) = ui.allocate_exact_size(vec2(w, DAY_H), Sense::click());
     let turn = theme::toggle(ui.ctx(), id.with("turn"), folded, theme::NORMAL);
     let hv = theme::toggle(ui.ctx(), id.with("hv"), resp.hovered(), theme::FAST);
@@ -1668,8 +1678,9 @@ fn day_header(ui: &mut egui::Ui, label: &str, clips: usize, shots: usize, folded
     let rot = |v: Vec2| vec2(v.x * a.cos() - v.y * a.sin(), v.x * a.sin() + v.y * a.cos());
     let pts = vec![c + rot(vec2(-4.0, -2.0)), c + rot(vec2(0.0, 2.0)), c + rot(vec2(4.0, -2.0))];
     ui.painter().add(egui::Shape::line(pts, Stroke::new(1.6, theme::mix(p.text3, p.text, hv))));
-    ui.painter().galley(Pos2::new(rect.left() + 18.0, rect.center().y - lg.size().y / 2.0), lg.clone(), p.text);
-    ui.painter().galley(Pos2::new(rect.left() + 18.0 + lg.size().x + 8.0, rect.center().y - cg.size().y / 2.0 + 0.5), cg, p.text3);
+    let label_x = rect.left() + DAY_LABEL_INSET;
+    ui.painter().galley(Pos2::new(label_x, rect.center().y - lg.size().y / 2.0), lg.clone(), p.text);
+    ui.painter().galley(Pos2::new(label_x + lg.size().x + 8.0, rect.center().y - cg.size().y / 2.0 + 0.5), cg, p.text3);
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
@@ -1776,7 +1787,10 @@ fn dot_label(ui: &egui::Ui, thumb: Rect, text: &str, dot: Color32, color: Color3
 fn progress_strip(p: &egui::Painter, thumb: Rect, f: f32, color: Color32) {
     let bar = Rect::from_min_max(Pos2::new(thumb.left(), thumb.bottom() - 3.0), thumb.max);
     let done = Rect::from_min_max(bar.min, Pos2::new(bar.left() + bar.width() * f.clamp(0.0, 1.0), bar.bottom()));
-    for (part, color) in [(bar, theme::fade(color, 0.18)), (done, color)] {
+    for (part, color) in [(bar, theme::fade(color, 0.22)), (done, color)] {
+        if part.width() <= 0.0 {
+            continue;
+        }
         p.with_clip_rect(part).rect_filled(thumb, ui_kit::RADIUS, color);
     }
 }

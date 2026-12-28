@@ -3065,7 +3065,7 @@ impl App {
                     self.last_saved = Some((card, Instant::now()));
                     if job.as_new {
                         self.folded.set(chrono::Local::now().date_naive(), false);
-                        self.toast(format!("Saved as new clip “{}”", file_stem(&job.dest)));
+                        self.toast(format!("Saved as new clip “{}”", saved_clip_name(&job.dest)));
                     }
                 }
                 Err(e) => {
@@ -3170,8 +3170,8 @@ pub(crate) fn words_and(names: &[String]) -> String {
     }
 }
 
-fn file_stem(path: &std::path::Path) -> String {
-    path.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+fn saved_clip_name(path: &std::path::Path) -> String {
+    clips::card_name(&path.file_stem().unwrap_or_default().to_string_lossy()).text
 }
 
 // --- Capture actions ---
@@ -3584,7 +3584,7 @@ impl App {
                     proxy::prebuild(&self.ctx(), &path);
                     self.last_saved = Some((path.clone(), Instant::now()));
                     self.refresh_clips();
-                    let title = self.clips.iter().find(|c| c.path == path).map(|c| c.title()).unwrap_or_else(|| file_stem(&path));
+                    let title = saved_clip_name(&path);
                     self.toast_action(egui_phosphor::regular::CHECK_CIRCLE, format!("Saved {title}"), "Play", shell::ToastAction::Show(path.clone()));
                     self.settings.star.saved_one();
                     // Showing another game's clips: show this one too.

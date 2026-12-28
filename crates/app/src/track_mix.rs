@@ -165,8 +165,17 @@ impl TrackMix {
         false
     }
 
+    fn trigger(kind: Kind, icon_only: bool) -> Btn<'static> {
+        let icon = egui_phosphor::regular::FADERS_HORIZONTAL;
+        if icon_only { Btn::icon(kind, icon) } else { Btn::new(kind, "Tracks").with_icon(icon) }.small()
+    }
+
+    pub(crate) fn button_width(ui: &egui::Ui) -> f32 {
+        Self::trigger(Kind::Ghost, false).width(ui)
+    }
+
     /// Tracks, in the player's bar, and its panel. What it asks for.
-    pub fn button(&mut self, ui: &mut egui::Ui, player: &Player, source: &Path) -> Asked {
+    pub fn button(&mut self, ui: &mut egui::Ui, player: &Player, source: &Path, icon_only: bool) -> Asked {
         let changed = self.changed();
         let kind = if changed { Kind::On } else { Kind::Ghost };
         let tip = match (self.rows.len(), changed) {
@@ -175,7 +184,7 @@ impl TrackMix {
             (_, false) => "Sound tracks: each sound's volume",
             (_, true) => "Sound tracks: set otherwise than the clip has them",
         };
-        let b = Btn::new(kind, "Tracks").with_icon(egui_phosphor::regular::FADERS_HORIZONTAL).small().id("viewer_tracks").tip(tip).show(ui);
+        let b = Self::trigger(kind, icon_only).id(("viewer_tracks", icon_only)).tip(tip).show(ui);
         if b.clicked() {
             self.open = !self.open;
         }

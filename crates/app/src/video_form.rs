@@ -537,8 +537,7 @@ fn export_row<R>(ui: &mut egui::Ui, row: Row<'_>, control: impl FnOnce(&mut egui
     ui_kit::divider(ui, pad);
     let size = vec2(ui.available_width(), 39.0);
     let pal = theme::pal(ui);
-    ui.allocate_ui_with_layout(size, egui::Layout::left_to_right(egui::Align::Center), |ui| {
-        ui.set_min_height(size.y);
+    let label = |ui: &mut egui::Ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
         ui.add_space(pad);
         ui.label(theme::text(row.label, T_BODY, W::Regular).color(pal.text));
@@ -546,11 +545,32 @@ fn export_row<R>(ui: &mut egui::Ui, row: Row<'_>, control: impl FnOnce(&mut egui
             ui.add_space(5.0);
             ui_kit::info(ui, title, body);
         }
+    };
+    let control = |ui: &mut egui::Ui| {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.add_space(pad);
             ui.spacing_mut().item_spacing.x = 8.0;
             control(ui)
         }).inner
+    };
+    let stacked = size.x < 330.0 && ui.fonts_mut(|fonts| {
+        let font = theme::font(T_BODY, W::Regular);
+        let text_w: f32 = row.label.chars().map(|c| fonts.glyph_width(&font, c)).sum();
+        let tip_w = if row.tip.is_some() { 23.0 } else { 0.0 };
+        size.x < 2.0 * pad + text_w + tip_w + FIELD_W + 8.0
+    });
+    if stacked {
+        ui.add_space(6.0);
+        ui.horizontal(label);
+        ui.add_space(4.0);
+        let out = ui.allocate_ui_with_layout(vec2(size.x, ui_kit::CONTROL_H), egui::Layout::top_down(egui::Align::Min), control);
+        ui.add_space(6.0);
+        return out.inner;
+    }
+    ui.allocate_ui_with_layout(size, egui::Layout::left_to_right(egui::Align::Center), |ui| {
+        ui.set_min_height(size.y);
+        label(ui);
+        control(ui)
     }).inner
 }
 

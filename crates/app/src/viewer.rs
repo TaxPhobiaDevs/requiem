@@ -39,6 +39,13 @@ use crate::theme::{self, T_SMALL, T_TITLE, T_TINY, W};
 
 /// The timeline: ruler, filmstrip and sound, and the space under it.
 const TIMELINE_H: f32 = crate::transport::RULER_H + 56.0 + 4.0 + 48.0 + 14.0;
+/// The transport and the timeline under the video.
+const CONTROLS_H: f32 = crate::transport::BAR_H + TIMELINE_H + 14.0;
+
+fn preview_height(ui: &egui::Ui, fullscreen: bool) -> f32 {
+    let height = ui.available_height();
+    if fullscreen { height } else { (height - CONTROLS_H + ui.spacing().item_spacing.y).max(160.0) }
+}
 /// Scrolling counts as scrubbing until it's been still this long.
 const SCROLL_SETTLE: Duration = Duration::from_millis(200);
 /// Arrow keys jump this far.
@@ -147,7 +154,7 @@ enum Poster {
 }
 
 impl Poster {
-    fn show(&mut self, ui: &egui::Ui, rect: Rect, clip: &Path) {
+    fn show(&mut self, ui: &egui::Ui, rect: Rect, clip: &Path) -> Rect {
         let ctx = ui.ctx();
         if matches!(self, Self::Pending) {
             let (tx, rx) = mpsc::channel();
@@ -180,7 +187,7 @@ impl Poster {
             if let Some((picture, _)) = loaded {
                 ui.painter().image(picture.id(), r, uv, Color32::WHITE);
             }
-        });
+        }).unwrap_or(rect)
     }
 }
 
@@ -224,13 +231,13 @@ fn decode_poster(file: File) -> Option<image::DynamicImage> {
     image::load_from_memory_with_format(&frame.stdout, image::ImageFormat::Png).ok()
 }
 
-fn wait_status(ui: &mut egui::Ui, rect: Rect, saving: Option<f32>) {
+fn wait_status(ui: &mut egui::Ui, rect: Rect, picture: Rect, saving: Option<f32>) {
     use std::fmt::Write as _;
 
     let pal = &theme::DARK;
-    let at = rect.center();
+    let at = picture.center();
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 0, Color32::from_black_alpha(140));
+    painter.rect_filled(picture, 0, Color32::from_black_alpha(140));
     let card = Rect::from_center_size(at, Vec2::new(320.0_f32.min(rect.width()), 76.0));
     painter.rect_filled(card, 8, theme::fade(pal.base, 0.94));
     let mut text = egui::text::LayoutJob::default();
@@ -262,6 +269,7 @@ fn wait_status(ui: &mut egui::Ui, rect: Rect, saving: Option<f32>) {
 
 pub struct Viewer {
     clip: PathBuf,
+    title: crate::transport::ClipTitle,
     state: State,
     resume: Option<Resume>,
     /// What the editor handed over, until the clip has loaded; then what's
@@ -335,7 +343,7 @@ impl Viewer {
     /// was saved), else from the start; with what the editor handed over.
     pub fn open(ctx: &egui::Context, clip: &Path, resume: Option<Resume>, mut handoff: Handoff) -> Self {
         if crate::clips::is_image(clip) {
-            return Self { clip: clip.to_path_buf(), state: State::LoadingPicture(crate::picture::load(ctx, clip)), resume: None, handoff: Handoff::default() };
+            return Self { clip: clip.to_path_buf(), title: crate::transport::ClipTitle::new(clip), state: State::LoadingPicture(crate::picture::load(ctx, clip)), resume: None, handoff: Handoff::default() };
         }
         log::debug!("viewer: opening {}", clip.display());
         let state = if already_read(clip, &handoff.kept) {
@@ -361,7 +369,7 @@ impl Viewer {
             });
             State::Loading(rx)
         };
-        Self { clip: clip.to_path_buf(), state, resume, handoff }
+        Self { clip: clip.to_path_buf(), title: crate::transport::ClipTitle::new(clip), state, resume, handoff }
     }
 
     /// Opening the editor from here: what it takes over (see `handoff.rs`).
@@ -408,7 +416,7 @@ impl Viewer {
     /// The clip, while its edit is being saved: the app opens it with
     /// [`Viewer::open`] when that's done.
     pub fn saving(clip: &Path, resume: Option<Resume>) -> Self {
-        Self { clip: clip.to_path_buf(), state: State::Saving(Poster::Pending), resume, handoff: Handoff::default() }
+        Self { clip: clip.to_path_buf(), title: crate::transport::ClipTitle::new(clip), state: State::Saving(Poster::Pending), resume, handoff: Handoff::default() }
     }
 
     pub fn is_saving(&self) -> bool {
@@ -422,6 +430,7 @@ impl Viewer {
             return;
         }
         self.clip = to.to_path_buf();
+        self.title = crate::transport::ClipTitle::new(to);
         self.handoff.kept.renamed(from, to);
         match &mut self.state {
             // Everything open keeps playing; only reopening by name follows.
@@ -479,9 +488,9 @@ impl Viewer {
         let mut out = if is_fullscreen(&ctx) { ViewerOutcome::Stay } else { self.header(ui, nav) };
         match &mut self.state {
             State::Saving(poster) => {
-                let rect = ui.available_rect_before_wrap();
-                poster.show(ui, rect, &self.clip);
-                wait_status(ui, rect, Some(nav.saving.unwrap_or(0.0)));
+                let rect = Rect::from_min_size(ui.cursor().min, Vec2::new(ui.available_width(), preview_height(ui, is_fullscreen(&ctx))));
+                let picture = poster.show(ui, rect, &self.clip);
+                wait_status(ui, rect, picture, Some(nav.saving.unwrap_or(0.0)));
                 if nav.saving.is_some() {
                     crate::ui_kit::repaint_after(&ctx, Duration::from_millis(100));
                 }
@@ -496,7 +505,7 @@ impl Viewer {
                         c.paint(ui.painter(), r);
                     }
                 });
-                wait_status(ui, rect, None);
+                wait_status(ui, rect, rect, None);
             }
             State::Failed(e) => {
                 let p = crate::theme::pal(ui);
@@ -598,8 +607,6 @@ impl Viewer {
         use crate::ui_kit::{Btn, Item, Kind};
         use egui_phosphor::regular as icon;
         let mut out = ViewerOutcome::Stay;
-        let stem = self.clip.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-        let title = crate::clips::title_for_stem(&stem);
         let image = crate::clips::is_image(&self.clip);
         // While its edit saves, the clip's file is about to change.
         let ready = !self.is_saving();
@@ -611,7 +618,7 @@ impl Viewer {
         let mut mark = false;
         let (back, rename) = crate::transport::header(
             ui,
-            &title,
+            &self.title,
             false,
             if narrow { 0.0 } else { steps_w },
             |ui, part| match part {
@@ -842,13 +849,12 @@ impl Ready {
 
         // --- Picture: everything above the transport and timeline; in
         // fullscreen the whole screen, with them floating over it ---
-        let controls_h = crate::transport::BAR_H + TIMELINE_H + 14.0;
         // The transport starts right at the picture's edge, as the picture
         // starts at the header's: a strip of the page and a line under the
         // dark stage read as a second edge. The picture takes the gap's room,
         // so the timeline stays where it was.
         let gap = if full { 0.0 } else { ui.spacing().item_spacing.y };
-        let preview_h = if full { ui.available_height() } else { (ui.available_height() - controls_h + gap).max(160.0) };
+        let preview_h = preview_height(ui, full);
         // Click to play or pause; drag out of the window to share the clip.
         let (preview, preview_resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), preview_h), Sense::click_and_drag());
         ui.add_space(-gap);
@@ -917,7 +923,7 @@ impl Ready {
             // Over the bottom of the picture while the mouse moves (and a few
             // seconds after) or rests on them; hidden otherwise, cursor too,
             // paused or not (a paused frame is often for a screenshot).
-            let bar = Rect::from_min_max(egui::pos2(preview.left(), preview.bottom() - controls_h - 110.0), preview.max);
+            let bar = Rect::from_min_max(egui::pos2(preview.left(), preview.bottom() - CONTROLS_H - 110.0), preview.max);
             let shown = self.controls_shown(&ctx, bar);
             if shown > 0.0 {
                 // Clear at the top, near-black at the bottom: readable over
@@ -940,7 +946,7 @@ impl Ready {
                     texture_id: Default::default(),
                 };
                 ui.painter().add(fade);
-                let area = Rect::from_min_max(egui::pos2(bar.left() + 10.0, preview.bottom() - controls_h - 4.0 + 8.0 * (1.0 - shown)), egui::pos2(bar.right() - 10.0, bar.bottom()));
+                let area = Rect::from_min_max(egui::pos2(bar.left() + 10.0, preview.bottom() - CONTROLS_H - 4.0 + 8.0 * (1.0 - shown)), egui::pos2(bar.right() - 10.0, bar.bottom()));
                 let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area));
                 child.multiply_opacity(shown);
                 // White on the shade, whatever the look.
@@ -1026,15 +1032,22 @@ impl Ready {
                 }
             }
             crate::transport::Part::Right => {
+                let gap = ui.spacing().item_spacing.x;
+                let room = ui.available_width();
+                let (speed_w, tracks_w) = transport_button_widths(ui);
+                let tracks_w = if self.tracks.is_some() { tracks_w + gap } else { 0.0 };
+                let buttons_w = crate::ui_kit::CONTROL_H + crate::ui_kit::SMALL_H + speed_w + 2.0 * gap + tracks_w;
+                let slider = (buttons_w + 100.0 + gap <= room).then_some(100.0);
+                let tracks_icon_only = buttons_w > room;
                 let full = is_fullscreen(ui.ctx());
                 let fs_icon = if full { egui_phosphor::regular::CORNERS_IN } else { egui_phosphor::regular::CORNERS_OUT };
                 if Btn::icon(Kind::Ghost, fs_icon).tip(if full { "Exit fullscreen  (F or Esc)" } else { "Fullscreen  (F, or double-click the picture)" }).show(ui).clicked() {
                     set_fullscreen(ui.ctx(), !full);
                 }
-                crate::transport::volume(ui, Some(100.0));
+                crate::transport::volume(ui, slider);
                 // Each track's volume, beside the clip's.
                 if let Some(t) = &mut self.tracks
-                    && let crate::track_mix::Asked::Save(sound) = t.button(ui, &self.player, &self.clip)
+                    && let crate::track_mix::Asked::Save(sound) = t.button(ui, &self.player, &self.clip, tracks_icon_only)
                 {
                     self.save_sound = Some(sound);
                 }
@@ -1525,6 +1538,22 @@ fn recording_span(path: &Path, duration: f64, kept: &Kept) -> Span {
 
 /// The speeds offered.
 const SPEEDS: [f32; 7] = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
+
+/// Reserve room for every speed so changing it cannot crowd the transport.
+fn transport_button_widths(ui: &egui::Ui) -> (f32, f32) {
+    use crate::ui_kit::{Btn, Kind};
+
+    let id = egui::Id::new("viewer_transport_widths");
+    let scale = ui.ctx().pixels_per_point().to_bits();
+    if let Some((_, widths)) = ui.data(|d| d.get_temp::<(u32, (f32, f32))>(id)).filter(|(at, _)| *at == scale) {
+        return widths;
+    }
+    let speed = SPEEDS.iter().map(|&s| Btn::new(Kind::Ghost, speed_label(s)).small().width(ui)).fold(0.0, f32::max);
+    let tracks = crate::track_mix::TrackMix::button_width(ui);
+    let widths = (speed, tracks);
+    ui.data_mut(|d| d.insert_temp(id, (scale, widths)));
+    widths
+}
 
 /// The speed last chosen (shared by every clip opened).
 fn speed(ctx: &egui::Context) -> f32 {

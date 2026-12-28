@@ -1942,6 +1942,8 @@ fn middle_elided_path(ui: &egui::Ui, mut path: String, font: &FontId, room: f32)
             return;
         }
         let budget = (room - fonts.glyph_width(font, '…') - 2.0).max(0.0);
+        let sep = std::path::MAIN_SEPARATOR;
+        let mut left_sep = None;
         let mut left = 0;
         let mut used = 0.0;
         for (i, c) in path.char_indices() {
@@ -1951,17 +1953,32 @@ fn middle_elided_path(ui: &egui::Ui, mut path: String, font: &FontId, room: f32)
             }
             used += w;
             left = i + c.len_utf8();
+            if c == sep {
+                left_sep = Some((left, used));
+            }
         }
+        let budget_right = budget - left_sep.map_or(0.0, |(_, w)| w);
+        let mut right_sep = None;
+        let left_edge = left_sep.map_or(0, |(i, _)| i);
+        let mut suffix_width = 0.0;
         let mut right = path.len();
         for (i, c) in path.char_indices().rev() {
-            let w = fonts.glyph_width(font, c);
-            if i < left || used + w > budget {
+            suffix_width += fonts.glyph_width(font, c);
+            if i < left_edge || suffix_width > budget_right {
                 break;
             }
-            used += w;
-            right = i;
+            if i >= left && used + suffix_width <= budget {
+                right = i;
+            }
+            if c == sep && i > left_edge && i + c.len_utf8() < path.len() {
+                right_sep = Some(i);
+            }
         }
-        path.replace_range(left..right, "…");
+        if let Some(right_sep) = right_sep {
+            path.replace_range(left_edge..right_sep, "…");
+        } else {
+            path.replace_range(left..right, "…");
+        }
     });
     path
 }
