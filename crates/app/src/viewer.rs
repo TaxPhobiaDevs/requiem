@@ -241,7 +241,7 @@ fn wait_status(ui: &mut egui::Ui, rect: Rect, saving: Option<f32>) {
         let _ = write!(text.text, "{:.0}%", f * 100.0);
         text.sections.push(egui::text::LayoutSection {
             leading_space: 8.0,
-            byte_range: start..text.text.len(),
+            byte_range: egui::text::ByteIndex(start)..egui::text::ByteIndex(text.text.len()),
             format: egui::TextFormat::simple(theme::font(T_SMALL, W::Medium), pal.text2),
         });
     }
