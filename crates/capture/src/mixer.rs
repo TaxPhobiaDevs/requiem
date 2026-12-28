@@ -340,6 +340,10 @@ impl LiveAudio {
 #[derive(Debug, Default)]
 pub(crate) struct Clock {
     t0_bits: AtomicU64,
+    #[cfg(windows)]
+    pub(crate) clip_audio_through: std::sync::atomic::AtomicI64,
+    #[cfg(windows)]
+    clip_sources: Mutex<()>,
 }
 
 impl Clock {
@@ -449,6 +453,8 @@ impl SourceFeed {
     /// A new feed (at `rate`) whose audio is added to this one's. Closed
     /// from the start if this one is (see [`Self::close`]).
     pub(crate) fn add_child(&self, rate: u32) -> Arc<SourceFeed> {
+        #[cfg(windows)]
+        let _sources = self.clock.clip_sources.lock().unwrap();
         let child = SourceFeed::new(rate, self.clock.clone());
         // Its state held throughout, so it can't be closed in between.
         let st = self.st.lock().unwrap();
@@ -606,15 +612,7 @@ impl SourceFeed {
         for idx in lo..hi {
             buf[(idx - from) as usize] = st.out[(idx - st.out_base) as usize];
         }
-        let consumed = (end - st.out_base).clamp(0, st.out.len() as i64);
-        st.out.drain(..consumed as usize);
-        st.out_base += consumed;
-        if st.out_base < end {
-            // The mixer got ahead of this source: whatever arrives for that span
-            // now is too late.
-            st.skip_out += end - st.out_base;
-            st.out_base = end;
-        }
+        st.consume(end);
         drop(st);
         let mut children = self.children.lock().unwrap();
         for child in children.iter() {
@@ -630,9 +628,60 @@ impl SourceFeed {
         });
         buf
     }
+
+    /// Keep a block only if every live leaf actually delivered its samples.
+    /// An empty live loopback has no timestamp that can certify silence.
+    #[cfg(any(windows, test))]
+    fn ready(&self, from: i64, n: usize) -> Option<Vec<[f32; 2]>> {
+        let st = self.st.lock().unwrap();
+        let children = self.children.lock().unwrap();
+        let end = from + n as i64;
+        if !st.closed
+            && if st.next_in.is_some() {
+                st.out_base > from || st.out_base + (st.out.len() as i64) < end
+            } else {
+                children.is_empty()
+            }
+        {
+            return None;
+        }
+        let mut block = vec![[0.0; 2]; n];
+        let lo = from.max(st.out_base);
+        let hi = end.min(st.out_base + st.out.len() as i64);
+        for frame in lo..hi {
+            block[(frame - from) as usize] = st.out[(frame - st.out_base) as usize];
+        }
+        drop(st);
+        for child in children.iter() {
+            add(&mut block, &child.ready(from, n)?);
+        }
+        Some(block)
+    }
+
+    #[cfg(any(windows, test))]
+    fn discard_mixed(&self, end: i64) {
+        self.st.lock().unwrap().consume(end);
+        let mut children = self.children.lock().unwrap();
+        children.retain(|child| {
+            child.discard_mixed(end);
+            let st = child.st.lock().unwrap();
+            !(st.closed && st.out.is_empty())
+        });
+    }
 }
 
 impl FeedState {
+    fn consume(&mut self, end: i64) {
+        let consumed = (end - self.out_base).clamp(0, self.out.len() as i64);
+        self.out.drain(..consumed as usize);
+        self.out_base += consumed;
+        if self.out_base < end {
+            // Samples arriving for this part of the mix would be too late.
+            self.skip_out += end - self.out_base;
+            self.out_base = end;
+        }
+    }
+
     fn feed_silence(&mut self, frames: usize) {
         let zeros = vec![0f32; frames];
         self.feed(&zeros, &zeros);
@@ -1091,7 +1140,16 @@ pub(crate) fn spawn_changing_mixer(
             }
             if let Some(t0) = clock.get() {
                 mixer.meter(now() - t0, stopping);
-                mixer.mix(now() - t0, stopping);
+                let at = now() - t0;
+                mixer.mix(at, stopping);
+                #[cfg(windows)]
+                if !stopping {
+                    let through = clock.clip_audio_through.load(Ordering::Acquire).min((at * f64::from(RATE)) as i64);
+                    if through > mixer.mixed.unwrap_or(0) {
+                        let _sources = clock.clip_sources.lock().unwrap();
+                        mixer.mix_to(through, true);
+                    }
+                }
             }
             if stopping {
                 break;
@@ -1252,15 +1310,36 @@ impl Mixing {
     fn mix(&mut self, at: f64, stopping: bool) {
         let behind = if stopping { 0.0 } else { self.latency };
         let target = ((at - behind) * RATE as f64).floor() as i64;
+        self.mix_to(target, false);
+    }
+
+    fn mix_to(&mut self, target: i64, early: bool) {
         let from = self.mixed.get_or_insert(0);
         while *from < target {
             let n = ((target - *from) as usize).min(RATE as usize / 50);
+            #[cfg(any(windows, test))]
+            let mut ready = if early {
+                let Some(blocks) = self.inputs.iter().map(|input| input.mix.feed.ready(*from, n)).collect::<Option<Vec<_>>>() else {
+                    break;
+                };
+                for input in &self.inputs {
+                    input.mix.feed.discard_mixed(*from + n as i64);
+                }
+                Some(blocks.into_iter())
+            } else {
+                None
+            };
+            #[cfg(not(any(windows, test)))]
+            let _ = early;
             let mut mix = vec![[0f32; 2]; n];
             let mut rest = vec![[0f32; 2]; if self.sums.rest.is_some() { n } else { 0 }];
             let mut clip_rest = vec![[0f32; 2]; if self.sums.clip_rest.is_some() { n } else { 0 }];
             // Each sum is silent while every source in it is.
             let (mut mix_silent, mut rest_silent, mut clip_rest_silent) = (true, true, true);
             for input in &mut self.inputs {
+                #[cfg(any(windows, test))]
+                let mut block = ready.as_mut().and_then(Iterator::next).unwrap_or_else(|| input.mix.feed.take(*from, n));
+                #[cfg(not(any(windows, test)))]
                 let mut block = input.mix.feed.take(*from, n);
                 // Ramp to the new volume across the block so fader moves don't click.
                 let target_gain = input.mix.channel.effective_gain();
@@ -1805,6 +1884,37 @@ mod tests {
     /// A source of the clip's sound (unity gain), in or out of the mix.
     fn source(live: &LiveAudio, id: &str, feed: &Arc<SourceFeed>, track: Option<TrackTx>) -> MixInput {
         MixInput { id: id.into(), feed: feed.clone(), channel: live.channel(id), in_mix: true, track: track.map(|tx| OwnTrack { tx, late: false }) }
+    }
+
+    #[test]
+    fn clip_mix_waits_for_every_live_feed() {
+        let clock = clock_at_zero();
+        let live = LiveAudio::new();
+        live.set_limiter(false);
+        let first = SourceFeed::new(RATE, clock.clone());
+        let loopback = SourceFeed::new(RATE, clock);
+        let child = loopback.add_child(RATE);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let inputs = vec![source(&live, "first", &first, None), source(&live, "loopback", &loopback, None)];
+        let mut mixer = Mixing::new(inputs, Sums { mix: Some(tx), ..Sums::default() }, live, 0.3);
+        let n = RATE as usize / 50;
+        first.push(1000.0, &vec![0.25; 4 * n], 2);
+
+        mixer.mix_to(n as i64, true);
+        assert!(rx.try_recv().is_err(), "a live loopback with no timestamps is not proven silent");
+        child.push(1000.0, &vec![0.5; n], 2);
+        mixer.mix_to(n as i64, true);
+        assert!(rx.try_recv().is_err(), "its first packet only covered half the block");
+        child.push(1000.01, &vec![0.5; n], 2);
+        mixer.mix_to(n as i64, true);
+        let got = rx.try_recv().unwrap();
+        assert_eq!(got.frame, 0);
+        assert_eq!(got.pcm, vec![0.75; 2 * n]);
+
+        mixer.mix_to(2 * n as i64, true);
+        assert!(rx.try_recv().is_err(), "the next block has no loopback samples yet");
+        mixer.mix(0.341, false);
+        assert!(rx.try_recv().unwrap().pcm.iter().all(|&sample| sample == 0.25), "the normal allowance still handles silence");
     }
 
     /// Frame `at` seconds in.

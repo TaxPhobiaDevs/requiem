@@ -251,7 +251,12 @@ impl Writer {
     /// gave is what [`Self::join`] says. `roles`: what each of `layout`'s
     /// audio tracks is.
     pub(crate) fn new(layout: Layout, roles: Vec<Role>, fps: u32) -> Self {
-        Self::spawn(move |rx| writer_loop(rx, layout, roles, fps))
+        Self::spawn(move |rx| writer_loop(rx, layout, roles, fps, None))
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn with_clip_clock(layout: Layout, roles: Vec<Role>, fps: u32, clock: std::sync::Arc<crate::mixer::Clock>) -> Self {
+        Self::spawn(move |rx| writer_loop(rx, layout, roles, fps, Some(clock)))
     }
 
     /// Record straight to `file` (hidden partial path; the caller renames
@@ -279,7 +284,9 @@ impl Writer {
     }
 }
 
-fn writer_loop(rx: Receiver<Command>, mut layout: Layout, mut roles: Vec<Role>, fps: u32) -> Result<()> {
+fn writer_loop(rx: Receiver<Command>, mut layout: Layout, mut roles: Vec<Role>, fps: u32, clip_clock: Option<std::sync::Arc<crate::mixer::Clock>>) -> Result<()> {
+    #[cfg(not(windows))]
+    let _ = clip_clock;
     let mut ring: Option<Ring> = None;
     let mut asked = Asked::default();
     let mut recording: Option<Recording> = None;
@@ -350,7 +357,17 @@ fn writer_loop(rx: Receiver<Command>, mut layout: Layout, mut roles: Vec<Role>, 
                     let _ = done.send(Err(anyhow!("clipping isn't running")));
                 }
                 Some(ring) => match ring.newest_video() {
-                    Some(end) => asked.0.push(Ask { out, seconds, done, end, until: Instant::now() + Asked::WAIT }),
+                    Some(end) => {
+                        #[cfg(windows)]
+                        if let Some(clock) = &clip_clock {
+                            let frame = ((end + 1e-6) * f64::from(RATE)).floor() as i64;
+                            // PCM for the packet covering the cut plus the two
+                            // packets held by Windows' AAC encoder.
+                            let through = (frame.div_euclid(PACKET_FRAMES) + 3) * PACKET_FRAMES;
+                            clock.clip_audio_through.fetch_max(through, std::sync::atomic::Ordering::Release);
+                        }
+                        asked.0.push(Ask { out, seconds, done, end, until: Instant::now() + Asked::WAIT });
+                    }
                     // No picture yet: nothing to wait for (`write_clip` says so).
                     None => save(Ask { out, seconds, done, end: 0.0, until: Instant::now() }, Vec::new(), &layout, &roles),
                 },
