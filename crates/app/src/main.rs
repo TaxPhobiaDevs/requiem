@@ -1880,6 +1880,7 @@ impl eframe::App for App {
         ui_kit::pointer_cursor(&ctx);
         self.autoscroll.end(&ctx);
         ui_kit::lenient_clicks(&ctx);
+        self.thumbs.finish_frame(ctx.cumulative_frame_nr());
         laps.lap("dialogs");
         laps.report();
 

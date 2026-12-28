@@ -5,7 +5,7 @@
 //! JPEG (and the clip's duration beside it) under the OS cache dir, keyed by
 //! path + mtime + size so a replaced file gets a fresh thumbnail. A
 //! screenshot is simply made smaller. Each picture is uploaded to the GPU
-//! once and reused.
+//! on first draw and reused.
 
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, HashSet};
@@ -27,6 +27,14 @@ pub struct Thumb {
     pub duration: Option<Duration>,
 }
 
+struct Ready {
+    thumb: Thumb,
+    /// Full-size pixels waiting for a card to draw them.
+    image: Option<egui::ColorImage>,
+    used: Instant,
+    drawn: Option<u64>,
+}
+
 /// Width of [`Thumb::small`].
 pub const SMALL_W: usize = 40;
 
@@ -39,12 +47,10 @@ struct Done {
 pub struct Thumbs {
     ctx: egui::Context,
     /// With when each was last asked for.
-    ready: HashMap<u64, (Thumb, Instant)>,
+    ready: HashMap<u64, Ready>,
     pending: HashSet<u64>,
     job_tx: Sender<(u64, PathBuf)>,
     done_rx: Receiver<Done>,
-    /// When unused pictures were last let go.
-    swept: Instant,
     /// Clip lengths read from the disk cache, so sorting by length doesn't
     /// read a file per clip every frame.
     durations: HashMap<u64, Option<Duration>>,
@@ -56,12 +62,8 @@ pub struct Thumbs {
     smalls: HashMap<u64, std::sync::Arc<(usize, usize, Vec<u8>)>>,
 }
 
-/// Pictures kept however long ago they were shown: a screenful or two and
-/// some scrolling around (each is ~0.5 MB on the graphics card). Past this,
-/// ones not shown for [`UNUSED`] are let go; they come back from the disk
-/// cache in a moment. Both guesses.
+/// Retain the most recently used pictures so reversing a scroll can reuse them.
 const KEEP: usize = 150;
-const UNUSED: Duration = Duration::from_secs(60);
 
 impl Thumbs {
     pub fn new(ctx: egui::Context) -> Self {
@@ -88,7 +90,7 @@ impl Thumbs {
                 }
             });
         }
-        Self { ctx: app_ctx, ready: HashMap::new(), pending: HashSet::new(), job_tx, done_rx, swept: Instant::now(), durations: HashMap::new(), lengths_version: 0, smalls: HashMap::new() }
+        Self { ctx: app_ctx, ready: HashMap::new(), pending: HashSet::new(), job_tx, done_rx, durations: HashMap::new(), lengths_version: 0, smalls: HashMap::new() }
     }
 
     pub fn ctx(&self) -> egui::Context {
@@ -96,7 +98,7 @@ impl Thumbs {
     }
 
     /// Take in the pictures made since last time.
-    fn receive(&mut self, ctx: &egui::Context) {
+    fn receive(&mut self) {
         while let Ok(done) = self.done_rx.try_recv() {
             self.pending.remove(&done.key);
             // The picture at a tiny size (RGBA, [`SMALL_W`] wide), for the
@@ -108,28 +110,41 @@ impl Thumbs {
             if done.duration.is_some() && self.durations.insert(done.key, done.duration) != Some(done.duration) {
                 self.lengths_version += 1;
             }
-            let texture = done.image.map(|img| {
-                ctx.load_texture(format!("thumb-{}", done.key), img, egui::TextureOptions::LINEAR)
-            });
-            self.ready.insert(done.key, (Thumb { texture, duration: done.duration }, Instant::now()));
+            let thumb = Thumb { texture: None, duration: done.duration };
+            self.ready.insert(done.key, Ready { thumb, image: done.image, used: Instant::now(), drawn: None });
         }
     }
 
     /// The clip's preview, queuing generation on first request. `None` while loading.
     pub fn get(&mut self, ctx: &egui::Context, clip: &Clip) -> Option<&Thumb> {
-        self.receive(ctx);
-        let now = Instant::now();
-        if self.ready.len() > KEEP && now.duration_since(self.swept) > Duration::from_secs(5) {
-            self.swept = now;
-            self.ready.retain(|_, (_, used)| now.duration_since(*used) < UNUSED);
-        }
+        self.receive();
         let key = key(clip);
         if !self.ready.contains_key(&key) && self.pending.insert(key) {
             let _ = self.job_tx.send((key, clip.path.clone()));
         }
-        let (thumb, used) = self.ready.get_mut(&key)?;
-        *used = now;
-        Some(thumb)
+        let ready = self.ready.get_mut(&key)?;
+        ready.used = Instant::now();
+        ready.drawn = Some(ctx.cumulative_frame_nr());
+        if let Some(image) = ready.image.take() {
+            ready.thumb.texture = Some(ctx.load_texture(format!("thumb-{key}"), image, egui::TextureOptions::LINEAR));
+        }
+        Some(&ready.thumb)
+    }
+
+    /// Drop old pixels and textures after all cards and dialogs have drawn.
+    pub fn finish_frame(&mut self, frame: u64) {
+        let excess = self.ready.len().saturating_sub(KEEP);
+        if excess == 0 {
+            return;
+        }
+        let mut unused: Vec<_> = self.ready.iter().filter(|(_, t)| t.drawn != Some(frame)).map(|(&key, t)| (t.used, key)).collect();
+        if excess < unused.len() {
+            unused.select_nth_unstable(excess);
+            unused.truncate(excess);
+        }
+        for (_, key) in unused {
+            self.ready.remove(&key);
+        }
     }
 }
 
@@ -137,8 +152,8 @@ impl Thumbs {
     /// The tiny picture of a clip, made once and kept; asked for if it
     /// hasn't been made (it turns up in a moment, without loading the big one
     /// onto the graphics card).
-    pub fn small(&mut self, ctx: &egui::Context, clip: &Clip) -> Option<std::sync::Arc<(usize, usize, Vec<u8>)>> {
-        self.receive(ctx);
+    pub fn small(&mut self, clip: &Clip) -> Option<std::sync::Arc<(usize, usize, Vec<u8>)>> {
+        self.receive();
         let key = key(clip);
         if let Some(s) = self.smalls.get(&key) {
             return Some(s.clone());
@@ -153,8 +168,8 @@ impl Thumbs {
     /// without asking for one.
     pub fn duration(&mut self, clip: &Clip) -> Option<Duration> {
         let k = key(clip);
-        if let Some((t, _)) = self.ready.get(&k) {
-            return t.duration;
+        if let Some(t) = self.ready.get(&k) {
+            return t.thumb.duration;
         }
         if let Some(d) = self.durations.get(&k) {
             return *d;

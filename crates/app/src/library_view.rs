@@ -233,7 +233,7 @@ impl App {
                         if let GridItem::Clip(ci) = self.shown.groups[gi].items[i] {
                             let c = &self.clips[ci];
                             let rect = Rect::from_min_size(Pos2::new(off.x, place.cards + off.y), vec2(m.card.x, m.card.x * 9.0 / 16.0));
-                            let small = self.thumbs.small(&ctx, c);
+                            let small = self.thumbs.small(c);
                             tiles.push(crate::glass::Tile { rect, path: c.path.clone(), small });
                         }
                     }
