@@ -28,6 +28,8 @@ use crate::ui_kit::{self, Btn, Dismissed, Item, Kind, Row, Seg};
 const DIALOG_W: f32 = 540.0;
 /// The look at the video in a video source's dialog, at its tallest.
 const PICTURE_H: f32 = 220.0;
+const SCREEN_PICTURE_H: f32 = 192.0;
+const PICTURE_RADIUS: u8 = 6;
 
 /// A settings dialog open on the Sources page: what it's for.
 #[derive(Debug, Clone, PartialEq)]
@@ -142,7 +144,8 @@ impl App {
     fn layer_settings(&mut self, ui: &mut egui::Ui, layer: Layer, transform: bool, frame: Option<&capture::preview::PreviewFrame>, aspect: f32, room: f32) {
         self.inspector_head(ui, layer, frame, aspect);
         ui.add_space(10.0);
-        let picture_h = PICTURE_H.min(room * 0.35);
+        let max_h = if layer == Layer::Screen { SCREEN_PICTURE_H } else { PICTURE_H };
+        let picture_h = max_h.min(room * 0.35);
         self.dialog_picture(ui, layer, aspect, picture_h, transform);
         ui.add_space(12.0);
         let own = self.own_half(layer);
@@ -174,8 +177,7 @@ impl App {
     /// Transform: what it is.
     fn own_half(&self, layer: Layer) -> String {
         match layer {
-            Layer::Screen if matches!(self.settings.capture, CaptureTarget::Apps { .. }) && capture::app_capture() => "Games and apps".to_owned(),
-            Layer::Screen => "Screen".to_owned(),
+            Layer::Screen => "Source".to_owned(),
             Layer::Webcam(_) => "Camera".to_owned(),
             Layer::Visual(key) => self.settings.visual(key).map_or("Source", |v| v.visual.kind_name()).to_owned(),
         }
@@ -198,26 +200,25 @@ impl App {
         let w = ui.available_width().min(max_h * shape);
         let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), w / shape), egui::Sense::hover());
         let rect = Rect::from_center_size(row.center(), vec2(w, w / shape));
-        let painter = ui.painter_at(rect.expand(2.0));
-        painter.rect_filled(rect, 6.0, pal.stage);
+        let painter = ui.painter_at(rect);
+        painter.rect_filled(rect, PICTURE_RADIUS, pal.stage);
         if !self.paint_preview(&painter, rect) {
-            painter.text(rect.center(), egui::Align2::CENTER_CENTER, "Starting preview…", egui::FontId::proportional(12.5), Color32::from_gray(170));
-            return;
+            painter.text(rect.center(), egui::Align2::CENTER_CENTER, "Starting preview…", theme::font(theme::T_SMALL, W::Regular), Color32::from_gray(170));
+        } else if let Some(b) = self.layer_box(layer, aspect) {
+            let at = |p: egui::Pos2| pos2(rect.left() + p.x * rect.width(), rect.top() + p.y * rect.height());
+            let bx = Rect::from_min_max(at(b.min), at(b.max)).intersect(rect);
+            if bx.is_positive() {
+                painter.rect_stroke(bx.shrink(0.5), 0.0, Stroke::new(3.0, Color32::from_black_alpha(110)), egui::StrokeKind::Middle);
+                let line = bx.shrink(1.0);
+                if self.layer_enabled(layer) {
+                    painter.rect_stroke(line, 0.0, Stroke::new(1.5, Color32::WHITE), egui::StrokeKind::Middle);
+                } else {
+                    let c = [line.left_top(), line.right_top(), line.right_bottom(), line.left_bottom(), line.left_top()];
+                    painter.extend(egui::Shape::dashed_line(&c, Stroke::new(1.5, Color32::WHITE), 4.0, 3.0));
+                }
+            }
         }
-        let Some(b) = self.layer_box(layer, aspect) else { return };
-        let at = |p: egui::Pos2| pos2(rect.left() + p.x * rect.width(), rect.top() + p.y * rect.height());
-        let bx = Rect::from_min_max(at(b.min), at(b.max)).intersect(rect);
-        if !bx.is_positive() {
-            return;
-        }
-        painter.rect_stroke(bx.shrink(0.5), 0.0, Stroke::new(3.0, Color32::from_black_alpha(110)), egui::StrokeKind::Middle);
-        let line = bx.shrink(1.0);
-        if self.layer_enabled(layer) {
-            painter.rect_stroke(line, 0.0, Stroke::new(1.5, Color32::WHITE), egui::StrokeKind::Middle);
-        } else {
-            let c = [line.left_top(), line.right_top(), line.right_bottom(), line.left_bottom(), line.left_top()];
-            painter.extend(egui::Shape::dashed_line(&c, Stroke::new(1.5, Color32::WHITE), 4.0, 3.0));
-        }
+        dialog_picture_edge(&painter, rect, pal.pop);
     }
 
     /// [`dialog_picture`](Self::dialog_picture)'s close look: the source's
@@ -249,7 +250,8 @@ impl App {
         let full_size = vec2(rect.width() / seen.width(), rect.height() / seen.height());
         let full = Rect::from_min_size(rect.min - vec2(seen.min.x * full_size.x, seen.min.y * full_size.y), full_size);
         let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, 6.0, theme::pal(ui).stage);
+        let pal = theme::pal(ui);
+        painter.rect_filled(rect, PICTURE_RADIUS, pal.stage);
         if !self.paint_preview(&painter, full) {
             return false;
         }
@@ -268,6 +270,7 @@ impl App {
             }
         }
         painter.rect_stroke(bx, 0.0, Stroke::new(1.0, Color32::from_white_alpha(200)), egui::StrokeKind::Outside);
+        dialog_picture_edge(&painter, rect, pal.pop);
         true
     }
 
@@ -301,14 +304,14 @@ impl App {
         let renaming = ui.data(|d| d.get_temp::<String>(draft_id));
         let title = self.settings.layer_title(layer);
         ui.add_space(4.0);
-        ui.horizontal(|ui| {
+        let heading = ui.horizontal(|ui| {
             ui.set_min_height(34.0);
             ui.spacing_mut().item_spacing.x = 8.0;
             ui.label(theme::ic(layer_icon(self, layer), 18.0).color(pal.text2));
             let name_w = (ui.available_width() - 90.0).max(60.0);
-            ui.allocate_ui_with_layout(egui::vec2(name_w, 30.0), egui::Layout::left_to_right(egui::Align::Center), |ui| match renaming {
+            let name = ui.allocate_ui_with_layout(egui::vec2(name_w, 30.0), egui::Layout::left_to_right(egui::Align::Center), |ui| match renaming {
                 Some(mut draft) => {
-                    let done = crate::sources_ui::name_field(ui, rename_id, &mut draft, theme::font(16.0, W::Semibold), name_w - 8.0);
+                    let done = crate::sources_ui::name_field(ui, rename_id, &mut draft, theme::font(theme::T_TITLE, W::Semibold), name_w - 8.0);
                     if done {
                         // As it was (Esc), it keeps no name of its own.
                         if draft != title {
@@ -318,13 +321,16 @@ impl App {
                     } else {
                         ui.data_mut(|d| d.insert_temp(draft_id, draft));
                     }
+                    ui.min_rect().bottom()
                 }
                 None => {
                     crate::sources_ui::forget_name_field(ui, rename_id);
-                    let r = ui.add(egui::Label::new(theme::text(&title, 16.0, W::Semibold).color(pal.text)).truncate().sense(egui::Sense::click()));
+                    let r = ui.add(egui::Label::new(theme::text(&title, theme::T_TITLE, W::Semibold).color(pal.text)).truncate().sense(egui::Sense::click()));
+                    let bottom = r.rect.bottom();
                     if r.on_hover_text("Click to rename it").on_hover_cursor(egui::CursorIcon::Text).clicked() {
                         ui.data_mut(|d| d.insert_temp(draft_id, title.clone()));
                     }
+                    bottom
                 }
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -337,17 +343,21 @@ impl App {
                     self.set_layer_enabled(layer, on);
                 }
             });
+            name.inner
         });
+        if layer == Layer::Screen {
+            ui.add_space(heading.inner + 4.0 - ui.cursor().min.y);
+        }
         let (line, warn) = self.layer_line(layer, frame);
         let pad = 26.0;
         ui.horizontal(|ui| {
             ui.add_space(pad);
-            ui.add(egui::Label::new(theme::text(line, 12.5, W::Regular).color(pal.text3)).truncate());
+            ui.add(egui::Label::new(theme::text(line, theme::T_SMALL, W::Regular).color(pal.text3)).truncate());
         });
         if let Some(w) = warn {
             ui.horizontal(|ui| {
                 ui.add_space(pad);
-                ui.add(egui::Label::new(theme::text(w, 12.5, W::Regular).color(pal.warn)).wrap());
+                ui.add(egui::Label::new(theme::text(w, theme::T_SMALL, W::Regular).color(pal.warn)).wrap());
             });
         }
         // In other scenes too: the same source there, so what it shows
@@ -362,7 +372,7 @@ impl App {
                 ui.add_space(pad);
                 ui.spacing_mut().item_spacing.x = 5.0;
                 ui.label(theme::ic(icon::LINK_SIMPLE, 12.0).color(pal.text3));
-                let line = egui::Label::new(theme::text(format!("Also in {}", and_list(&also)), 12.5, W::Regular).color(pal.text3)).truncate().sense(egui::Sense::hover());
+                let line = egui::Label::new(theme::text(format!("Also in {}", and_list(&also)), theme::T_SMALL, W::Regular).color(pal.text3)).truncate().sense(egui::Sense::hover());
                 ui.add(line).on_hover_text(tip);
             });
         }
@@ -504,7 +514,7 @@ impl App {
             // How the video puts it in, while it isn't placed by hand.
             let now = self.settings.screen.placed.is_none().then_some(self.settings.framing);
             let note = if now.is_none() { "Placed by hand: pick one to fill the video again" } else { "" };
-            let (f, _) = l.row(Row::new("Fill the video").note(note), |ui| crate::canvas_ui::framing_choice(ui, "inspector_framing", now));
+            let (f, _) = l.row(Row::new("Scaling").note(note), |ui| crate::canvas_ui::framing_choice(ui, "inspector_framing", now));
             if let Some(f) = f {
                 self.screen_framed(f);
             }
@@ -787,7 +797,7 @@ impl App {
                     let r = egui::Frame::new().fill(pal.control).corner_radius(ui_kit::RADIUS).inner_margin(egui::Margin::symmetric(10, 7)).show(ui, |ui| ui.add(edit)).inner;
                     done = r.lost_focus();
                     ui.add_space(4.0);
-                    ui.label(theme::text("Added to the page as it loads, over its own style. Taken when you click away.", 12.0, W::Regular).color(pal.text3));
+                    ui.label(theme::text("Added to the page as it loads, over its own style. Taken when you click away.", theme::T_SMALL, W::Regular).color(pal.text3));
                 });
                 if done {
                     l.ui.data_mut(|d| d.remove::<String>(css_id));
@@ -848,7 +858,7 @@ impl App {
             wide_row(l, "Words", &mut |ui| {
                 // Free text: the words a text source shows, a line each.
                 #[allow(clippy::disallowed_methods)]
-                let edit = egui::TextEdit::multiline(&mut s.text).id(egui::Id::new(("text_words", key))).desired_rows(2).desired_width(f32::INFINITY).font(theme::font(14.0, W::Regular));
+                let edit = egui::TextEdit::multiline(&mut s.text).id(egui::Id::new(("text_words", key))).desired_rows(2).desired_width(f32::INFINITY).font(theme::font(theme::T_BODY, W::Regular));
                 let pal = theme::pal(ui);
                 egui::Frame::new().fill(pal.control).corner_radius(ui_kit::RADIUS).inner_margin(egui::Margin::symmetric(10, 7)).show(ui, |ui| ui.add(edit));
             });
@@ -953,7 +963,7 @@ impl App {
                 l.row(Row::new("Moved").note("Right and down, in pixels").kid(), |ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
                     let pal = theme::pal(ui);
-                    ui.label(theme::text("px", 12.5, W::Regular).color(pal.text3));
+                    ui.label(theme::text("px", theme::T_SMALL, W::Regular).color(pal.text3));
                     if let Some(v) = ui_kit::signed_box(ui, egui::Id::new(("shadow_y", key)), i64::from(s.shadow_y), -200..=200, 56.0) {
                         s.shadow_y = v as i32;
                     }
@@ -979,6 +989,13 @@ impl App {
             v.visual = Visual::Text(s);
         }
     }
+}
+
+fn dialog_picture_edge(painter: &egui::Painter, rect: egui::Rect, surround: egui::Color32) {
+    // The preview clips to a rectangle. Within it, the outside stroke covers only the corners.
+    let mask = egui::Stroke::new(f32::from(PICTURE_RADIUS), surround);
+    painter.rect_stroke(rect, PICTURE_RADIUS, mask, egui::StrokeKind::Outside);
+    ui_kit::picture_edge(painter, rect, PICTURE_RADIUS);
 }
 
 /// Names in a sentence: "A", "A and B", "A, B and C".
@@ -1046,7 +1063,7 @@ pub(crate) fn wide_row(l: &mut ui_kit::List, label: &str, add: &mut dyn FnMut(&m
 pub(crate) fn px_field(ui: &mut egui::Ui, id: impl std::hash::Hash + std::fmt::Debug, value: i64, range: std::ops::RangeInclusive<i64>) -> Option<i64> {
     let pal = theme::pal(ui);
     ui.spacing_mut().item_spacing.x = 6.0;
-    ui.label(theme::text("px", 12.5, W::Regular).color(pal.text3));
+    ui.label(theme::text("px", theme::T_SMALL, W::Regular).color(pal.text3));
     ui_kit::signed_box(ui, egui::Id::new(id), value, range, 56.0)
 }
 

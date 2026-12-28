@@ -65,7 +65,7 @@ impl App {
         // The half of the dialog it's in is called Transform.
         ui_kit::gap(ui, 10.0);
         let Some(((vw, vh), aspect, rect)) = self.placed_in(layer) else {
-            ui.label(theme::text("Its place shows once the video's size is known.", 12.5, W::Regular).color(pal.text3));
+            ui.label(theme::text("Its place shows once the video's size is known.", theme::T_SMALL, W::Regular).color(pal.text3));
             return;
         };
         // Any source can reach past the video's edges.
@@ -87,7 +87,7 @@ impl App {
             ui.data_mut(|d| d.insert_temp(linked_once, true));
             ui_kit::set_size_field_keeps(ui.ctx(), size_id, Some(w as f64 / h.max(1) as f64));
         }
-        let small = |ui: &mut egui::Ui, t: &str| ui.label(theme::text(t, 12.5, W::Regular).color(pal.text3));
+        let small = |ui: &mut egui::Ui, t: &str| ui.label(theme::text(t, theme::T_SMALL, W::Regular).color(pal.text3));
         const BOX: f32 = 60.0;
         let mut moved: Option<[i64; 4]> = None;
         let (mut reset_place, mut reset_size, mut turn) = (false, false, None);
@@ -209,12 +209,12 @@ impl App {
         };
         let Some((sides, (sw, sh))) = now else {
             let why = if matches!(layer, Layer::Webcam(_)) { "Its crop shows here once the camera's on." } else { "Its crop shows here once its size is known." };
-            ui.label(theme::text(why, 12.5, W::Regular).color(pal.text3));
+            ui.label(theme::text(why, theme::T_SMALL, W::Regular).color(pal.text3));
             return;
         };
         let [cl, ct, cr, cb] = sides;
         let mut set: Option<[u32; 4]> = None;
-        let small = |ui: &mut egui::Ui, t: &str| ui.label(theme::text(t, 12.5, W::Regular).color(pal.text3));
+        let small = |ui: &mut egui::Ui, t: &str| ui.label(theme::text(t, theme::T_SMALL, W::Regular).color(pal.text3));
         const BOX: f32 = 60.0;
         let least = 16u32;
         let id = format!("crop_{layer:?}");

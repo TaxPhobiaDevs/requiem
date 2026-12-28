@@ -47,10 +47,10 @@ impl App {
                 ui.horizontal_top(|ui| {
                     ui.spacing_mut().item_spacing.x = 12.0;
                     let (r, _) = ui.allocate_exact_size(vec2(LABEL_W, 18.0), Sense::hover());
-                    let job = ui_kit::single_line_job(what, theme::font(13.0, W::Medium), p.text3, LABEL_W);
+                    let job = ui_kit::single_line_job(what, theme::font(theme::T_BODY, W::Medium), p.text3, LABEL_W);
                     let galley = ui.painter().layout_job(job);
                     ui.painter().galley(r.left_top(), galley, p.text3);
-                    ui.add(egui::Label::new(theme::text(value, 13.0, W::Regular).color(p.text)).wrap());
+                    ui.add(egui::Label::new(theme::text(value, theme::T_BODY, W::Regular).color(p.text)).wrap());
                 });
                 ui.add_space(2.0);
             }
