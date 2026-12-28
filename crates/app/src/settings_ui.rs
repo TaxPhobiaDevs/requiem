@@ -104,6 +104,7 @@ impl Pane {
 /// group shows only matching rows.
 pub(crate) struct Filter {
     q: String,
+    stream_destinations: bool,
 }
 
 impl Filter {
@@ -121,7 +122,7 @@ fn group_matches(name: &str, f: &Filter) -> bool {
         "Motion" => f.shows(FPS_WORDS) || capture::frame_blending() && f.shows(BLEND_WORDS),
         "File" => f.shows(CODEC_WORDS) || f.shows(QUALITY_WORDS) || f.shows(ENCODER_WORDS) || f.shows(FORMAT_WORDS),
         "Capture" => SCREEN_CAPTURE && f.shows(SCREEN_CAPTURE_WORDS),
-        "Streaming" => capture::STREAMING && f.shows(STREAM_WORDS),
+        "Streaming" => capture::STREAMING && (f.shows(STREAM_WORDS) || f.stream_destinations && f.shows(STREAM_QUALITY_WORDS)),
         "Clips" => f.shows(&["clips folder", "location", "directory", "folder per game", "name clips after what happened", "game events", "osu", "names", "delete", "trash", "permanently", "output", "titles", "recycle", "keep the library under", "size", "limit", "space", "auto delete", "oldest", "storage", "full"]),
         "Screenshots" => capture::SCREENSHOTS && f.shows(&["screenshots", "take a screenshot", "shortcut", "hotkey", "format", "png", "jpg", "jpeg", "copy", "clipboard", "paste", "keyboard"]),
         "Saved sound" => f.shows(&["play a sound when a clip is saved", "sound", "volume", "record the sound", "in clip", "add your own"]),
@@ -155,7 +156,10 @@ impl App {
         if !ui_kit::overlay_open(ui.ctx()) && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::F)) {
             ui.memory_mut(|m| m.request_focus(egui::Id::new("settings_search")));
         }
-        let f = Filter { q: self.settings_query.trim().to_lowercase() };
+        let f = Filter {
+            q: self.settings_query.trim().to_lowercase(),
+            stream_destinations: !self.settings.stream.destinations.is_empty(),
+        };
         let searching = !f.q.is_empty();
         // The panel where Clips has its own, from the rail's edge (the
         // page's margin is inside it); the pane beside it.
@@ -193,11 +197,12 @@ impl App {
         let head = Rect::from_min_size(inner.min, vec2(inner.width(), crate::shell::HEAD_H));
         let title_x = rect.left() + ui_kit::PAGE_MARGIN as f32;
         let mut hui = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(Pos2::new(title_x, head.top()), head.max)).layout(egui::Layout::left_to_right(egui::Align::Center)));
-        hui.label(theme::text("Settings", 20.0, W::Semibold).color(p.text));
+        hui.label(theme::text("Settings", theme::T_PAGE, W::Semibold).color(p.text));
         hui.add_space(6.0);
         hui.allocate_ui(vec2(ui_kit::SEARCH_W.min(hui.available_width()), ui_kit::CONTROL_H), |ui| crate::library_view::search_field(ui, "settings_search", &mut self.settings_query, "Search"));
         let card = Rect::from_min_max(Pos2::new(inner.left(), head.bottom()), inner.max);
         ui.painter().rect_filled(card, ui_kit::CARD_RADIUS, p.raise);
+        ui_kit::group_edge(ui.painter(), card);
         let mut cui = ui.new_child(egui::UiBuilder::new().max_rect(card.shrink(6.0)).layout(egui::Layout::top_down(egui::Align::Min)));
         cui.spacing_mut().item_spacing.y = 2.0;
         let searching = !f.q.is_empty();
@@ -222,12 +227,12 @@ impl App {
             let p = theme::pal(ui);
             if app.naming_open && !searching {
                 back = Btn::icon(Kind::Ghost, icon::CARET_LEFT).tip("Back  (Esc)").show(ui).clicked();
-                ui.label(theme::text("Clip names", 15.0, W::Semibold).color(p.text));
+                ui.label(theme::text("Clip names", theme::T_TITLE, W::Semibold).color(p.text));
                 return;
             }
             let title = if searching { "Results" } else { app.settings_pane.label() };
             if wide {
-                ui.label(theme::text(title, 15.0, W::Semibold).color(p.text));
+                ui.label(theme::text(title, theme::T_TITLE, W::Semibold).color(p.text));
             } else {
                 app.pane_menu(ui, title);
                 ui.allocate_ui(vec2(ui_kit::SEARCH_W.min(ui.available_width()), ui_kit::CONTROL_H), |ui| crate::library_view::search_field(ui, "settings_search", &mut app.settings_query, "Search"));
@@ -244,7 +249,8 @@ impl App {
     /// The panes in a menu on the heading, when the window is too narrow for
     /// the panel.
     fn pane_menu(&mut self, ui: &mut egui::Ui, title: &str) {
-        let r = Btn::ghost(title).trail(icon::CARET_DOWN).id("settings_pane_menu").show(ui);
+        let room = (ui.available_width() - ui_kit::SEARCH_W - 32.0).max(64.0);
+        let r = crate::library_view::title_menu(ui, "settings_pane_menu", title, room);
         let searching = !self.settings_query.trim().is_empty();
         let mut picked = None;
         ui_kit::menu_popup(&r, true, 200.0, |ui| {
@@ -274,16 +280,16 @@ impl App {
                     // Video's lock by the first of its groups found, as on its pane's heading.
                     let locked_at = found.iter().position(|g| Pane::Video.groups().contains(g));
                     for (i, name) in found.iter().enumerate() {
-                        self.group_head(ui, name, i == 0, locked_at == Some(i));
+                        self.group_head(ui, result_heading(name), i == 0, locked_at == Some(i));
                         self.settings_group(ui, name, f);
                     }
                     if found.is_empty() {
                         ui.add_space(40.0);
                         ui.vertical_centered(|ui| {
                             let p = theme::pal(ui);
-                            ui.label(theme::text(format!("No settings match “{}”", self.settings_query.trim()), 15.0, W::Semibold).color(p.text));
+                            ui.label(theme::text(format!("No settings match “{}”", self.settings_query.trim()), theme::T_TITLE, W::Semibold).color(p.text));
                             ui.add_space(4.0);
-                            ui.label(theme::text("Try a word like frame rate, folder or shortcut.", 13.5, W::Regular).color(p.text3));
+                            ui.label(theme::text("Try a word like frame rate, folder or shortcut.", theme::T_BODY, W::Regular).color(p.text3));
                         });
                     }
                 } else {
@@ -308,7 +314,7 @@ impl App {
             "Motion" => self.motion_group(ui, f),
             "File" => self.file_group(ui, f),
             "Capture" => self.capture_group(ui, f),
-            "Streaming" => self.streaming_group(ui, f),
+            "Streaming" => self.streaming_group(ui),
             "Clips" => self.clips_group(ui, f),
             "Screenshots" => self.screenshots_group(ui, f),
             "Saved sound" => self.sound_group(ui, f),
@@ -342,7 +348,7 @@ impl App {
         if tight {
             ui.label(theme::ic(icon::LOCK_SIMPLE, 13.0).color(p.text3)).on_hover_text(why);
         } else {
-            ui.label(theme::text(format!("{}  {why}", icon::LOCK_SIMPLE), 12.5, W::Regular).color(p.text3));
+            ui.label(theme::text(format!("{}  {why}", icon::LOCK_SIMPLE), theme::T_SMALL, W::Regular).color(p.text3));
         }
     }
 
@@ -452,7 +458,7 @@ impl App {
     /// motion and quality. The Sources page's video dialog shows them (the
     /// size over its preview opens it).
     pub(crate) fn video_look_rows(&mut self, ui: &mut egui::Ui) {
-        let all = Filter { q: String::new() };
+        let all = Filter { q: String::new(), stream_destinations: false };
         self.video_group(ui, &all);
         ui_kit::gap(ui, 8.0);
         self.motion_group(ui, &all);
@@ -540,7 +546,8 @@ impl App {
                     // where nothing does (settings brought from another
                     // computer), H.264 can be picked back (the note says why).
                     let can = av1.is_some_and(|a| a.any()) || self.settings.codec == settings::VideoCodec::Av1;
-                    if let Some(i) = ui_kit::segmented_opts(ui, "video_codec", &opts, chosen, Some(FIELD_W), ui.is_enabled() && can) {
+                    let enabled = ui.is_enabled();
+                    if let Some(i) = ui_kit::segmented_each(ui, "video_codec", &opts, chosen, Some(FIELD_W), |i| enabled && (i == 0 || can)) {
                         let next = if i == 0 { settings::VideoCodec::H264 } else { settings::VideoCodec::Av1 };
                         if next != self.settings.codec {
                             let old_rec = self.recommended_mbps();
@@ -614,7 +621,7 @@ impl App {
     /// unless shown), on or off, and what it's sent (its own size, frame
     /// rate and bitrate: Twitch takes less than YouTube), then adding one.
     /// Locked while live: what the stream was started with stays.
-    fn streaming_group(&mut self, ui: &mut egui::Ui, f: &Filter) {
+    fn streaming_group(&mut self, ui: &mut egui::Ui) {
         let live = self.rec_state.streaming;
         let lock = live.then(|| "End the stream to change this".to_owned());
         let status = if live { self.stream_status.get() } else { Vec::new() };
@@ -642,9 +649,6 @@ impl App {
         // The stream's destinations, in order: the ready ones went.
         let mut sent = status.iter();
         ui_kit::list(ui, "streaming", |l| {
-            if !f.shows(STREAM_WORDS) {
-                return;
-            }
             if self.settings.stream.destinations.is_empty() {
                 l.row(Row::new("Nowhere to stream to yet").note("Add Twitch, YouTube, Kick or a server of your own, with its stream key. Go live sends to all of them at once."), |_| {});
             }
@@ -730,9 +734,14 @@ impl App {
         let example = if t.cs2 { "3 kills on Mirage".to_owned() } else if t.osu { crate::osu_plays::example(t) } else if t.league { "Pentakill as Jinx".to_owned() } else { "Rampage as Juggernaut".to_owned() };
         ui_kit::list(ui, "clips", |l| {
             if f.shows(&["clips folder", "location", "directory", "output"]) {
+                #[cfg(windows)]
+                let path = self.settings.output_dir.to_string_lossy().replace('/', "\\");
+                #[cfg(not(windows))]
                 let path = self.settings.output_dir.display().to_string();
                 let home = dirs::home_dir().map(|h| h.display().to_string()).unwrap_or_default();
-                let short = if !home.is_empty() && path.starts_with(&home) { format!("~{}", &path[home.len()..]) } else { path.clone() };
+                let short = path.strip_prefix(home.as_str())
+                    .filter(|rest| !home.is_empty() && (rest.is_empty() || rest.starts_with(std::path::MAIN_SEPARATOR)))
+                    .map_or_else(|| path.clone(), |rest| format!("~{rest}"));
                 l.row(Row::new("Clips folder"), |ui| {
                     if Btn::icon(Kind::Ghost, icon::FOLDER_OPEN).small().tip(reveal_label()).show(ui).clicked() {
                         let _ = std::fs::create_dir_all(&self.settings.output_dir);
@@ -744,10 +753,12 @@ impl App {
                         self.settings.output_dir = dir;
                         self.refresh_clips();
                     }
-                    let room = (ui.available_width() - 8.0).clamp(60.0, 240.0);
-                    // Laid out here: a label would lay a job out again with
-                    // its own wrapping, and show all of a long path.
-                    let shown = ui.painter().layout_job(ui_kit::single_line_job(&short, theme::font(13.0, W::Regular), p.text2, room));
+                    // The row already leaves 8 px between controls.
+                    ui.add_space(4.0);
+                    let room = ui.available_width().clamp(60.0, 240.0);
+                    let font = theme::font(theme::T_BODY, W::Regular);
+                    let shown = middle_elided_path(ui, short, &font, room);
+                    let shown = ui.painter().layout_job(ui_kit::single_line_job(&shown, font, p.text2, room));
                     ui.label(shown).on_hover_text(&path);
                 });
             }
@@ -790,7 +801,7 @@ impl App {
                         None => Some(0),
                         Some(gb) => sizes.iter().position(|&s| s == gb).map(|i| i + 1),
                     };
-                    let field = ChoiceField { id: "library_limit", choices, custom: Some(ui_kit::Custom { unit: "GB", range: 5..=100_000, note: "any size" }), width: 120.0 };
+                    let field = ChoiceField { id: "library_limit", choices, custom: Some(ui_kit::Custom { unit: "GB", range: 5..=100_000, note: "any size" }), width: FIELD_W };
                     match field.show(ui, now, limit.unwrap_or(200)) {
                         Some(Chosen::Choice(0)) => self.choose_limit(None),
                         Some(Chosen::Choice(i)) => self.choose_limit(Some(sizes[i - 1])),
@@ -857,7 +868,7 @@ impl App {
                 let cfg = &mut self.settings.save_sound;
                 l.row(Row::new("Sound").kid(), |ui| {
                     let name = crate::sound::BUILTIN.iter().find(|(id, _)| *id == cfg.sound).map(|(_, n)| n.to_string()).or_else(|| cfg.custom.iter().find(|c| crate::sound::id_of(c) == cfg.sound).map(|c| c.name.clone())).unwrap_or_else(|| cfg.sound.clone());
-                    let r = ui_kit::select(ui, &name, 150.0);
+                    let r = ui_kit::select(ui, &name, FIELD_W);
                     let mut remove = None;
                     ui_kit::menu_popup(&r, false, 240.0, |ui| {
                         for (id, n) in crate::sound::BUILTIN {
@@ -897,7 +908,7 @@ impl App {
                 });
                 l.row(Row::new("Volume").kid(), |ui| {
                     let p = theme::pal(ui);
-                    ui.label(theme::text(format!("{:.0}%", cfg.volume * 100.0), 13.0, W::Regular).color(p.text2));
+                    ui.label(theme::text(format!("{:.0}%", cfg.volume * 100.0), theme::T_BODY, W::Regular).color(p.text2));
                     let r = crate::transport::slider(ui, &mut cfg.volume, 150.0).on_hover_text("Let go to hear it");
                     if r.drag_stopped() || (r.changed() && !r.dragged()) {
                         crate::sound::play(&cfg.sound, cfg.volume, cfg.recorded);
@@ -926,7 +937,7 @@ impl App {
     fn shortcuts_group(&mut self, ui: &mut egui::Ui, f: &Filter) {
         let p = theme::pal(ui);
         if let Err(e) = &self.hotkeys {
-            ui.label(theme::text(format!("Shortcuts are unavailable: {e}"), 12.5, W::Regular).color(p.warn));
+            ui.label(theme::text(format!("Shortcuts are unavailable: {e}"), theme::T_SMALL, W::Regular).color(p.warn));
             ui.add_space(6.0);
         }
         // The desktop keeps the keys (Wayland, but KDE Plasma, where they're
@@ -954,7 +965,7 @@ impl App {
                 let note = match action {
                     ShortcutAction::SaveClip if desktop => "Works everywhere. Your desktop looks after it, and may ask you to confirm. While recording, it marks the moment.",
                     ShortcutAction::SaveClip => "Works everywhere, even in a game. While recording, it marks the moment.",
-                    // Off says itself: its keys read Off.
+                    // The control prompts for a key when there's none.
                     ShortcutAction::Screenshot if off => "",
                     ShortcutAction::Screenshot => "Works everywhere, even in a game",
                     _ => "",
@@ -1003,14 +1014,15 @@ impl App {
     fn clip_length_field(&mut self, ui: &mut egui::Ui, action: ShortcutAction) {
         let secs = self.settings.shortcuts.clip_secs(action);
         let kept = self.settings.replay_seconds;
-        let mut choices = vec![Choice::new("Clip length").note(length_words(kept))];
+        let length = if kept < 3600 { format!("{}:{:02}", kept / 60, kept % 60) } else { format!("{}:{:02}:{:02}", kept / 3600, kept / 60 % 60, kept % 60) };
+        let mut choices = vec![Choice::new(format!("Clip length ({length})"))];
         choices.extend(CLIP_LENGTHS.iter().map(|&s| Choice::new(length_words(s)).note(if s > kept { "longer than kept" } else { "" })));
         let now = match secs {
             None => Some(0),
             Some(s) => CLIP_LENGTHS.iter().position(|l| *l == s).map(|i| i + 1),
         };
         let id = format!("clip_length_{action:?}");
-        let field = ChoiceField { id: &id, choices, custom: Some(ui_kit::Custom { unit: "s", range: 5..=3600, note: "any length" }), width: 150.0 };
+        let field = ChoiceField { id: &id, choices, custom: Some(ui_kit::Custom { unit: "s", range: 5..=3600, note: "any length" }), width: FIELD_W };
         match field.show(ui, now, secs.unwrap_or(kept)) {
             Some(Chosen::Choice(0)) => self.settings.shortcuts.set_clip_secs(action, None),
             Some(Chosen::Choice(k)) => self.settings.shortcuts.set_clip_secs(action, Some(CLIP_LENGTHS[k - 1])),
@@ -1039,7 +1051,7 @@ impl App {
                 all &= allowed;
                 l.row(Row::new(need.label()).note(need.why()), |ui| {
                     if allowed {
-                        ui.label(theme::text(format!("{}  Allowed", icon::CHECK), 13.0, W::Medium).color(p.text2));
+                        ui.label(theme::text(format!("{}  Allowed", icon::CHECK), theme::T_BODY, W::Medium).color(p.text2));
                     } else if Btn::normal("Allow").small().show(ui).clicked() {
                         ask = Some(need);
                     }
@@ -1096,7 +1108,7 @@ impl App {
                     let name = mics.iter().find(|m| heard.as_ref() == Some(&m.0)).map(|m| m.1.clone()).unwrap_or_default();
                     let tip = "The microphone the command is heard through: the one you speak into. One that also hears what the computer plays (an audio interface's playback, or speakers without headphones) hears clips and games say it too.";
                     l.row(Row::new("Listen to").kid().tip("Listen to", tip), |ui| {
-                        let r = ui_kit::select(ui, &name, 150.0);
+                        let r = ui_kit::select(ui, &name, FIELD_W);
                         ui_kit::menu_popup(&r, false, 260.0, |ui| {
                             for (id, name, device) in &mics {
                                 if Item::new(name.clone()).value(device.clone()).check(heard.as_ref() == Some(id)).show(ui).clicked() {
@@ -1328,7 +1340,7 @@ impl App {
             decimals: 0,
             range: 5.0..=3600.0,
             unit: "",
-            width: 116.0,
+            width: FIELD_W,
             // ↑ ↓ aren't in the text font: the icon font's arrows stand in.
             hint: &format!("Type the digits: 230 is 2:30. {} {} change the part chosen", theme::icon::ARROW_UP, theme::icon::ARROW_DOWN),
             presets: REPLAY_CHOICES.iter().map(|&s| Preset::new(length_words(s), f64::from(s))).collect(),
@@ -1443,6 +1455,9 @@ impl App {
             (true, Some(e)) => Some(e.to_owned()),
             (false, _) => {
                 if let Some(e) = self.hotkeys.as_ref().ok().and_then(|h| h.error_for(action)) {
+                    if e == "taken by another app" && let Some(keys) = shortcuts::keys(self.settings.shortcuts.get(action)) {
+                        return Some(format!("Another app uses {}. Choose a different shortcut.", keys.join(" ")));
+                    }
                     return Some(format!("Not working: {e}."));
                 }
                 // The desktop has the last word on Wayland: say if it chose
@@ -1542,7 +1557,11 @@ impl App {
         }
         let keys = shortcuts::keys(&current).unwrap_or_default();
         let tip = if listening { "Press the new shortcut. Esc cancels." } else { "Click, then press the new shortcut" };
-        let r = ui_kit::keycaps(ui, &keys, listening).on_hover_text(tip);
+        let r = if keys.is_empty() && !listening {
+            Btn::normal("Choose a key").small().show(ui)
+        } else {
+            ui_kit::keycaps(ui, &keys, listening)
+        }.on_hover_text(tip);
         if r.clicked() {
             self.recording_shortcut = if listening { None } else { Some((action, None)) };
         }
@@ -1645,11 +1664,11 @@ impl App {
                 ui.set_width(width);
                 let p = theme::pal(ui);
                 let t = self.settings.game_titles.clone();
-                ui.add(egui::Label::new(theme::text("Clips get named after what happened in the game, for games that tell Requiem. Clips where nothing happened keep their time.", 13.5, W::Regular).color(p.text2)).wrap());
+                ui.add(egui::Label::new(theme::text("Clips get named after what happened in the game, for games that tell Requiem. Clips where nothing happened keep their time.", theme::T_BODY, W::Regular).color(p.text2)).wrap());
                 ui.add_space(18.0);
-                ui.label(theme::text("Your clips will be called", 13.0, W::Semibold).color(p.text2));
+                ui.label(theme::text("Your clips will be called", theme::T_BODY, W::Semibold).color(p.text2));
                 ui.add_space(6.0);
-                egui::Frame::new().fill(p.raise).corner_radius(8).inner_margin(egui::Margin::symmetric(0, 4)).show(ui, |ui| {
+                let examples = egui::Frame::new().fill(p.raise).corner_radius(ui_kit::CARD_RADIUS).inner_margin(egui::Margin::symmetric(0, 4)).show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     let examples = [
                         ("Counter-Strike 2", t.cs2, "3 kills on Mirage".to_owned()),
@@ -1662,18 +1681,19 @@ impl App {
                             ui.set_min_height(38.0);
                             ui.add_space(16.0);
                             let text = if on && !ex.is_empty() { ex } else { "14.51.07".to_owned() };
-                            let c = if on { p.text } else { p.text3 };
+                            let c = if on { p.text } else { theme::fade(p.text, 0.55) };
                             let room = (ui.available_width() - 150.0).max(60.0);
-                            ui.label(ui_kit::single_line_job(&text, theme::font(13.5, if on { W::Medium } else { W::Regular }), c, room));
+                            ui.label(ui_kit::single_line_job(&text, theme::font(theme::T_BODY, if on { W::Medium } else { W::Regular }), c, room));
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 ui.add_space(16.0);
-                                ui.label(theme::text(game, 12.0, W::Regular).color(p.text3));
+                                ui.label(theme::text(game, theme::T_SMALL, W::Regular).color(if on { p.text2 } else { theme::fade(p.text2, 0.55) }));
                             });
                         });
                     }
                 });
+                ui_kit::group_edge(ui.painter(), examples.response.rect);
                 ui.add_space(22.0);
-                ui.label(theme::text("Games", 13.0, W::Semibold).color(p.text2));
+                ui.label(theme::text("Games", theme::T_BODY, W::Semibold).color(p.text2));
                 ui.add_space(6.0);
                 let tt = &mut self.settings.game_titles;
                 game_card(ui, "Counter-Strike 2", &mut tt.cs2, "Kills, headshots and aces", Some("A small file goes in the game's cfg folder. Restart the game after turning this on."));
@@ -1685,8 +1705,8 @@ impl App {
                     ui.add_space(4.0);
                     ui.horizontal(|ui| {
                         ui.add_space(4.0);
-                        ui.label(theme::text("In osu! names", 12.5, W::Semibold).color(p.text2));
-                        ui.label(theme::text("in the order they're joined", 12.5, W::Regular).color(p.text3));
+                        ui.label(theme::text("In osu! names", theme::T_SMALL, W::Semibold).color(p.text2));
+                        ui.label(theme::text("in the order they're joined", theme::T_SMALL, W::Regular).color(p.text3));
                     });
                     ui.add_space(6.0);
                     ui.scope(|ui| {
@@ -1718,12 +1738,13 @@ fn pane_row(ui: &mut egui::Ui, pane: Pane, chosen: bool, found: Option<bool>, lo
     if on > 0.0 {
         ui.painter().rect_filled(rect, ui_kit::RADIUS, theme::fade(p.sb_sel, on));
     }
-    let rest = theme::mix(theme::mix(p.text2, p.text3, dim), p.text, lit);
+    ui_kit::focus_ring(ui, &resp, ui_kit::RADIUS);
+    let rest = theme::mix(theme::fade(p.text2, 1.0 - 0.45 * dim), p.text, lit);
     let text = theme::mix(theme::mix(rest, p.text, hv), p.text, on);
     let lead = Pos2::new(rect.left() + 8.0 + 11.0, rect.center().y);
     ui.painter().text(lead, Align2::CENTER_CENTER, pane.icon(), FontId::new(17.0, theme::fill_family()), text);
-    let w = if chosen { W::Medium } else { W::Regular };
-    ui.painter().text(Pos2::new(lead.x + 22.0, rect.center().y), Align2::LEFT_CENTER, pane.label(), theme::font(13.5, w), text);
+    let w = if chosen { W::Semibold } else { W::Regular };
+    ui.painter().text(Pos2::new(lead.x + 22.0, rect.center().y), Align2::LEFT_CENTER, pane.label(), theme::font(theme::T_BODY, w), text);
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
     match locked {
         Some(why) => {
@@ -1744,8 +1765,8 @@ fn game_card(ui: &mut egui::Ui, game: &str, on: &mut bool, what: &str, setup: Op
             ui.spacing_mut().item_spacing.x = 12.0;
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 1.0;
-                ui.label(theme::text(game, 14.0, W::Medium).color(if *on { p.text } else { p.text2 }));
-                ui.label(theme::text(what, 12.5, W::Regular).color(p.text3));
+                ui.label(theme::text(game, theme::T_BODY, W::Medium).color(if *on { p.text } else { p.text2 }));
+                ui.label(theme::text(what, theme::T_SMALL, W::Regular).color(p.text3));
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui_kit::switch(ui, on));
         });
@@ -1754,7 +1775,7 @@ fn game_card(ui: &mut egui::Ui, game: &str, on: &mut bool, what: &str, setup: Op
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
                 ui.label(theme::ic(icon::INFO, 13.0).color(p.text3));
-                ui.add(egui::Label::new(theme::text(s, 12.5, W::Regular).color(p.text3)).wrap());
+                ui.add(egui::Label::new(theme::text(s, theme::T_SMALL, W::Regular).color(p.text3)).wrap());
             });
         }
     });
@@ -1823,15 +1844,15 @@ fn osu_parts_editor(ui: &mut egui::Ui, t: &mut crate::settings::GameTitles) {
                 OsuPart::Map if t.osu_artist => "xi - FREEDOM DiVE",
                 OsuPart::Map => "FREEDOM DiVE",
             };
-            let sc = if on { p.text } else { p.text3 };
-            let sg = painter.layout_no_wrap(sample.to_owned(), theme::font(13.0, if on { W::Semibold } else { W::Medium }), sc);
+            let sc = if on { p.text } else { theme::fade(p.text, 0.55) };
+            let sg = painter.layout_no_wrap(sample.to_owned(), theme::font(theme::T_BODY, if on { W::Semibold } else { W::Medium }), sc);
             let sx = rect.left() + 34.0;
             let sw = sg.size().x;
             painter.galley(egui::pos2(sx, rect.center().y - sg.size().y / 2.0), sg, sc);
             if !on {
                 painter.hline(sx..=sx + sw, rect.center().y, egui::Stroke::new(1.0, p.line2));
             }
-            painter.text(egui::pos2(sx + 150.0, rect.center().y), egui::Align2::LEFT_CENTER, part.label(), theme::font(12.5, W::Regular), p.text3);
+            painter.text(egui::pos2(sx + 150.0, rect.center().y), egui::Align2::LEFT_CENTER, part.label(), theme::font(theme::T_SMALL, W::Regular), if on { p.text2 } else { theme::fade(p.text2, 0.55) });
             // Its switch, "With the artist" for the map, and ↑ ↓ on hover.
             let mut cui = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(egui::vec2(8.0, 0.0))).layout(egui::Layout::right_to_left(egui::Align::Center)));
             cui.spacing_mut().item_spacing.x = 4.0;
@@ -1888,6 +1909,51 @@ fn osu_parts_editor(ui: &mut egui::Ui, t: &mut crate::settings::GameTitles) {
 /// Resolution's tip.
 const RESOLUTION_TIP: &str = "Lower makes smaller files that are quicker to share. Native keeps every pixel of your display. 1080p is 1920×1080 widescreen and 1080×1920 upright. A custom size records at exactly the width and height you give it, whatever your display is.";
 
+/// Secondary groups need their pane's name when shown in search.
+fn result_heading(group: &str) -> &str {
+    match group {
+        "Saved sound" => "Clipping / Saved sound",
+        "Voice" => "Clipping / Voice",
+        "Motion" => "Video / Motion",
+        "File" => "Video / File",
+        "Capture" => "Video / Capture",
+        "Screenshots" => "Clips / Screenshots",
+        "About" => "App / About",
+        _ => group,
+    }
+}
+
+fn middle_elided_path(ui: &egui::Ui, mut path: String, font: &FontId, room: f32) -> String {
+    ui.fonts_mut(|fonts| {
+        let width: f32 = path.chars().map(|c| fonts.glyph_width(font, c)).sum();
+        if width <= room {
+            return;
+        }
+        let budget = (room - fonts.glyph_width(font, '…') - 2.0).max(0.0);
+        let mut left = 0;
+        let mut used = 0.0;
+        for (i, c) in path.char_indices() {
+            let w = fonts.glyph_width(font, c);
+            if used + w > budget * 0.4 {
+                break;
+            }
+            used += w;
+            left = i + c.len_utf8();
+        }
+        let mut right = path.len();
+        for (i, c) in path.char_indices().rev() {
+            let w = fonts.glyph_width(font, c);
+            if i < left || used + w > budget {
+                break;
+            }
+            used += w;
+            right = i;
+        }
+        path.replace_range(left..right, "…");
+    });
+    path
+}
+
 /// A custom size's shape, as a ratio when it's a readable one ("16:9",
 /// "64:27"), else to two places ("1.78:1").
 fn ratio_label(w: u32, h: u32) -> String {
@@ -1921,7 +1987,8 @@ const QUALITY_WORDS: &[&str] = &["quality", "bitrate", "mbps"];
 /// What finds Frame blending in the search.
 const BLEND_WORDS: &[&str] = &["frame blending", "motion blur"];
 /// What finds where to stream, and what each place is sent, in the search.
-const STREAM_WORDS: &[&str] = &["streaming", "go live", "live", "twitch", "youtube", "kick", "stream key", "rtmp", "rtmps", "server", "multistream", "restream", "broadcast", "stream quality", "stream resolution", "stream frame rate", "stream bitrate", "kbps"];
+const STREAM_WORDS: &[&str] = &["streaming", "go live", "live", "twitch", "youtube", "kick", "stream key", "rtmp", "rtmps", "server", "multistream", "restream", "broadcast"];
+const STREAM_QUALITY_WORDS: &[&str] = &["stream quality", "stream resolution", "stream frame rate", "stream bitrate", "kbps"];
 /// What finds Encoder in the search.
 const ENCODER_WORDS: &[&str] = &["encoder", "hardware", "software", "gpu"];
 /// What finds File format in the search.
@@ -2211,11 +2278,11 @@ mod search_tests {
     #[test]
     fn searching_finds_the_aspect_ratio() {
         for q in ["aspect", "4:3", "stretched", "stretch res", "black bars"] {
-            let f = Filter { q: q.to_owned() };
+            let f = Filter { q: q.to_owned(), stream_destinations: false };
             assert!(f.shows(SHAPE_WORDS) && group_matches("Video", &f), "{q}");
         }
         // Nothing of Video's finds it.
-        let f = Filter { q: "discord".to_owned() };
+        let f = Filter { q: "discord".to_owned(), stream_destinations: false };
         assert!(!Pane::Video.groups().iter().any(|g| group_matches(g, &f)));
     }
 
@@ -2223,7 +2290,7 @@ mod search_tests {
     #[test]
     fn video_rows_are_found_in_their_groups() {
         let found = |q: &str| -> Vec<&str> {
-            let f = Filter { q: q.to_owned() };
+            let f = Filter { q: q.to_owned(), stream_destinations: false };
             Pane::Video.groups().iter().copied().filter(|g| group_matches(g, &f)).collect()
         };
         assert_eq!(found("resolution"), ["Video"]);
@@ -2239,6 +2306,17 @@ mod search_tests {
         if SCREEN_CAPTURE {
             assert_eq!(found("yellow border"), ["Capture"]);
         }
+    }
+
+    #[test]
+    fn stream_quality_needs_a_destination() {
+        let mut f = Filter { q: "stream quality".to_owned(), stream_destinations: false };
+        assert!(!group_matches("Streaming", &f));
+        f.stream_destinations = true;
+        assert_eq!(group_matches("Streaming", &f), capture::STREAMING);
+        f.stream_destinations = false;
+        f.q = "stream key".to_owned();
+        assert_eq!(group_matches("Streaming", &f), capture::STREAMING);
     }
 
     #[test]
@@ -2283,7 +2361,7 @@ mod search_tests {
         unique.dedup();
         assert_eq!(unique.len(), groups.len());
         let on = |q: &str| -> Vec<&str> {
-            let f = Filter { q: q.to_owned() };
+            let f = Filter { q: q.to_owned(), stream_destinations: false };
             Pane::ALL.into_iter().filter(|p| p.groups().iter().any(|g| group_matches(g, &f))).map(Pane::label).collect()
         };
         // Without an app of ours at Discord there's no row to find.

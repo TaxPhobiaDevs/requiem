@@ -229,10 +229,10 @@ impl App {
             |_, ui| {
                 back |= ui_kit::Btn::icon(ui_kit::Kind::Ghost, egui_phosphor::regular::CARET_LEFT).tip("Back to Settings  (Esc)").show(ui).clicked();
                 let p = crate::theme::pal(ui);
-                ui.label(crate::theme::text("Voice samples", 20.0, crate::theme::W::Semibold).color(p.text));
+                ui.label(crate::theme::text("Voice samples", crate::theme::T_PAGE, crate::theme::W::Semibold).color(p.text));
                 if total > 0 {
                     ui.add_space(4.0);
-                    ui.label(crate::theme::text(format!("{answered} of {total} answered"), 13.5, crate::theme::W::Regular).color(p.text3));
+                    ui.label(crate::theme::text(format!("{answered} of {total} answered"), crate::theme::T_BODY, crate::theme::W::Regular).color(p.text3));
                 }
             },
         );
@@ -252,7 +252,7 @@ impl App {
                 ui_kit::card(ui, "voice_main", |ui| {
                     let p = crate::theme::pal(ui);
                     ui.add_space(8.0);
-                    ui.label(crate::theme::text("No samples yet", 15.0, crate::theme::W::Semibold).color(p.text));
+                    ui.label(crate::theme::text("No samples yet", crate::theme::T_TITLE, crate::theme::W::Semibold).color(p.text));
                     ui.add_space(4.0);
                     let text = if collecting {
                         "They appear while clipping, when the voice command saves a clip or nearly does."
@@ -271,7 +271,7 @@ impl App {
                 ui_kit::card(ui, "voice_main", |ui| {
                     let p = crate::theme::pal(ui);
                     ui.add_space(8.0);
-                    ui.label(crate::theme::text("All caught up", 15.0, crate::theme::W::Semibold).color(p.text));
+                    ui.label(crate::theme::text("All caught up", crate::theme::T_TITLE, crate::theme::W::Semibold).color(p.text));
                     ui.add_space(4.0);
                     ui_kit::hint(ui, "Every sample has an answer. Pick one below to change it, or export them to help improve the detector.");
                     ui.add_space(8.0);
@@ -329,9 +329,11 @@ impl App {
                 let rot = |v: egui::Vec2| vec2(v.x * a.cos() - v.y * a.sin(), v.x * a.sin() + v.y * a.cos());
                 let c = r.center();
                 ui.painter().add(egui::Shape::line(vec![c + rot(vec2(-4.0, -2.0)), c + rot(vec2(0.0, 2.0)), c + rot(vec2(4.0, -2.0))], Stroke::new(1.6, p.text3)));
-                ui.label(crate::theme::text(format!("All samples ({total})"), 13.0, crate::theme::W::Semibold).color(p.text2));
+                ui.label(crate::theme::text(format!("All samples ({total})"), crate::theme::T_BODY, crate::theme::W::Semibold).color(p.text2));
             });
-            if ui.interact(head.response.rect, open_id.with("click"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            let toggle = ui.interact(head.response.rect, open_id.with("click"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+            ui_kit::focus_ring(ui, &toggle, ui_kit::RADIUS);
+            if toggle.clicked() {
                 ui.data_mut(|d| d.insert_temp(open_id, !open));
             }
             let shown = crate::theme::toggle(ui.ctx(), open_id.with("shown"), open, crate::theme::NORMAL);
@@ -339,7 +341,7 @@ impl App {
                 ui.add_space(6.0);
                 ui.scope(|ui| {
                     ui.multiply_opacity(shown);
-                    egui::Frame::new().fill(p.raise).corner_radius(8).inner_margin(egui::Margin::same(5)).show(ui, |ui| {
+                    let card = egui::Frame::new().fill(p.raise).corner_radius(ui_kit::CARD_RADIUS).inner_margin(egui::Margin::same(5)).show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         ui.spacing_mut().item_spacing.y = 1.0;
                         for s in &r.list {
@@ -351,6 +353,7 @@ impl App {
                             } else if hv > 0.0 {
                                 ui.painter().rect_filled(rect, 5, crate::theme::fade(p.sel, hv));
                             }
+                            ui_kit::focus_ring(ui, &resp, 5);
                             let center = pos2(rect.left() + 14.0, rect.center().y);
                             match s.meta.label {
                                 Label::Trigger => ui.painter().circle_filled(center, 4.0, p.text),
@@ -362,13 +365,14 @@ impl App {
                                 Label::Trigger => "Should save a clip",
                                 Label::Ignore => "Shouldn't save a clip",
                             };
-                            ui.painter().text(pos2(rect.left() + 28.0, rect.center().y), egui::Align2::LEFT_CENTER, format!("{}  ·  {}", when(s), s.meta.kind.describe()), crate::theme::font(13.0, crate::theme::W::Regular), p.text);
-                            ui.painter().text(pos2(rect.right() - 10.0, rect.center().y), egui::Align2::RIGHT_CENTER, answer, crate::theme::font(12.5, crate::theme::W::Regular), p.text3);
+                            ui.painter().text(pos2(rect.left() + 28.0, rect.center().y), egui::Align2::LEFT_CENTER, format!("{}  ·  {}", when(s), s.meta.kind.describe()), crate::theme::font(crate::theme::T_BODY, crate::theme::W::Regular), p.text);
+                            ui.painter().text(pos2(rect.right() - 10.0, rect.center().y), egui::Align2::RIGHT_CENTER, answer, crate::theme::font(crate::theme::T_SMALL, crate::theme::W::Regular), if selected { p.text2 } else { p.text3 });
                             if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                                 pick = Some(s.meta.id.clone());
                             }
                         }
                     });
+                    ui_kit::group_edge(ui.painter(), card.response.rect);
                 });
             }
             if let Some(id) = pick {
@@ -395,9 +399,9 @@ impl App {
         let ctx = ui.ctx().clone();
         let p = crate::theme::pal(ui);
         ui.horizontal(|ui| {
-            ui.label(crate::theme::text(s.meta.kind.describe(), 15.0, crate::theme::W::Semibold).color(p.text));
+            ui.label(crate::theme::text(s.meta.kind.describe(), crate::theme::T_TITLE, crate::theme::W::Semibold).color(p.text));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(crate::theme::text(when(s), 12.5, crate::theme::W::Regular).color(p.text3));
+                ui.label(crate::theme::text(when(s), crate::theme::T_SMALL, crate::theme::W::Regular).color(p.text3));
             });
         });
         if s.meta.kind != Kind::ByHand {
@@ -427,7 +431,7 @@ impl App {
             }
             ui.add_space(6.0);
             ui.horizontal(|ui| {
-                ui.add(egui::Label::new(crate::theme::text(format!("Highlighted {:.1} s of {:.1} s. Drag its ends to choose what to judge, or drag over the sound to scrub.", r.trim.1 - r.trim.0, s.secs), 12.5, crate::theme::W::Regular).color(p.text3)).wrap());
+                ui.add(egui::Label::new(crate::theme::text(format!("Highlighted {:.1} s of {:.1} s. Drag its ends to choose what to judge, or drag over the sound to scrub.", r.trim.1 - r.trim.0, s.secs), crate::theme::T_SMALL, crate::theme::W::Regular).color(p.text3)).wrap());
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui_kit::Btn::ghost("Select all").small().show(ui).clicked() {
                         r.trim = (0.0, s.secs);
@@ -445,7 +449,7 @@ impl App {
         }
 
         ui.add_space(20.0);
-        ui.label(crate::theme::text("Should this save a clip?", 15.0, crate::theme::W::Semibold).color(p.text));
+        ui.label(crate::theme::text("Should this save a clip?", crate::theme::T_TITLE, crate::theme::W::Semibold).color(p.text));
         ui.add_space(10.0);
         let gap = 8.0;
         let w = (ui.available_width() - gap) / 2.0;
@@ -474,7 +478,7 @@ impl App {
                 let w = ui_kit::key_hint_width(ui, &[key.to_owned()], 11.0);
                 let (r, _) = ui.allocate_exact_size(vec2(w, 20.0), Sense::hover());
                 ui_kit::key_hint(ui.painter(), r.left_center(), &[key.to_owned()], 11.0, p.text2);
-                ui.label(crate::theme::text(what, 12.0, crate::theme::W::Regular).color(p.text3));
+                ui.label(crate::theme::text(what, crate::theme::T_SMALL, crate::theme::W::Regular).color(p.text3));
                 ui.add_space(8.0);
             }
         });
