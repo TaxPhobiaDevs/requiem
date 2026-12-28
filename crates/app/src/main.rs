@@ -711,7 +711,7 @@ struct App {
     /// they're weighed), to send it changes live.
     capturing_blend: Option<(u32, capture::BlendShape)>,
     /// Shown instead of a game or app while you're tabbed out.
-    pub(crate) away_screen: std::sync::Arc<capture::StillImage>,
+    pub(crate) away_screen: std::sync::LazyLock<std::sync::Arc<capture::StillImage>>,
     /// Where the first webcam sits (where only one is drawn:
     /// `capture::layers::MANY`), shared with a running capture so dragging
     /// it takes effect at once. Mirrors the settings every frame.
@@ -1047,11 +1047,13 @@ impl App {
             started_sources: Vec::new(),
             capturing_replay: None,
             capturing_blend: None,
-            away_screen: if services && !perf_without("away") {
-                away::screen()
-            } else {
-                std::sync::Arc::new(capture::StillImage { width: 1, height: 1, bgra: vec![0, 0, 0, 255] })
-            },
+            away_screen: std::sync::LazyLock::new(|| {
+                if perf_without("services") || perf_without("away") {
+                    std::sync::Arc::new(capture::StillImage { width: 1, height: 1, bgra: vec![0, 0, 0, 255] })
+                } else {
+                    away::screen()
+                }
+            }),
             webcam_placement: std::sync::Arc::new(std::sync::Mutex::new(capture::webcam::Placement::default_for(16.0 / 9.0, 16.0 / 9.0))),
             capture_layers: capture::layers::main_only(),
             screen_placement,
