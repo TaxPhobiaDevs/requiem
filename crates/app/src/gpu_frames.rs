@@ -58,6 +58,11 @@ pub use upload::{Uploads, can_upload};
 
 static RENDER: OnceLock<RenderState> = OnceLock::new();
 
+pub(crate) fn allocation_bytes() -> Option<(u64, u64)> {
+    let report = RENDER.get()?.device.generate_allocator_report()?;
+    Some((report.total_allocated_bytes, report.total_reserved_bytes))
+}
+
 #[cfg(windows)]
 mod present_warmup;
 #[cfg(windows)]

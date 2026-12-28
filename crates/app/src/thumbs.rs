@@ -56,6 +56,7 @@ pub struct Thumbs {
     durations: HashMap<u64, Option<Duration>>,
     /// Goes up when a clip's length becomes known: sorting by length sorts again.
     lengths_version: u64,
+    last_memory_report: Option<Instant>,
     /// Every tiny picture made so far (a few KB each), kept when the big one
     /// is let go: the library panel's glass blurs them, also for clips
     /// scrolled away.
@@ -90,7 +91,7 @@ impl Thumbs {
                 }
             });
         }
-        Self { ctx: app_ctx, ready: HashMap::new(), pending: HashSet::new(), job_tx, done_rx, durations: HashMap::new(), lengths_version: 0, smalls: HashMap::new() }
+        Self { ctx: app_ctx, ready: HashMap::new(), pending: HashSet::new(), job_tx, done_rx, durations: HashMap::new(), lengths_version: 0, last_memory_report: None, smalls: HashMap::new() }
     }
 
     pub fn ctx(&self) -> egui::Context {
@@ -133,6 +134,20 @@ impl Thumbs {
 
     /// Drop old pixels and textures after all cards and dialogs have drawn.
     pub fn finish_frame(&mut self, frame: u64) {
+        if log::log_enabled!(target: "requiem::perf::memory", log::Level::Debug)
+            && self.last_memory_report.is_none_or(|t| t.elapsed() >= Duration::from_secs(2))
+        {
+            self.last_memory_report = Some(Instant::now());
+            let staged = self.ready.values().filter_map(|ready| ready.image.as_ref()).map(|image| image.pixels.len() * 4).sum::<usize>();
+            let small = self.smalls.values().map(|tiny| tiny.2.len()).sum::<usize>();
+            let textures = self.ctx.tex_manager();
+            let thumbnail_bytes = textures.read().allocated().filter(|(_, t)| t.name.starts_with("thumb-")).map(|(_, t)| t.bytes_used()).sum::<usize>();
+            log::debug!(
+                target: "requiem::perf::memory",
+                "thumbnail queues {} keys, staged {staged} B, tiny images {small} B, egui thumbnail textures {thumbnail_bytes} B, wgpu live and reserved bytes {:?}",
+                self.pending.len(), crate::gpu_frames::allocation_bytes()
+            );
+        }
         let excess = self.ready.len().saturating_sub(KEEP);
         if excess == 0 {
             return;
