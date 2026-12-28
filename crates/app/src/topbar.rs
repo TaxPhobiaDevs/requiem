@@ -598,7 +598,7 @@ impl App {
                 chosen = Some(this);
                 // Said here too: the keyboard doesn't show the tip.
                 if !seen {
-                    self.toast_icon(icon::INFO, "Clips go under this game, but its window can't be captured. The picture comes from Sources");
+                    self.toast_icon(icon::INFO, "Its window can't be captured, so the picture is from Sources");
                 }
             }
         }
