@@ -354,6 +354,19 @@ impl Editor {
         }
     }
 
+    /// Ask "Discard changes?", as Back does. False when there are none to
+    /// lose, and nothing is asked.
+    pub fn ask_to_leave(&mut self) -> bool {
+        let State::Ready(r) = &mut self.state else { return false };
+        r.confirm_discard = r.unsaved();
+        r.confirm_discard
+    }
+
+    /// Whether "Discard changes?" is waiting for an answer.
+    pub fn is_asking_to_leave(&self) -> bool {
+        matches!(&self.state, State::Ready(r) if r.confirm_discard)
+    }
+
     /// The clip as named in the library.
     pub fn clip(&self) -> &Path {
         &self.target.clip

@@ -786,6 +786,10 @@ struct App {
     /// The editor was opened from the player on this clip: closing it goes
     /// back there, not to the library (so cleaning up clips flows on).
     edit_return: Option<PathBuf>,
+    /// Where the editor is being left for, while it asks about its changes.
+    leaving: Option<nav::Exit>,
+    /// Restart into the update once no edit is being saved any more.
+    restart_after_saves: bool,
     /// The tray icon, where there is one: closing the window hides it there.
     tray: Option<tray::Tray>,
     /// The window's hidden in the tray, until it's shown again.
@@ -1073,6 +1077,8 @@ impl App {
             close_dialog: false,
             setup_open,
             edit_return: None,
+            leaving: None,
+            restart_after_saves: false,
             nav: nav::History::default(),
             web_images: Default::default(),
             updater,
@@ -2406,11 +2412,9 @@ impl App {
     /// Shown while frames are being skipped, as a frame rate counter would
     /// say it: how many of the last whole second's ("Skipping 30 of 60
     /// fps"), what that does to the clip, and what the settings are; a click
-    /// opens Settings. `compact`: a narrow window, a sign and the count. Laid out
-    /// right to left, before the recorder.
-    pub(crate) fn skipped_warning(&mut self, ui: &mut egui::Ui, compact: bool) {
-        let Some(s) = self.health.and_then(|h| h.last_second).filter(|s| s.skipped > 0) else { return };
-        let warn = theme::pal(ui).warn;
+    /// opens Settings. `compact`: a narrow window, a sign and the count.
+    pub(crate) fn skipped_warning(&self, p: &theme::Pal, compact: bool) -> Option<topbar::Note> {
+        let s = self.health.and_then(|h| h.last_second).filter(|s| s.skipped > 0)?;
         let r = &self.settings;
         // Caught up after a stall, more than a second's frames go at once.
         let lost = s.skipped.min(r.fps);
@@ -2431,12 +2435,7 @@ impl App {
             if blending { ", and so does turning off frame blending" } else { "" },
         );
         let shown = if compact { format!("{} {lost}", egui_phosphor::regular::WARNING) } else { format!("{}  {text}", egui_phosphor::regular::WARNING) };
-        let label = egui::Label::new(theme::text(shown, 13.0, theme::W::Semibold).color(warn)).sense(egui::Sense::click());
-        ui.add_space(6.0);
-        let response = ui.add(label).on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand);
-        if response.clicked() {
-            self.open_settings(settings_ui::Pane::Video);
-        }
+        Some(topbar::Note { id: "skipped", text: shown, color: p.warn, tip, opens: Some(settings_ui::Pane::Video) })
     }
 
     /// Frame blending, while the capture blends, as a frame rate counter
@@ -2447,11 +2446,10 @@ impl App {
     /// the screen showed in it. A warning instead while pictures miss their
     /// frame (blending fell behind: those frames reused the picture before),
     /// which a click takes to Settings. `compact`: a narrow window, only the
-    /// warning, as a count. Laid out right to left, before the recorder.
-    pub(crate) fn blend_status(&mut self, ui: &mut egui::Ui, compact: bool) {
+    /// warning, as a count.
+    pub(crate) fn blend_status(&self, p: &theme::Pal, compact: bool) -> Option<topbar::Note> {
         // A whole second has to go by to say.
-        let Some((b, s)) = self.health.and_then(|h| h.blend).and_then(|b| b.last_second.map(|s| (b, s))) else { return };
-        let p = theme::pal(ui);
+        let (b, s) = self.health.and_then(|h| h.blend).and_then(|b| b.last_second.map(|s| (b, s)))?;
         let fps = b.rate / b.looks.max(1);
         let missed = s.missed.min(b.rate);
         // Each Display and Window source is blended on its own too
@@ -2479,16 +2477,10 @@ impl App {
                 b.looks, b.rate,
             );
             let shown = if compact { format!("{} {missed}", egui_phosphor::regular::WARNING) } else { format!("{}  {text}", egui_phosphor::regular::WARNING) };
-            let label = egui::Label::new(theme::text(shown, 13.0, theme::W::Semibold).color(p.warn)).sense(egui::Sense::click());
-            ui.add_space(6.0);
-            let response = ui.add(label).on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand);
-            if response.clicked() {
-                self.open_settings(settings_ui::Pane::Video);
-            }
-            return;
+            return Some(topbar::Note { id: "blending", text: shown, color: p.warn, tip, opens: Some(settings_ui::Pane::Video) });
         }
         if compact {
-            return;
+            return None;
         }
         let (text, blended) = if s.blended < b.rate {
             (format!("Blending {} of {} fps", s.blended, b.rate), format!("{} of {}, as skipped frames take their looks with them", s.blended, b.rate))
@@ -2518,8 +2510,7 @@ impl App {
         if !capture::BLEND_EVERY_SOURCE && self.layers_for_capture().iter().any(|l| l.source.frame_blended() && l.shown()) {
             tip.push_str("\n\nDisplay and Window sources aren't blended on this system yet: each frame shows their newest picture.");
         }
-        ui.add_space(6.0);
-        ui.add(egui::Label::new(theme::text(text, 13.0, theme::W::Medium).color(p.text3)).sense(egui::Sense::hover())).on_hover_text(tip);
+        Some(topbar::Note { id: "blending", text, color: p.text3, tip, opens: None })
     }
 
     /// A game that runs as administrator kept every shortcut from Requiem
@@ -2589,19 +2580,15 @@ impl App {
     /// "Update ready", once a new version is downloaded: what it brings
     /// (What's new), and a way to restart into it. It installs on quit
     /// anyway, so restarting is only for the impatient, and never cuts a
-    /// recording short. Laid out right to left, before the recorder.
-    /// `compact`: a narrow window, just its arrow.
-    pub(crate) fn update_button(&mut self, ui: &mut egui::Ui, compact: bool) {
+    /// recording short. `compact`: a narrow window, just its arrow.
+    pub(crate) fn update_button(&self, compact: bool) -> Option<ui_kit::Btn<'static>> {
         let update::Status::Ready(version) = self.updater.status() else {
-            return;
+            return None;
         };
-        ui.add_space(4.0);
         let tip = format!("Requiem {version} is ready: see what's new, and restart into it now, or it installs when you quit.");
         let arrow = egui_phosphor::regular::ARROW_CIRCLE_UP;
         let button = if compact { ui_kit::Btn::icon(ui_kit::Kind::Ghost, arrow) } else { ui_kit::Btn::ghost("Update ready").with_icon(arrow) };
-        if button.tip(tip).show(ui).clicked() {
-            self.open_whats_new(ui.ctx());
-        }
+        Some(button.tip(tip))
     }
 
     /// Whether [`App::permission_banner`] has something to say.
@@ -2805,7 +2792,12 @@ impl App {
             (self.settings.player_volume, self.settings.player_muted) = (volume, muted);
         }
         match outcome {
-            editor::EditorOutcome::Stay => {}
+            // Kept editing: no longer on the way anywhere.
+            editor::EditorOutcome::Stay => {
+                if !ed.is_asking_to_leave() {
+                    self.leaving = None;
+                }
+            }
             editor::EditorOutcome::Keys => self.show_keys = Some(shell::Keys::Editor),
             editor::EditorOutcome::Close => self.close_editor(true),
             editor::EditorOutcome::Reverted(target) => {
@@ -2844,10 +2836,18 @@ impl App {
         }
     }
 
-    /// Close the editor. Opened from the player: back to it, which takes over
-    /// what the editor had (`hand_on`; not when the clip's files are about to
-    /// change).
+    /// Close the editor, and go where it was left for (`leave_for`). Opened
+    /// from the player: back to it, which takes over what the editor had
+    /// (`hand_on`; not when the clip's files are about to change).
     fn close_editor(&mut self, hand_on: bool) {
+        if let Some(exit) = self.leaving.take() {
+            self.editor = None; // stops its audio and decoders
+            self.edit_return = None;
+            self.page = Page::Clips;
+            self.refresh_clips();
+            self.take_exit(exit);
+            return;
+        }
         let Some(ed) = self.editor.take() else {
             self.page = Page::Clips;
             return;
@@ -3028,6 +3028,7 @@ impl App {
                 }
                 Err(e) => {
                     self.toast_error(format!("Couldn't save the edit: {e}"));
+                    self.restart_after_saves = false;
                     // The player waiting for it shows the clip as it was.
                     if self.viewer.as_ref().is_some_and(|v| v.is_saving() && v.clip() == job.source) {
                         let resume = self.viewer.as_ref().and_then(|v| v.resume());
@@ -3036,6 +3037,11 @@ impl App {
                 }
             }
             self.refresh_clips();
+        }
+        // A recording or stream started meanwhile isn't cut short: the update
+        // goes in on quit.
+        if self.renders.is_empty() && std::mem::take(&mut self.restart_after_saves) && !self.rec_state.recording && !self.rec_state.streaming {
+            self.take_exit(nav::Exit::Restart);
         }
     }
 }

@@ -211,6 +211,15 @@ pub(super) struct Selection {
     pub windows: HashMap<String, u32>,
     pub pick: Pick,
     pub active: Option<OpenGame>,
+    aim: Option<Aim>,
+}
+
+/// The window the picked game is captured by.
+struct Aim {
+    id: String,
+    pid: u32,
+    /// Polls since it was last there.
+    gone: u32,
 }
 
 impl Selection {
@@ -229,6 +238,30 @@ impl Selection {
             // A user-listed app's display name can come from its window title.
             log::info!("active game: {} ({why})", active.map_or("Desktop", |g| g.id.as_str()));
             self.active = active.cloned();
+        }
+        self.take_aim();
+    }
+
+    /// Follow the picked game's window. One that's gone is waited for a
+    /// moment: a game that makes a new one would put the desktop in the clip.
+    fn take_aim(&mut self) {
+        let Pick::Game(id) = &self.pick else {
+            self.aim = None;
+            return;
+        };
+        self.aim = match (self.windows.get(id), self.aim.take()) {
+            (Some(&pid), _) => Some(Aim { id: id.clone(), pid, gone: 0 }),
+            (None, Some(aim)) if aim.id == *id && aim.gone < WINDOW_GONE => Some(Aim { gone: aim.gone + 1, ..aim }),
+            _ => None,
+        };
+    }
+
+    /// See `Tracker::video_pick`.
+    pub fn video_pick(&self) -> Pick {
+        match (&self.pick, &self.aim) {
+            (Pick::Game(id), Some(aim)) => Pick::Game(running::instance(aim.pid, id)),
+            (Pick::Game(_), None) => Pick::Auto,
+            (pick, _) => pick.clone(),
         }
     }
 }
@@ -338,5 +371,26 @@ mod tests {
         s.select(s.pick.clone(), "foreground");
         assert_eq!(s.pick, Pick::Auto);
         assert_eq!(s.active.as_ref(), s.open.first());
+    }
+
+    #[test]
+    fn pick_without_window() {
+        let picked = Pick::Game("1".into());
+        let mut s = Selection { open: vec![game(1, true, false, false, 0).open], ..Default::default() };
+        s.select(picked.clone(), "");
+        assert_eq!((&s.pick, s.active.as_ref()), (&picked, s.open.first()), "clips go under it");
+        assert_eq!(s.video_pick(), Pick::Auto, "with Sources' picture");
+        s.windows.insert("1".into(), 7);
+        s.select(picked.clone(), "");
+        let aimed = Pick::Game(running::instance(7, "1"));
+        assert_eq!(s.video_pick(), aimed);
+        // A new window on its way, then none.
+        s.windows.clear();
+        for _ in 0..WINDOW_GONE {
+            s.select(picked.clone(), "");
+            assert_eq!(s.video_pick(), aimed);
+        }
+        s.select(picked, "");
+        assert_eq!(s.video_pick(), Pick::Auto);
     }
 }

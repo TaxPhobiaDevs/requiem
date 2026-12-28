@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, vec2};
 
+use crate::nav::{Exit, Place};
 use crate::theme::{self, W, icon};
 use crate::ui_kit::{self, Btn, Kind};
 use crate::ui_kit::Dismissed as _;
@@ -471,7 +472,7 @@ impl App {
             match a {
                 ToastAction::Show(clip) => {
                     let _ = frame;
-                    self.open_viewer(clip);
+                    self.leave_for(Exit::To(Place::View(clip)));
                 }
                 ToastAction::Undelete(binned) => self.undelete(binned),
                 ToastAction::UndoSources => self.undo_arrangement(),

@@ -145,16 +145,11 @@ impl Tracker {
         self.state.lock().unwrap().selection.windows.contains_key(id)
     }
 
-    /// Aim manual capture at the process that owns the game's window.
+    /// What the pick makes of the picture: a game by the process that owns
+    /// its window, or Auto (what Sources says) for one without a window to
+    /// capture, whose picture would be empty.
     pub fn video_pick(&self) -> Pick {
-        let s = self.state.lock().unwrap();
-        let selection = &s.selection;
-        if let Pick::Game(id) = &selection.pick
-            && let Some(&pid) = selection.windows.get(id)
-        {
-            return Pick::Game(capture::running::instance(pid, id));
-        }
-        selection.pick.clone()
+        self.state.lock().unwrap().selection.video_pick()
     }
 
     pub fn set_pick(&self, pick: Pick) {

@@ -3298,7 +3298,7 @@ mod tests {
                             }
                             None => assert!(s.layers.right() == page.right() && w < 760.0, "{what}"),
                         }
-                        assert!(s.layers.height() >= UNDER_LEAST && s.preview.height() >= PREVIEW_LEAST.min(h - 56.0 - UNDER_LEAST), "{what}");
+                        assert!(s.layers.height() >= UNDER_LEAST && s.preview.height() >= PREVIEW_LEAST.min(h - s.head.height() - UNDER_LEAST), "{what}");
                     }
                 }
             }
@@ -3313,7 +3313,8 @@ mod tests {
         let of = |under: f32| Sections::of(page, &SourcesLayout::default(), under, true);
         assert_eq!(of(200.0).scenes.unwrap().width(), crate::library_view::PANEL_W);
         assert_eq!(of(200.0).layers.height(), 200.0);
-        assert_eq!(of(900.0).layers.height(), (644.0 * UNDER_SHARE).round(), "a long list scrolls");
+        // 700 less the heading's 48.
+        assert_eq!(of(900.0).layers.height(), (652.0 * UNDER_SHARE).round(), "a long list scrolls");
         // Dragged, it's as tall as asked for.
         let dragged = Sections::of(page, &SourcesLayout { under: Some(400.0), ..Default::default() }, 400.0, false);
         assert_eq!(dragged.layers.height(), 400.0);

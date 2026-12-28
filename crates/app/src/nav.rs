@@ -3,21 +3,30 @@
 //! Settings pane.
 //!
 //! The editor is no place: it may hold unsaved edits, so the buttons do nothing
-//! there, and going back never lands in it.
+//! there, and going back never lands in it. What else leads out of it (the top
+//! bar, a toast) goes through [`App::leave_for`], which asks about them first.
 
 use std::path::PathBuf;
 
-use crate::{App, Page, library};
+use crate::{App, Page, editor, library};
 
 /// How many places back are kept.
 const DEPTH: usize = 50;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Place {
+pub(crate) enum Place {
     Clips(library::Filter),
     View(PathBuf),
     Sources,
     Settings(crate::settings_ui::Pane),
+}
+
+/// Where [`App::leave_for`] goes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Exit {
+    To(Place),
+    /// Restart into the update that's ready.
+    Restart,
 }
 
 #[derive(Default)]
@@ -88,6 +97,39 @@ impl App {
         }
     }
 
+    /// Go to `exit` from any page. The editor closes first; with unsaved
+    /// changes it asks, as its own Back does, and goes there once they're
+    /// saved or discarded (`close_editor`), or stays.
+    pub(crate) fn leave_for(&mut self, exit: Exit) {
+        if self.page != Page::Edit {
+            self.take_exit(exit);
+            return;
+        }
+        self.leaving = Some(exit);
+        if !self.editor.as_mut().is_some_and(editor::Editor::ask_to_leave) {
+            self.close_editor(false);
+        }
+    }
+
+    /// Go to `exit`, with nothing left to ask.
+    pub(crate) fn take_exit(&mut self, exit: Exit) {
+        match exit {
+            Exit::To(place) => self.go(place),
+            // Quitting would cut off an edit that's still being saved.
+            Exit::Restart if !self.renders.is_empty() => {
+                self.restart_after_saves = true;
+                self.toast("Restarting once your edit is saved");
+            }
+            Exit::Restart => {
+                if self.updater.install_on_exit(true) {
+                    // Really quit (not to the tray): the update goes in, then it starts again.
+                    let ctx = self.ctx();
+                    self.quit(&ctx);
+                }
+            }
+        }
+    }
+
     fn go(&mut self, place: Place) {
         // Back in the library from the player: bring the clip just watched into view.
         if let Some(v) = &self.viewer
@@ -105,7 +147,7 @@ impl App {
             }
             Place::View(p) => self.open_viewer(p),
             Place::Sources => self.page = Page::Sources,
-            Place::Settings(pane) => self.open_settings(pane),
+            Place::Settings(pane) => self.show_settings(pane),
         }
     }
 }

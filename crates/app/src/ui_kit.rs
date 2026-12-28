@@ -2009,42 +2009,6 @@ impl List<'_> {
         row.show(self.ui, control)
     }
 
-    /// A row that opens and closes the settings under it ([`List::well`],
-    /// next): its note says what they come to, so its height is the same
-    /// whatever that is. A click anywhere on it turns `open` round.
-    /// `beside` goes next to the ∨ at its end.
-    pub fn fold<R>(&mut self, id: impl std::hash::Hash + std::fmt::Debug, row: Row, open: &mut bool, beside: impl FnOnce(&mut egui::Ui) -> R) -> R {
-        // The ∨'s middle, from the row's edge: over those of the menus in
-        // the well.
-        const CARET: f32 = WELL_GAP + WELL_ROW_PAD + 15.0;
-        if self.rows > 0 {
-            divider(self.ui, ROW_LINE_INSET);
-        }
-        self.rows += 1;
-        let id = egui::Id::new(id);
-        let turn = theme::toggle(self.ui.ctx(), id.with("turn"), *open, theme::NORMAL);
-        // Its click is under what's on it: `beside` has its own, and its
-        // words are no text to select.
-        let whole = self.ui.scope_builder(egui::UiBuilder::new().id_salt(id).sense(Sense::click()), |ui| {
-            ui.style_mut().interaction.selectable_labels = false;
-            let p = theme::pal(ui);
-            let hv = theme::toggle(ui.ctx(), id.with("hv"), ui.response().hovered(), theme::FAST);
-            let under = ui.painter().add(egui::Shape::Noop);
-            let (r, _) = row.show(ui, |ui| {
-                let (rect, _) = ui.allocate_exact_size(vec2(CARET - ROW_PAD + 8.0, CONTROL_H), Sense::hover());
-                chevron(ui.painter(), Pos2::new(rect.right() + ROW_PAD - CARET, rect.center().y), 4.0, turn, theme::mix(p.text3, p.text, hv));
-                beside(ui)
-            });
-            let fill = if p.dark { theme::fade(p.sel, hv * 0.6) } else { theme::fade(p.control, hv * 0.5) };
-            ui.painter().set(under, egui::Shape::rect_filled(ui.min_rect(), CARD_RADIUS, fill));
-            r
-        });
-        if whole.response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-            *open = !*open;
-        }
-        whole.inner
-    }
-
     /// Settings that only matter while the row above's switch is on: in a
     /// recessed well right under it, at full contrast. It opens and closes
     /// with the switch (the height slides).
@@ -3801,29 +3765,6 @@ mod tests {
         assert!(choose(Some(1), click_type_enter("900")).is_empty(), "nor 1080p");
         assert_eq!(choose(None, click_type_enter("720")), [Chosen::Number(720)]);
         assert!(choose(None, click_type_enter("abc")).is_empty(), "letters don't go in its box");
-    }
-
-    /// A row that opens the settings under it: a click anywhere on it opens
-    /// them, and the button beside its ∨ keeps its own clicks.
-    #[test]
-    fn a_fold_opens_from_anywhere_on_it() {
-        let click = |x: f32| {
-            let at = Pos2::new(x, 36.0);
-            let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
-            let (mut open, mut beside) = (false, 0);
-            run_frames(vec![vec![], vec![egui::Event::PointerMoved(at)], vec![button(true)], vec![button(false)], vec![]], |ui| {
-                ui.vertical(|ui| {
-                    let mut l = List { ui, rows: 0 };
-                    let row = Row::new("Video settings").note("1080p");
-                    beside += i32::from(l.fold("fold", row, &mut open, |ui| Btn::ghost("Reset").small().show(ui).clicked()));
-                });
-            });
-            (open, beside)
-        };
-        assert_eq!(click(40.0), (true, 0), "its name");
-        assert_eq!(click(180.0), (true, 0), "nothing there");
-        assert_eq!(click(275.0), (true, 0), "its ∨");
-        assert_eq!(click(235.0), (false, 1), "the button beside it");
     }
 
     /// Two number boxes, clicked and typed into as a person would: each

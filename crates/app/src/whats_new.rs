@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use egui::text::LayoutJob;
 use egui::{Rect, vec2};
 
+use crate::nav::Exit;
 use crate::theme::{self, W};
 use crate::ui_kit::{self, Btn, Dismissed as _, Kind};
 use crate::{App, update};
@@ -166,11 +167,8 @@ impl App {
         match modal.inner {
             Some(Pressed::OnGitHub) => ctx.open_url(egui::OpenUrl::new_tab(format!("{}/releases", update::REPO))),
             Some(Pressed::Restart) => {
-                if self.updater.install_on_exit(true) {
-                    self.whats_new.open = false;
-                    // Really quit (not to the tray): the update goes in, then it starts again.
-                    self.quit(ctx);
-                }
+                self.whats_new.open = false;
+                self.leave_for(Exit::Restart);
             }
             Some(Pressed::Close) => self.whats_new.open = false,
             None if modal.dismissed() => self.whats_new.open = false,

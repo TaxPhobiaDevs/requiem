@@ -26,11 +26,13 @@ use capture::Mode;
 use egui::{Align2, Color32, FontId, Id, Pos2, Rect, Sense, Stroke, pos2, vec2};
 
 use crate::games::{OpenGame, Pick};
+use crate::nav::{Exit, Place};
 use crate::settings::ShortcutAction as A;
+use crate::settings_ui::Pane;
 use crate::shell::{RAIL_W, link_words, reach};
 use crate::theme::{self, W, icon};
 use crate::ui_kit::{self, Btn, CONTROL_H, Item, Kind};
-use crate::{App, Page, thumbs};
+use crate::{App, thumbs};
 
 /// The bar's height: a title bar with controls in it on Windows 11; on macOS
 /// what its unified toolbar takes, which centres the traffic lights
@@ -57,6 +59,8 @@ const GAME_WORDS: f32 = 12.0;
 /// The recorder's box round its controls.
 const PILL_H: f32 = 34.0;
 const MORE_W: f32 = 26.0;
+/// A stop in it, with the gap after it.
+const SQUARE: f32 = CONTROL_H + 2.0;
 /// Between the recorder and what's beside it.
 const GAP: f32 = 8.0;
 
@@ -295,8 +299,34 @@ pub struct TopBar {
     /// How many clips were being saved, and when the last one started.
     saving: usize,
     saved_at: Option<f64>,
-    /// How wide the notes were last drawn, in full and in short.
-    notes: (f32, f32),
+}
+
+/// Something the capture has to say (`App::skipped_warning`,
+/// `App::blend_status`).
+pub(crate) struct Note {
+    pub id: &'static str,
+    pub text: String,
+    pub color: Color32,
+    pub tip: String,
+    /// A warning: a click opens these settings.
+    pub opens: Option<Pane>,
+}
+
+/// The notes, left to right, each with its width, and the update's button.
+struct Notes {
+    said: Vec<(Note, f32)>,
+    update: Option<(Btn<'static>, f32)>,
+    /// All of it, with the space round each.
+    width: f32,
+}
+
+/// The recorder's box, and how far each of its stops has opened.
+struct Pill {
+    rect: Rect,
+    stream: f32,
+    /// End stream in words, in the plain stop's stead.
+    end: f32,
+    clip: f32,
 }
 
 /// One thing that's happening: its colour, and it in words and in a word.
@@ -328,13 +358,13 @@ impl App {
         let least = self.recorder_width(ui, false, false);
         let words = self.recorder_width(ui, true, false);
         let hints = self.recorder_width(ui, true, true);
-        let (full_notes, short_notes) = self.topbar.notes;
+        let (full_notes, short_notes) = (self.notes(ui, false), self.notes(ui, true));
         let fit = fit(
             right - bar.left(),
             Needs {
                 fixed: GAME_X + GAME_BARE + 2.0 * GAP + least,
-                notes: short_notes,
-                hints: hints - words + (full_notes - short_notes).max(0.0),
+                notes: short_notes.width,
+                hints: hints - words + (full_notes.width - short_notes.width).max(0.0),
                 labels: words - least,
                 // (To the next whole point, for a sum that rounds.)
                 name: (title.size().x.max(states[0].width) + GAME_WORDS).ceil(),
@@ -344,10 +374,13 @@ impl App {
         self.light(ui, bar, shown.colour);
         self.paint_mark(ui, bar);
         let game = self.game_block(ui, bar, &shown, &doing, &states, fit.name);
-        let recorder = self.recorder(ui, right, bar.center().y, fit);
-        if fit.notes {
-            self.notes(ui, Rect::from_min_max(pos2(game.right() + GAP, bar.top()), pos2(recorder.left() - GAP, bar.bottom())), !fit.hints);
-        }
+        // Left to right, as Tab goes through them.
+        let pill = self.recorder_pill(ui, right, bar.center().y, fit);
+        let notes = fit.notes.then(|| {
+            let room = Rect::from_min_max(pos2(game.right() + GAP, bar.top()), pos2(pill.rect.left() - GAP, bar.bottom()));
+            self.show_notes(ui, room, if fit.hints { full_notes } else { short_notes })
+        });
+        self.recorder(ui, &pill, fit);
         #[cfg(not(target_os = "macos"))]
         let maximize = window_buttons(&ctx, bar);
         #[cfg(not(windows))]
@@ -355,14 +388,12 @@ impl App {
         #[cfg(windows)]
         {
             let buttons = Rect::from_min_max(pos2(bar.right() - 3.0 * BUTTON_W, bar.top()), bar.max);
-            let notes = fit.notes.then_some(recorder.left() - GAP).map(|r| {
-                let (full, short) = self.topbar.notes;
-                Rect::from_min_max(pos2(r - if fit.hints { full } else { short }, bar.top()), pos2(r, bar.bottom()))
-            });
-            tell_windows(&ctx, bar, buttons, maximize, [Some(game), Some(recorder), notes].into_iter().flatten());
+            tell_windows(&ctx, bar, buttons, maximize, [Some(game), Some(pill.rect), notes].into_iter().flatten());
         }
         #[cfg(target_os = "linux")]
         let _ = maximize;
+        #[cfg(not(windows))]
+        let _ = notes;
     }
 
     /// What runs, streaming first (it's what others see), then recording,
@@ -556,12 +587,15 @@ impl App {
             let (tex, _) = self.game_icon(ui.ctx(), &game);
             let this = Pick::Game(game.id.clone());
             let on = pick == this;
-            // Its picture would stay empty: Auto files its clips the same.
             let seen = self.games.can_capture_game(&game.id);
-            let why = "Its window can't be captured here. On Auto, clips still go under this game, with the picture from the Sources page";
-            let item = Item::new(short(&game.game.name)).icon(icon::GAME_CONTROLLER).image(tex.map(|t| t.id())).chosen(on).enabled(seen || on);
+            let why = "Its window can't be captured. Clips go under this game, with the picture from the Sources page";
+            let item = Item::new(short(&game.game.name)).icon(icon::GAME_CONTROLLER).image(tex.map(|t| t.id())).chosen(on);
             if item.tip_opt((!seen).then(|| why.to_owned())).show(ui).clicked() {
                 chosen = Some(this);
+                // Said here too: the keyboard doesn't show the tip.
+                if !seen {
+                    self.toast("This game's window can't be captured: the picture is the Sources page's");
+                }
             }
         }
         ui_kit::menu_sep(ui);
@@ -573,30 +607,70 @@ impl App {
         }
     }
 
-    /// What the capture has to say (frames skipped, blending) and a new
-    /// version, right to left at the right of `room`.
-    fn notes(&mut self, ui: &mut egui::Ui, room: Rect, short: bool) {
-        let mut ui = child(ui, "notes", room, egui::Layout::right_to_left(egui::Align::Center));
-        ui.set_clip_rect(room.intersect(ui.clip_rect()));
-        ui.spacing_mut().item_spacing.x = 8.0;
-        let start = ui.cursor().max.x;
-        self.update_button(&mut ui, short);
-        self.skipped_warning(&mut ui, short);
-        self.blend_status(&mut ui, short);
-        let w = start - ui.cursor().max.x;
-        let was = self.topbar.notes;
-        let notes = &mut self.topbar.notes;
-        // In short, they're all that's drawn: nothing to say has no words
-        // either.
-        if !short || w == 0.0 || w > notes.0 {
-            notes.0 = w;
-        }
-        // Drawn in full, their short form is guessed at till it's needed.
-        notes.1 = if short { w } else { w.min(44.0) };
-        if *notes != was {
-            ui.ctx().request_repaint();
-        }
+    /// What the capture has to say (blending, frames skipped) and a new
+    /// version, measured.
+    fn notes(&self, ui: &egui::Ui, short: bool) -> Notes {
+        let p = theme::pal(ui);
+        let said: Vec<(Note, f32)> = [self.blend_status(p, short), self.skipped_warning(p, short)]
+            .into_iter()
+            .flatten()
+            .map(|n| {
+                let w = note_words(ui, &n).size().x;
+                (n, w)
+            })
+            .collect();
+        let update = self.update_button(short).map(|b| {
+            let w = b.width(ui);
+            (b, w)
+        });
+        let width = said.iter().map(|(_, w)| NOTE_LEFT + w + NOTE_RIGHT).sum::<f32>() + update.as_ref().map_or(0.0, |(_, w)| NOTE_LEFT + w + UPDATE_RIGHT);
+        Notes { said, update, width }
     }
+
+    /// `notes` at the right of `room`. Returns where they are.
+    fn show_notes(&mut self, ui: &mut egui::Ui, room: Rect, notes: Notes) -> Rect {
+        let mut ui = child(ui, "notes", room, egui::Layout::left_to_right(egui::Align::Center));
+        ui.set_clip_rect(room.intersect(ui.clip_rect()));
+        let mut x = room.right() - notes.width;
+        let place = room.with_min_x(x);
+        let cy = room.center().y;
+        for (note, w) in notes.said {
+            x += NOTE_LEFT;
+            let rect = Rect::from_min_size(pos2(x, cy - CONTROL_H / 2.0), vec2(w, CONTROL_H));
+            x += w + NOTE_RIGHT;
+            let resp = ui.interact(rect.expand2(vec2(4.0, 0.0)), Id::new(("topbar_note", note.id)), if note.opens.is_some() { Sense::click() } else { Sense::hover() });
+            let words = note_words(&ui, &note);
+            ui.painter().galley(pos2(rect.left(), cy - words.size().y / 2.0), words, note.color);
+            ui_kit::focus_ring(&ui, &resp, ui_kit::RADIUS);
+            let kind = if note.opens.is_some() { egui::WidgetType::Button } else { egui::WidgetType::Label };
+            resp.widget_info(|| egui::WidgetInfo::labeled(kind, true, &note.text));
+            let resp = resp.on_hover_text(note.tip);
+            if let Some(pane) = note.opens
+                && resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+            {
+                self.open_settings(pane);
+            }
+        }
+        if let Some((button, w)) = notes.update {
+            let slot = Rect::from_min_size(pos2(x + NOTE_LEFT, cy - CONTROL_H / 2.0), vec2(w, CONTROL_H));
+            if show_button(&mut ui, "update", slot, button) {
+                self.open_whats_new(ui.ctx());
+            }
+        }
+        place
+    }
+}
+
+/// The space at a note's left, and at its right (the update's button has
+/// some of its own).
+const NOTE_LEFT: f32 = 8.0;
+const NOTE_RIGHT: f32 = 6.0;
+const UPDATE_RIGHT: f32 = 4.0;
+
+/// A note's words, a warning's bolder.
+fn note_words(ui: &egui::Ui, note: &Note) -> std::sync::Arc<egui::Galley> {
+    let weight = if note.opens.is_some() { W::Semibold } else { W::Medium };
+    ui.painter().layout_no_wrap(note.text.clone(), theme::font(13.0, weight), note.color)
 }
 
 // --- The recorder ---
@@ -675,22 +749,39 @@ impl App {
         w
     }
 
-    /// The recorder, its right edge at `right`, `y` its middle: a stop for
-    /// the stream and for clipping, Record, Save clip, and the ∨.
-    fn recorder(&mut self, ui: &mut egui::Ui, right: f32, y: f32, fit: Fit) -> Rect {
-        let p = theme::pal(ui);
+    /// End stream is said in words, as the recorder's one bright thing.
+    fn end_in_words(&self, fit: Fit) -> bool {
+        self.rec_state.streaming && fit.labels && self.loud() == Loud::Stream
+    }
+
+    /// Record and Save clip, as the recorder shows them.
+    fn recorder_buttons(&self, fit: Fit) -> (Btn<'static>, Btn<'static>) {
+        (self.record_button(fit.labels).id("topbar_record"), self.clip_button(fit.hints).id("topbar_clip"))
+    }
+
+    /// Where the recorder is now, its right edge at `right`, `y` its middle.
+    fn recorder_pill(&self, ui: &egui::Ui, right: f32, y: f32, fit: Fit) -> Pill {
         let s = self.rec_state;
         let on = |name: &str, on: bool| theme::toggle(ui.ctx(), Id::new(("topbar_stop", name)), on, theme::NORMAL);
-        let end_words = s.streaming && fit.labels && self.loud() == Loud::Stream;
+        let end_words = self.end_in_words(fit);
         // Each opens from nothing, so what's beside it moves with it.
-        let (stream_t, end_t, clip_t) = (on("stream", s.streaming && !end_words), on("end", end_words), on("clip", s.clipping));
+        let (stream, end, clip) = (on("stream", s.streaming && !end_words), on("end", end_words), on("clip", s.clipping));
+        let (record_btn, clip_btn) = self.recorder_buttons(fit);
+        let end_w = (self.end_button().width(ui) + 2.0) * end;
+        let width = 4.0 + SQUARE * (stream + clip) + end_w + record_btn.width(ui) + 2.0 + clip_btn.width(ui) + 2.0 + MORE_W;
+        Pill { rect: Rect::from_min_size(pos2(right - width, y - PILL_H / 2.0), vec2(width, PILL_H)), stream, end, clip }
+    }
+
+    /// The recorder in `pill`: a stop for the stream and for clipping,
+    /// Record, Save clip, and the ∨.
+    fn recorder(&mut self, ui: &mut egui::Ui, pill: &Pill, fit: Fit) {
+        let p = theme::pal(ui);
+        let s = self.rec_state;
+        let end_words = self.end_in_words(fit);
+        let &Pill { rect: pill, stream: stream_t, end: end_t, clip: clip_t } = pill;
         let end = self.end_button();
-        let record = self.record_button(fit.labels).id("topbar_record");
-        let clip = self.clip_button(fit.hints).id("topbar_clip");
-        let square = CONTROL_H + 2.0;
+        let (record, clip) = self.recorder_buttons(fit);
         let (end_w, record_w, clip_w) = ((end.width(ui) + 2.0) * end_t, record.width(ui), clip.width(ui));
-        let width = 4.0 + square * (stream_t + clip_t) + end_w + record_w + 2.0 + clip_w + 2.0 + MORE_W;
-        let pill = Rect::from_min_size(pos2(right - width, y - PILL_H / 2.0), vec2(width, PILL_H));
         ui.painter().rect_filled(pill, ui_kit::CARD_RADIUS, p.control);
 
         let mut x = pill.left() + 2.0;
@@ -699,10 +790,10 @@ impl App {
             x += w;
             r
         };
-        if stream_t > 0.0 && self.stop_button(ui, slot(square * stream_t), stream_t, s.streaming && !end_words, Mode::Stream) {
+        if stream_t > 0.0 && self.stop_button(ui, slot(SQUARE * stream_t), stream_t, s.streaming && !end_words, Mode::Stream) {
             self.end_stream();
         }
-        if clip_t > 0.0 && self.stop_button(ui, slot(square * clip_t), clip_t, s.clipping && self.saving == 0, Mode::ReplayBuffer) {
+        if clip_t > 0.0 && self.stop_button(ui, slot(SQUARE * clip_t), clip_t, s.clipping && self.saving == 0, Mode::ReplayBuffer) {
             self.stop_clipping();
         }
         if end_t > 0.0 && show_button(ui, "end", slot(end_w), end) && s.streaming {
@@ -728,7 +819,6 @@ impl App {
         let more = more.on_hover_cursor(egui::CursorIcon::PointingHand);
         let more = if open { more } else { more.on_hover_text(if capture::STREAMING { "Go live, scenes, clip length" } else { "Scenes, clip length" }) };
         ui_kit::menu_popup_keys(&more, false, 240.0, |ui| self.recorder_menu(ui));
-        pill
     }
 
     /// The stop of the stream or of clipping, at the left of `slot` (cut to
@@ -778,7 +868,7 @@ impl App {
             ui_kit::menu_sep(ui);
         }
         if Item::new("Sources").icon(icon::FADERS).value(self.sources_summary()).show(ui).clicked() {
-            self.page = Page::Sources;
+            self.leave_for(Exit::To(Place::Sources));
         }
         // The scene shown, switched from anywhere (live while capturing),
         // and the preset in use (another needs a fresh capture: clipping

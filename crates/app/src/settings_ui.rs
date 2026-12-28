@@ -15,6 +15,7 @@
 use crate::ui_kit::Dismissed as _;
 use egui::{Align2, Color32, FontId, Pos2, Rect, vec2};
 
+use crate::nav::{Exit, Place};
 use crate::settings::{self, Container, Encoder, OutputResolution, ShortcutAction, StreamDestination, StreamService};
 use crate::theme::{self, W, icon};
 use crate::ui_kit::{self, Btn, Choice, ChoiceField, Chosen, FIELD_W, Item, Kind, Preset, Row, Seg, ValueField};
@@ -135,9 +136,14 @@ fn group_matches(name: &str, f: &Filter) -> bool {
 }
 
 impl App {
+    /// Go to Settings at `pane` (out of the editor, once it lets go).
+    pub(crate) fn open_settings(&mut self, pane: Pane) {
+        self.leave_for(Exit::To(Place::Settings(pane)));
+    }
+
     /// Settings at `pane`, as the panel opens it: the search cleared and
     /// Clip names closed.
-    pub(crate) fn open_settings(&mut self, pane: Pane) {
+    pub(crate) fn show_settings(&mut self, pane: Pane) {
         self.page = Page::Settings;
         self.settings_pane = pane;
         self.settings_query.clear();
@@ -1279,8 +1285,8 @@ impl App {
                             } else {
                                 self.rec_state.recording.then(|| "Finish your recording first".to_owned())
                             };
-                            if Btn::normal("Restart now").small().tip("Restart into the new version").locked(busy).show(ui).clicked() && self.updater.install_on_exit(true) {
-                                self.quit(ui.ctx());
+                            if Btn::normal("Restart now").small().tip("Restart into the new version").locked(busy).show(ui).clicked() {
+                                self.leave_for(Exit::Restart);
                             }
                         }
                         Status::Unavailable => {}
@@ -2280,7 +2286,9 @@ mod search_tests {
             let f = Filter { q: q.to_owned() };
             Pane::ALL.into_iter().filter(|p| p.groups().iter().any(|g| group_matches(g, &f))).map(Pane::label).collect()
         };
-        assert_eq!(on("discord"), ["App"]);
+        // Without an app of ours at Discord there's no row to find.
+        let discord: &[&str] = if crate::discord::CLIENT_ID.is_some() { &["App"] } else { &[] };
+        assert_eq!(on("discord"), discord);
         assert!(on("save by voice").is_empty());
         assert_eq!(on("license"), ["App"]);
         assert_eq!(on("fps"), ["Video"]);
