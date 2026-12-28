@@ -871,6 +871,8 @@ struct App {
     /// last changed, as last seen.
     last_poll: Option<Instant>,
     library_stamp: Vec<Option<SystemTime>>,
+    #[cfg(windows)]
+    library_watch: clips::LibraryWatch,
     /// Which of the library's folders (games) the library shows.
     pub(crate) library_filter: library::Filter,
     /// And whether clips, screenshots or both.
@@ -1110,6 +1112,8 @@ impl App {
             show_keys: None,
             last_poll: None,
             library_stamp,
+            #[cfg(windows)]
+            library_watch: Default::default(),
             library_filter: library::Filter::All,
             library_kind: library::ShowKind::All,
             collections,
@@ -2121,9 +2125,12 @@ impl App {
         self.last_poll = Some(now);
         self.permission = permission_now();
         laps.lap("permission");
-        // Rescanned only when a folder actually changed (cheap, no watcher thread).
-        let stamp = clips::stamp(&self.settings.output_dir);
-        if stamp != self.library_stamp {
+        // The notification handle avoids enumerating a quiet library on Windows.
+        #[cfg(windows)]
+        let check_library = perf_without("library-watch") || self.library_watch.needs_check(&self.settings.output_dir);
+        #[cfg(not(windows))]
+        let check_library = true;
+        if check_library && clips::stamp(&self.settings.output_dir) != self.library_stamp {
             self.refresh_clips();
         }
         laps.lap("library scan");

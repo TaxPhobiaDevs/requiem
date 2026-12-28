@@ -225,6 +225,75 @@ pub fn stamp(lib: &Path) -> Vec<Option<SystemTime>> {
     std::iter::once(modified(lib)).chain(names.iter().map(|n| modified(&lib.join(n)))).collect()
 }
 
+/// Windows can tell the regular library poll that the directory tree is
+/// unchanged without enumerating every file. Other systems poll the stamp.
+#[cfg(windows)]
+#[derive(Default)]
+pub struct LibraryWatch {
+    path: PathBuf,
+    root_time: Option<SystemTime>,
+    notification: Option<DirNotification>,
+}
+
+#[cfg(windows)]
+impl LibraryWatch {
+    pub fn needs_check(&mut self, lib: &Path) -> bool {
+        let root_time = modified(lib);
+        if self.path != lib || self.root_time != root_time {
+            self.path = lib.to_owned();
+            self.root_time = root_time;
+            self.notification = DirNotification::open(lib);
+            return true;
+        }
+        match self.notification.as_ref().and_then(DirNotification::changed) {
+            Some(changed) => changed,
+            None => {
+                self.notification = None;
+                true
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+struct DirNotification(windows::Win32::Foundation::HANDLE);
+
+#[cfg(windows)]
+impl DirNotification {
+    fn open(lib: &Path) -> Option<Self> {
+        use std::os::windows::ffi::OsStrExt;
+        use windows::Win32::Storage::FileSystem::{
+            FILE_NOTIFY_CHANGE_ATTRIBUTES, FILE_NOTIFY_CHANGE_DIR_NAME, FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE, FindFirstChangeNotificationW,
+        };
+        let path: Vec<u16> = std::path::absolute(lib).ok()?.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+        let flags = FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_ATTRIBUTES;
+        // The UTF-16 buffer is NUL-terminated and lives through the call.
+        unsafe { FindFirstChangeNotificationW(windows::core::PCWSTR(path.as_ptr()), true, flags) }.ok().map(Self)
+    }
+
+    fn changed(&self) -> Option<bool> {
+        use windows::Win32::Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT};
+        use windows::Win32::Storage::FileSystem::FindNextChangeNotification;
+        use windows::Win32::System::Threading::WaitForSingleObject;
+        // Re-arm before taking the snapshot so changes during it remain visible.
+        unsafe {
+            match WaitForSingleObject(self.0, 0) {
+                WAIT_TIMEOUT => Some(false),
+                WAIT_OBJECT_0 => FindNextChangeNotification(self.0).ok().map(|()| true),
+                _ => None,
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+impl Drop for DirNotification {
+    fn drop(&mut self) {
+        // This owns the handle. All checks on it are synchronous.
+        let _ = unsafe { windows::Win32::Storage::FileSystem::FindCloseChangeNotification(self.0) };
+    }
+}
+
 /// The clips directly in `dir`, which is `lib` or its `folder`.
 fn scan_dir(lib: &Path, entries: impl Iterator<Item = std::fs::DirEntry>, folder: Option<&str>, any_edits: bool, ids: &mut Ids) -> Vec<Clip> {
     entries
