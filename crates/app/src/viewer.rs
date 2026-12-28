@@ -39,6 +39,12 @@ use crate::theme::{self, T_SMALL, T_TITLE, T_TINY, W};
 
 /// The timeline: ruler, filmstrip and sound, and the space under it.
 const TIMELINE_H: f32 = crate::transport::RULER_H + 56.0 + 4.0 + 48.0 + 14.0;
+
+fn preview_height(ui: &egui::Ui, fullscreen: bool) -> f32 {
+    let height = ui.available_height();
+    let controls = crate::transport::BAR_H + TIMELINE_H + 14.0;
+    if fullscreen { height } else { (height - controls + ui.spacing().item_spacing.y).max(160.0) }
+}
 /// Scrolling counts as scrubbing until it's been still this long.
 const SCROLL_SETTLE: Duration = Duration::from_millis(200);
 /// Arrow keys jump this far.
@@ -147,7 +153,7 @@ enum Poster {
 }
 
 impl Poster {
-    fn show(&mut self, ui: &egui::Ui, rect: Rect, clip: &Path) {
+    fn show(&mut self, ui: &egui::Ui, rect: Rect, clip: &Path) -> Rect {
         let ctx = ui.ctx();
         if matches!(self, Self::Pending) {
             let (tx, rx) = mpsc::channel();
@@ -180,7 +186,7 @@ impl Poster {
             if let Some((picture, _)) = loaded {
                 ui.painter().image(picture.id(), r, uv, Color32::WHITE);
             }
-        });
+        }).unwrap_or(rect)
     }
 }
 
@@ -262,6 +268,7 @@ fn wait_status(ui: &mut egui::Ui, rect: Rect, saving: Option<f32>) {
 
 pub struct Viewer {
     clip: PathBuf,
+    title: crate::transport::ClipTitle,
     state: State,
     resume: Option<Resume>,
     /// What the editor handed over, until the clip has loaded; then what's
@@ -335,7 +342,7 @@ impl Viewer {
     /// was saved), else from the start; with what the editor handed over.
     pub fn open(ctx: &egui::Context, clip: &Path, resume: Option<Resume>, mut handoff: Handoff) -> Self {
         if crate::clips::is_image(clip) {
-            return Self { clip: clip.to_path_buf(), state: State::LoadingPicture(crate::picture::load(ctx, clip)), resume: None, handoff: Handoff::default() };
+            return Self { clip: clip.to_path_buf(), title: crate::transport::ClipTitle::new(clip), state: State::LoadingPicture(crate::picture::load(ctx, clip)), resume: None, handoff: Handoff::default() };
         }
         log::debug!("viewer: opening {}", clip.display());
         let state = if already_read(clip, &handoff.kept) {
@@ -361,7 +368,7 @@ impl Viewer {
             });
             State::Loading(rx)
         };
-        Self { clip: clip.to_path_buf(), state, resume, handoff }
+        Self { clip: clip.to_path_buf(), title: crate::transport::ClipTitle::new(clip), state, resume, handoff }
     }
 
     /// Opening the editor from here: what it takes over (see `handoff.rs`).
@@ -408,7 +415,7 @@ impl Viewer {
     /// The clip, while its edit is being saved: the app opens it with
     /// [`Viewer::open`] when that's done.
     pub fn saving(clip: &Path, resume: Option<Resume>) -> Self {
-        Self { clip: clip.to_path_buf(), state: State::Saving(Poster::Pending), resume, handoff: Handoff::default() }
+        Self { clip: clip.to_path_buf(), title: crate::transport::ClipTitle::new(clip), state: State::Saving(Poster::Pending), resume, handoff: Handoff::default() }
     }
 
     pub fn is_saving(&self) -> bool {
@@ -422,6 +429,7 @@ impl Viewer {
             return;
         }
         self.clip = to.to_path_buf();
+        self.title = crate::transport::ClipTitle::new(to);
         self.handoff.kept.renamed(from, to);
         match &mut self.state {
             // Everything open keeps playing; only reopening by name follows.
@@ -479,9 +487,9 @@ impl Viewer {
         let mut out = if is_fullscreen(&ctx) { ViewerOutcome::Stay } else { self.header(ui, nav) };
         match &mut self.state {
             State::Saving(poster) => {
-                let rect = ui.available_rect_before_wrap();
-                poster.show(ui, rect, &self.clip);
-                wait_status(ui, rect, Some(nav.saving.unwrap_or(0.0)));
+                let rect = Rect::from_min_size(ui.cursor().min, Vec2::new(ui.available_width(), preview_height(ui, is_fullscreen(&ctx))));
+                let picture = poster.show(ui, rect, &self.clip);
+                wait_status(ui, picture, Some(nav.saving.unwrap_or(0.0)));
                 if nav.saving.is_some() {
                     crate::ui_kit::repaint_after(&ctx, Duration::from_millis(100));
                 }
@@ -598,8 +606,6 @@ impl Viewer {
         use crate::ui_kit::{Btn, Item, Kind};
         use egui_phosphor::regular as icon;
         let mut out = ViewerOutcome::Stay;
-        let stem = self.clip.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-        let title = crate::clips::title_for_stem(&stem);
         let image = crate::clips::is_image(&self.clip);
         // While its edit saves, the clip's file is about to change.
         let ready = !self.is_saving();
@@ -611,7 +617,7 @@ impl Viewer {
         let mut mark = false;
         let (back, rename) = crate::transport::header(
             ui,
-            &title,
+            &self.title,
             false,
             if narrow { 0.0 } else { steps_w },
             |ui, part| match part {
@@ -842,13 +848,12 @@ impl Ready {
 
         // --- Picture: everything above the transport and timeline; in
         // fullscreen the whole screen, with them floating over it ---
-        let controls_h = crate::transport::BAR_H + TIMELINE_H + 14.0;
         // The transport starts right at the picture's edge, as the picture
         // starts at the header's: a strip of the page and a line under the
         // dark stage read as a second edge. The picture takes the gap's room,
         // so the timeline stays where it was.
         let gap = if full { 0.0 } else { ui.spacing().item_spacing.y };
-        let preview_h = if full { ui.available_height() } else { (ui.available_height() - controls_h + gap).max(160.0) };
+        let preview_h = preview_height(ui, full);
         // Click to play or pause; drag out of the window to share the clip.
         let (preview, preview_resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), preview_h), Sense::click_and_drag());
         ui.add_space(-gap);

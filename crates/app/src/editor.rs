@@ -270,6 +270,7 @@ impl Meter {
 
 pub struct Editor {
     target: EditTarget,
+    title: crate::transport::ClipTitle,
     state: State,
     /// How much of the height the preview gets, as dragged (the timeline has
     /// the rest); none: fitted (see [`Ready::ui`]).
@@ -313,7 +314,7 @@ impl Editor {
             });
             State::Loading(rx)
         };
-        Self { target, state, preview_share, snap, from, handoff, output }
+        Self { target, title: crate::transport::ClipTitle::new(clip), state, preview_share, snap, from, handoff, output }
     }
 
     /// Going back to the player: what it takes over (see `handoff.rs`).
@@ -338,6 +339,7 @@ impl Editor {
             return;
         }
         self.target.clip = to.to_path_buf();
+        self.title = crate::transport::ClipTitle::new(to);
         self.handoff.kept.renamed(from, to);
         if self.target.source != from {
             return;
@@ -423,7 +425,7 @@ impl Editor {
             }
         }
         if let State::Ready(r) = &mut self.state {
-            return r.ui(ui, &self.target, &mut self.preview_share, delete_permanently);
+            return r.ui(ui, &self.target, &self.title, &mut self.preview_share, delete_permanently);
         }
         self.waiting_ui(ui)
     }
@@ -431,8 +433,7 @@ impl Editor {
     /// Until the clip's open (being read, or it couldn't be): its name and
     /// back, and what's going on. Back and Esc leave.
     fn waiting_ui(&self, ui: &mut egui::Ui) -> EditorOutcome {
-        let stem = self.target.clip.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-        let (back, rename) = crate::transport::header(ui, &crate::clips::title_for_stem(&stem), false, 0.0, |_, _| {});
+        let (back, rename) = crate::transport::header(ui, &self.title, false, 0.0, |_, _| {});
         let rect = ui.available_rect_before_wrap();
         match &self.state {
             State::Loading(_) => {
@@ -563,7 +564,7 @@ impl Ready {
         }
     }
 
-    fn ui(&mut self, ui: &mut egui::Ui, target: &EditTarget, preview_share: &mut Option<f32>, delete_permanently: bool) -> EditorOutcome {
+    fn ui(&mut self, ui: &mut egui::Ui, target: &EditTarget, title: &crate::transport::ClipTitle, preview_share: &mut Option<f32>, delete_permanently: bool) -> EditorOutcome {
         // The clip as named in the library; decoding uses `target.source`.
         let source = target.clip.as_path();
         let ctx = ui.ctx().clone();
@@ -623,8 +624,6 @@ impl Ready {
         }
 
         // --- Header: back and the name; export, ⋯, Cancel, Save ---
-        let stem = source.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-        let title = crate::clips::title_for_stem(&stem);
         // Unsaved: not this clip's edit, nor a clip just saved as new.
         let dirty = self.unsaved();
         let changed = !self.edit.is_identity(&self.info);
@@ -641,7 +640,7 @@ impl Ready {
         let original_bytes = self.original_bytes;
         let trim_bytes = store::trim_frees(original_bytes, self.info.duration, &self.edit);
         let mut export_button = None;
-        let (back, rename) = crate::transport::header(ui, &title, dirty, 0.0, |ui, part| {
+        let (back, rename) = crate::transport::header(ui, title, dirty, 0.0, |ui, part| {
             use crate::ui_kit::{Btn, Item, Kind};
             use egui_phosphor::regular as icon;
             if part != crate::transport::Part::Right {
@@ -761,7 +760,7 @@ impl Ready {
             self.player.pause();
             let ext = source.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or("mp4".into());
             let dir = source.parent().unwrap_or(Path::new("."));
-            self.save_as = Some((suggest_new_name(&title, dir, &ext, &self.new_clips), None));
+            self.save_as = Some((suggest_new_name(&title.full, dir, &ext, &self.new_clips), None));
         }
         if revert {
             self.player.pause();

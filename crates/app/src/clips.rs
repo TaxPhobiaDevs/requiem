@@ -390,19 +390,36 @@ pub struct CardName {
     pub text: String,
     /// It has a name of its own; else `text` is when it was captured.
     pub named: bool,
+    /// Capture time carried in a named clip's file stem.
+    pub time: Option<chrono::NaiveTime>,
+}
+
+/// Split the editable name at the timestamp our rename dialog leaves behind.
+pub fn split_rename_time(stem: &str) -> Option<(&str, chrono::NaiveTime)> {
+    let (name, time) = stem.rsplit_once(" · ")?;
+    let time = time.strip_prefix("Recording ").or_else(|| time.strip_prefix("Screenshot ")).unwrap_or(time);
+    ["%H.%M.%S", "%I.%M.%S %p"]
+        .into_iter()
+        .find_map(|format| chrono::NaiveTime::parse_from_str(time, format).ok())
+        .map(|time| (name, time))
 }
 
 /// A card's name for a file stem: "Rooftop ace" for a clip with a name,
 /// "14:51" for one without.
 pub fn card_name(stem: &str) -> CardName {
+    card_name_for_clock(stem, crate::clock::is_twelve())
+}
+
+pub fn card_name_for_clock(stem: &str, twelve: bool) -> CardName {
     let Some(OwnName { kind, at, rest }) = own_name(stem) else {
-        return CardName { text: stem.to_owned(), named: true };
+        let (text, time) = split_rename_time(stem).map_or((stem, None), |(name, time)| (name, Some(time)));
+        return CardName { text: text.to_owned(), named: true, time };
     };
     if let Some(name) = rest.strip_prefix("- ") {
-        return CardName { text: name.to_owned(), named: true };
+        return CardName { text: name.to_owned(), named: true, time: Some(at.time()) };
     }
-    let time = crate::clock::hm(&at);
-    CardName { text: if rest.is_empty() { format!("{kind}{time}") } else { format!("{kind}{time} {rest}") }, named: false }
+    let time = crate::clock::hm_for_clock(&at, twelve);
+    CardName { text: if rest.is_empty() { format!("{kind}{time}") } else { format!("{kind}{time} {rest}") }, named: false, time: None }
 }
 
 /// Friendly title for a file stem: "clip_2026-10-01_14-51-01" → "14:51:01"
@@ -412,8 +429,12 @@ pub fn card_name(stem: &str) -> CardName {
 /// Mirage") → "3 kills on Mirage · 14:51:01"; anything else (a renamed clip)
 /// as is.
 pub fn title_for_stem(stem: &str) -> String {
+    title_for_clock(stem, crate::clock::is_twelve())
+}
+
+pub fn title_for_clock(stem: &str, twelve: bool) -> String {
     let Some(OwnName { kind, at, rest }) = own_name(stem) else { return stem.to_owned() };
-    let time = crate::clock::time(&at);
+    let time = crate::clock::time_for_clock(&at, twelve);
     if let Some(details) = rest.strip_prefix("- ") {
         return format!("{details} · {kind}{time}");
     }
@@ -523,7 +544,7 @@ mod tests {
     #[test]
     fn card_names() {
         let name = |stem: &str| {
-            let n = card_name(stem);
+            let n = card_name_for_clock(stem, false);
             (n.text, n.named)
         };
         assert_eq!(name("clip_2026-10-01_14-51-01"), ("14:51".to_owned(), false));
@@ -532,6 +553,10 @@ mod tests {
         assert_eq!(name("clip_2026-10-01_14-51-01 - 3 kills on Mirage"), ("3 kills on Mirage".to_owned(), true));
         assert_eq!(name("Ace clutch"), ("Ace clutch".to_owned(), true));
         assert_eq!(name("clip_of_the_day"), ("clip_of_the_day".to_owned(), true));
+        assert_eq!(name("Rooftop ace · 3.22.35 PM"), ("Rooftop ace".to_owned(), true));
+        assert_eq!(name("Rooftop ace · 15.22.35"), ("Rooftop ace".to_owned(), true));
+        assert_eq!(name("Rooftop ace · 25.22.35"), ("Rooftop ace · 25.22.35".to_owned(), true));
+        assert_eq!(card_name("Rooftop ace · 3.22.35 PM").time, chrono::NaiveTime::from_hms_opt(15, 22, 35));
     }
 
     #[test]

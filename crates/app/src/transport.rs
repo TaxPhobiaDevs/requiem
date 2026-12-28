@@ -28,11 +28,34 @@ pub enum Part {
     Right,
 }
 
+pub struct ClipTitle {
+    name: String,
+    time: Option<String>,
+    pub full: String,
+}
+
+impl ClipTitle {
+    pub fn new(path: &std::path::Path) -> Self {
+        let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+        let name = crate::clips::card_name(&stem);
+        let time = if name.named {
+            name.time.or_else(|| {
+                let modified = path.metadata().ok()?.modified().ok()?;
+                Some(chrono::DateTime::<chrono::Local>::from(modified).naive_local().time())
+            }).map(|time| crate::clock::hm(&time))
+        } else {
+            None
+        };
+        let full = crate::clips::title_for_stem(&stem);
+        Self { name: name.text, time, full }
+    }
+}
+
 /// The header. `title`: the clip's name, renamed by clicking it (or F2).
 /// `part` fills the centre (on the window's true centre: previous / next
 /// clip) and the right (the actions, laid out right to left). Returns whether
 /// back or the name were clicked.
-pub fn header(ui: &mut egui::Ui, title: &str, unsaved: bool, centre_w: f32, mut part: impl FnMut(&mut egui::Ui, Part)) -> (bool, bool) {
+pub fn header(ui: &mut egui::Ui, title: &ClipTitle, unsaved: bool, centre_w: f32, mut part: impl FnMut(&mut egui::Ui, Part)) -> (bool, bool) {
     let p = theme::pal(ui);
     let rect = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), HEAD_H));
     // What's under it starts right at its edge: a gap made it look taller
@@ -65,7 +88,11 @@ pub fn header(ui: &mut egui::Ui, title: &str, unsaved: bool, centre_w: f32, mut 
     // The name: a quiet box on hover, a pencil appearing.
     let font = theme::font(T_BODY, W::Semibold);
     let room = (lui.available_width() - 12.0 - 20.0 - if unsaved { 13.0 } else { 0.0 }).max(30.0);
-    let g = lui.painter().layout_job(ui_kit::single_line_job(title, font, p.text, room));
+    let mut job = ui_kit::single_line_job(&title.name, font, p.text, room);
+    if let Some(time) = &title.time {
+        job.append(time, 8.0, egui::TextFormat::simple(theme::font(T_SMALL, W::Regular), p.text3));
+    }
+    let g = lui.painter().layout_job(job);
     let w = g.size().x + 12.0 + 19.0 + if unsaved { 13.0 } else { 0.0 };
     let (r, resp) = lui.allocate_exact_size(vec2(w, 30.0), Sense::click());
     let hv = theme::toggle(lui.ctx(), resp.id.with("hv"), resp.hovered(), theme::FAST);
@@ -78,7 +105,9 @@ pub fn header(ui: &mut egui::Ui, title: &str, unsaved: bool, centre_w: f32, mut 
     }
     lui.painter().text(Pos2::new(x + 6.0, r.center().y), Align2::CENTER_CENTER, icon::PENCIL_SIMPLE, FontId::proportional(13.0), theme::fade(p.text3, hv));
     ui_kit::focus_ring(&lui, &resp, 5);
-    let renamed = resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(format!("{title}\nRename  (F2)")).clicked();
+    let renamed = resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_ui(|ui| {
+        ui.label(format!("{}\nRename  (F2)", title.full));
+    }).clicked();
     (back, renamed)
 }
 
