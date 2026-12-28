@@ -1891,6 +1891,9 @@ impl eframe::App for App {
     /// in the tray): shortcuts, voice, capture events, saves, and once a
     /// second the library, the game, Discord and the settings.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // `REQUIEM_LOG=requiem::perf=trace`: this against the whole frame. What's
+        // left beside `ui` is egui's: shapes to triangles, uploads, the draw.
+        let began = log::log_enabled!(target: "requiem::perf", log::Level::Trace).then(Instant::now);
         // From the first frame, so the press that starts a drag out is heard.
         #[cfg(target_os = "linux")]
         crate::wayland_drag::prepare(_frame);
@@ -2017,6 +2020,9 @@ impl eframe::App for App {
         self.every_second();
         self.keep_open(ctx);
         self.schedule_poll(ctx);
+        if let Some(began) = began {
+            log::trace!(target: "requiem::perf", "logic took {:.3} ms; the frame before, all of it, {:.3} ms of CPU", began.elapsed().as_secs_f64() * 1000.0, _frame.info().cpu_usage.unwrap_or(0.0) * 1000.0);
+        }
     }
 
     fn on_exit(&mut self) {
