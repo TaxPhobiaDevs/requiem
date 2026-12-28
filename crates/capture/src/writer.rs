@@ -220,6 +220,7 @@ pub(crate) fn request_clip(tx: &Sender<Command>, dir: &Path, ext: &str, seconds:
     let out = crate::output::new_clip_path(dir, ext);
     let partial = crate::output::in_progress(&out);
     let (done_tx, done_rx) = mpsc::channel();
+    log::debug!(target: "capture::perf", "clip request queued");
     tx.send(Command::SaveClip { out: partial.clone(), seconds, done: done_tx })
         .map_err(|_| anyhow!("the capture stopped unexpectedly"))?;
     Ok(crate::PendingClip::new(move || {
@@ -230,7 +231,9 @@ pub(crate) fn request_clip(tx: &Sender<Command>, dir: &Path, ext: &str, seconds:
             let _ = std::fs::remove_file(&partial);
             return Err(e);
         }
+        log::debug!(target: "capture::perf", "clip final rename started");
         crate::output::finish_rename(&partial, &out).context("couldn't finish saving the clip")?;
+        log::debug!(target: "capture::perf", "clip final rename finished");
         Ok(out)
     }))
 }
@@ -711,7 +714,14 @@ impl Asked {
         ready
             .into_iter()
             .map(|a: Ask| {
+                log::debug!(
+                    target: "capture::perf",
+                    "clip audio wait finished after {} ms (end reached: {}); snapshot started",
+                    Instant::now().saturating_duration_since(a.until - Self::WAIT).as_millis(),
+                    reached.is_some_and(|r| r >= a.end)
+                );
                 let items = ring.reached(audio_tracks, a.end).map_or_else(Vec::new, |end| ring.snapshot_to(a.seconds, end));
+                log::debug!(target: "capture::perf", "clip snapshot finished ({} packets)", items.len());
                 (a, items)
             })
             .collect()
