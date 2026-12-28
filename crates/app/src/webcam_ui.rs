@@ -567,9 +567,9 @@ impl App {
             (Status::Live { width, height }, None) => format!("{width}×{height}"),
             _ => "The camera's settings show once it's on.".to_owned(),
         };
-        ui.add(egui::Label::new(theme::text(&status, 12.5, W::Regular).color(pal.text3)).wrap());
+        ui.add(egui::Label::new(theme::text(&status, theme::T_SMALL, W::Regular).color(pal.text3)).wrap());
         if let Some(why) = slowdown(panel.fps, format_fps) {
-            ui.add(egui::Label::new(theme::text(why, 12.5, W::Regular).color(pal.warn)).wrap());
+            ui.add(egui::Label::new(theme::text(why, theme::T_SMALL, W::Regular).color(pal.warn)).wrap());
         }
         if capture::webcam::HAS_CONTROLS && live {
             controls_view(ui, panel, format_fps, &mut set);
@@ -586,7 +586,7 @@ impl App {
                 capture::webcam::open_settings(&panel.device, &cam.name);
             }
         });
-        ui.add(egui::Label::new(theme::text("They apply right away, in every app, and are put back each time Requiem opens this camera.", 12.0, W::Regular).color(pal.text3)).wrap());
+        ui.add(egui::Label::new(theme::text("They apply right away, in every app, and are put back each time Requiem opens this camera.", theme::T_SMALL, W::Regular).color(pal.text3)).wrap());
         let device = panel.device.clone();
         if reset {
             // Manual values first, while they're still taken, then the automatic modes.
@@ -938,7 +938,7 @@ fn control_widget(ui: &mut egui::Ui, c: &CameraControl, set: &mut Vec<(u32, i64)
         ControlKind::Int { min, max, step } => {
             // Right to left: the value, then the slider.
             let shown = if c.id == cid::WHITE_BALANCE { format!("{} K", c.value) } else { c.value.to_string() };
-            ui.add_sized([46.0, 20.0], egui::Label::new(theme::text(&shown, 12.5, W::Regular).color(pal.text3)));
+            ui.add_sized([46.0, 20.0], egui::Label::new(theme::text(&shown, theme::T_SMALL, W::Regular).color(pal.text3)));
             let span = (max - min).max(1) as f32;
             let mut v = (c.value - min) as f32 / span;
             // On the camera's own steps (focus goes by 5 on a C922).
@@ -1020,7 +1020,7 @@ impl App {
         self.page_head(ui, "", |_, ui| {
             back = Btn::icon(crate::ui_kit::Kind::Ghost, egui_phosphor::regular::CARET_LEFT).tip("Back to Sources  (Esc)").show(ui).clicked();
             let p = theme::pal(ui);
-            ui.label(theme::text("Camera", 20.0, W::Semibold).color(p.text));
+            ui.label(theme::text("Camera", theme::T_PAGE, W::Semibold).color(p.text));
         });
         let name = self.settings.webcam(key).map(|w| w.name.clone()).unwrap_or_default();
         let current = self.settings.webcam(key).and_then(|w| w.format).map(capture::webcam::Format::from);
@@ -1179,8 +1179,8 @@ impl App {
         let mut back = false;
         self.page_head(ui, "", |_, ui| {
             back = Btn::icon(crate::ui_kit::Kind::Ghost, egui_phosphor::regular::CARET_LEFT).tip("Back to Sources  (Esc)").show(ui).clicked();
-            ui.label(theme::text("Crop", 20.0, W::Semibold).color(pal.text));
-            ui.label(theme::text(&cam.name, 13.0, W::Regular).color(pal.text3));
+            ui.label(theme::text("Crop", theme::T_PAGE, W::Semibold).color(pal.text));
+            ui.label(theme::text(&cam.name, theme::T_BODY, W::Regular).color(pal.text3));
         });
         if back {
             self.webcam_view.crop = None;
@@ -1207,7 +1207,7 @@ impl App {
                 } else {
                     "Drag the edges or corners (Shift keeps the shape), or the middle to move it."
                 };
-                ui.label(theme::text(hint, 12.5, W::Regular).color(pal.text3));
+                ui.label(theme::text(hint, theme::T_SMALL, W::Regular).color(pal.text3));
             });
         };
         ui.add_space(4.0);
@@ -1296,7 +1296,7 @@ fn crop_numbers(ui: &mut egui::Ui, orient: Orientation, crop: [f32; 4], size: Op
                 // Left to right at the row's end, so Tab goes through them in reading order.
                 ui.allocate_ui_with_layout(vec2(BOX * 2.0 + 6.0 + 16.0 + 6.0 * 3.0, crate::ui_kit::CONTROL_H), egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
-                    let small = |ui: &mut egui::Ui, t: &str| ui.label(theme::text(t, 12.5, W::Regular).color(pal.text3));
+                    let small = |ui: &mut egui::Ui, t: &str| ui.label(theme::text(t, theme::T_SMALL, W::Regular).color(pal.text3));
                     if let Some(v) = crate::ui_kit::number_box(ui, egui::Id::new("webcam_crop_x"), x, 0..=cw - w, BOX) {
                         *recrop = Some(to_crop(v, y, w, h));
                     }
@@ -1317,7 +1317,7 @@ fn crop_numbers(ui: &mut egui::Ui, orient: Orientation, crop: [f32; 4], size: Op
             Some((_, (cw, ch))) => format!("All of the picture, {cw}×{ch}"),
             None => "Waiting for the camera…".to_owned(),
         };
-        ui.label(theme::text(what, 12.5, W::Regular).color(pal.text3));
+        ui.label(theme::text(what, theme::T_SMALL, W::Regular).color(pal.text3));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if cropped && Btn::ghost("Reset").small().tip("All of the camera's picture again").show(ui).clicked() {
                 *recrop = Some([0.0; 4]);
@@ -1327,7 +1327,7 @@ fn crop_numbers(ui: &mut egui::Ui, orient: Orientation, crop: [f32; 4], size: Op
     // Where the camera zooms itself (its Camera page), that's sharper.
     if capture::webcam::HAS_CONTROLS {
         ui.add_space(6.0);
-        ui.add(egui::Label::new(theme::text("The camera's own Zoom, in Camera settings, crops inside the camera instead, from its sensor, which can be sharper.", 12.0, W::Regular).color(pal.text3)).wrap());
+        ui.add(egui::Label::new(theme::text("The camera's own Zoom, in Camera settings, crops inside the camera instead, from its sensor, which can be sharper.", theme::T_SMALL, W::Regular).color(pal.text3)).wrap());
     }
 }
 
@@ -1354,7 +1354,7 @@ fn exposure_widget(ui: &mut egui::Ui, c: &CameraControl, set: &mut Vec<(u32, i64
     let ControlKind::Int { min, max, step } = c.kind else { return control_widget(ui, c, set) };
     let pal = theme::pal(ui);
     // Right to left: the time, +, the slider, −.
-    ui.add_sized([56.0, 20.0], egui::Label::new(theme::text(&format!("{:.1} ms", c.value as f64 / 10.0), 12.5, W::Regular).color(pal.text3)));
+    ui.add_sized([56.0, 20.0], egui::Label::new(theme::text(&format!("{:.1} ms", c.value as f64 / 10.0), theme::T_SMALL, W::Regular).color(pal.text3)));
     let next = |up: bool| Some(exposure_step(c.value, up, step, min, max)).filter(|v| *v != c.value);
     if crate::ui_kit::Btn::icon(crate::ui_kit::Kind::Ghost, egui_phosphor::regular::PLUS).small().tip("Longer").show(ui).clicked()
         && let Some(v) = next(true)
@@ -1399,7 +1399,7 @@ fn exposure_steps(ui: &mut egui::Ui, c: &CameraControl, times: &[(i64, String)],
     let last = times.len().saturating_sub(1);
     let at = times.iter().position(|(v, _)| *v == c.value);
     let label = at.map_or_else(|| c.value.to_string(), |i| times[i].1.clone());
-    ui.add_sized([56.0, 20.0], egui::Label::new(theme::text(&label, 12.5, W::Regular).color(pal.text3)));
+    ui.add_sized([56.0, 20.0], egui::Label::new(theme::text(&label, theme::T_SMALL, W::Regular).color(pal.text3)));
     let mut go = |i: usize| {
         if Some(i) != at
             && let Some((v, _)) = times.get(i)
@@ -1461,13 +1461,13 @@ fn picture_side(ui: &mut egui::Ui, panel: &mut CameraPanel, name: &str, fps: Opt
         _ => name.to_owned(),
     };
     // Which camera, on a line of its own: a long name wraps, not under the buttons.
-    ui.add(egui::Label::new(theme::text(&status, 13.0, W::Regular).color(pal.text2)).wrap());
+    ui.add(egui::Label::new(theme::text(&status, theme::T_BODY, W::Regular).color(pal.text2)).wrap());
     // Slower than its format: said, with what can cause it (the camera
     // doesn't say which).
     if let Some(why) = slowdown(panel.fps, fps) {
-        ui.add(egui::Label::new(theme::text(why, 12.5, W::Regular).color(pal.warn)).wrap());
+        ui.add(egui::Label::new(theme::text(why, theme::T_SMALL, W::Regular).color(pal.warn)).wrap());
     }
-    ui.add(egui::Label::new(theme::text("Changes apply right away, in every app, and are put back each time Requiem opens this camera.", 12.0, W::Regular).color(pal.text3)).wrap());
+    ui.add(egui::Label::new(theme::text("Changes apply right away, in every app, and are put back each time Requiem opens this camera.", theme::T_SMALL, W::Regular).color(pal.text3)).wrap());
     // What's done to all of them, under what's said about them.
     let resettable = !panel.controls.is_empty();
     if resettable || capture::webcam::HAS_SETTINGS {
@@ -1559,7 +1559,8 @@ fn picture_view(ui: &mut egui::Ui, panel: &mut CameraPanel, orient: Orientation,
         let (rect, resp) = ui.allocate_exact_size(vec2(pw, pw / aspect), sense);
         let Some(t) = &panel.picture else {
             ui.painter().rect_filled(rect, crate::ui_kit::RADIUS, pal.control);
-            ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, "Waiting for the camera…", egui::FontId::proportional(13.0), pal.text3);
+            crate::ui_kit::picture_edge(ui.painter(), rect, crate::ui_kit::RADIUS);
+            ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, "Waiting for the camera…", crate::theme::font(crate::theme::T_BODY, crate::theme::W::Regular), pal.text3);
             return;
         };
         // The whole picture's place: the rect itself while cropping, else as
@@ -1583,6 +1584,7 @@ fn picture_view(ui: &mut egui::Ui, panel: &mut CameraPanel, orient: Orientation,
         let mut clipped = ui.new_child(egui::UiBuilder::new().max_rect(rect));
         clipped.set_clip_rect(rect.intersect(ui.clip_rect()));
         image.paint_at(&mut clipped, unturned);
+        crate::ui_kit::picture_edge(clipped.painter(), rect, 0);
         if !panel.cropping {
             return;
         }
@@ -1802,7 +1804,7 @@ fn controls_view(ui: &mut egui::Ui, panel: &CameraPanel, fps: Option<f32>, set: 
     use crate::theme::{self, W};
     let pal = theme::pal(ui);
     if panel.controls.is_empty() {
-        ui.label(theme::text("This camera has no settings to change, or they couldn't be read.", 13.0, W::Regular).color(pal.text3));
+        ui.label(theme::text("This camera has no settings to change, or they couldn't be read.", theme::T_BODY, W::Regular).color(pal.text3));
     }
     for (heading, rows) in panel_groups(&panel.controls) {
         crate::ui_kit::section_head(ui, heading, false, |_| {});

@@ -12,6 +12,8 @@ use crate::App;
 use crate::theme::{self, W};
 use crate::ui_kit::{self, Btn, Dismissed, Item, Kind, Seg};
 
+const SCENE_ROW_H: f32 = 38.0;
+
 /// One of the Sources page's dialogs, open.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Dialog {
@@ -63,23 +65,27 @@ impl App {
         ui.painter().rect_filled(rect, 0, p.base);
         // As Settings' panel: its rows' names line up with the page title.
         let side = ui_kit::PAGE_MARGIN as f32 - 10.0;
-        let inner = Rect::from_min_max(rect.min + vec2(side, 0.0), rect.max - vec2(side, 0.0));
+        let inner = Rect::from_min_max(rect.min + vec2(side, 0.0), rect.max - vec2(side, side));
         let head = Rect::from_min_size(inner.min, vec2(inner.width(), crate::shell::HEAD_H));
         let title_x = rect.left() + ui_kit::PAGE_MARGIN as f32;
         let mut hui = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(Pos2::new(title_x, head.top()), head.max)).layout(egui::Layout::left_to_right(egui::Align::Center)));
-        hui.label(theme::text("Sources", 20.0, W::Semibold).color(p.text));
-        let picker = Rect::from_min_size(Pos2::new(inner.left(), head.bottom()), vec2(inner.width(), ui_kit::CONTROL_H));
+        hui.label(theme::text("Sources", theme::T_PAGE, W::Semibold).color(p.text));
+        let card = Rect::from_min_max(Pos2::new(inner.left(), head.bottom()), inner.max);
+        ui.painter().rect_filled(card, ui_kit::CARD_RADIUS, p.raise);
+        ui_kit::group_edge(ui.painter(), card);
+        let list = card.shrink(6.0);
+        let picker = Rect::from_min_size(list.min + vec2(4.0, 0.0), vec2(list.width() - 8.0, ui_kit::CONTROL_H));
         let mut pui = ui.new_child(egui::UiBuilder::new().max_rect(picker).layout(egui::Layout::left_to_right(egui::Align::Center)));
         self.preset_picker(&mut pui, picker.width());
-        let list = Rect::from_min_max(Pos2::new(inner.left(), picker.bottom() + 12.0), inner.max);
+        let list = Rect::from_min_max(Pos2::new(list.left(), picker.bottom() + 8.0), list.max);
         let mut cui = ui.new_child(egui::UiBuilder::new().max_rect(list).layout(egui::Layout::top_down(egui::Align::Min)));
         cui.set_clip_rect(rect.intersect(ui.clip_rect()));
         cui.spacing_mut().item_spacing.y = 2.0;
         self.scenes_head(&mut cui);
-        ui_kit::scroll_beside(&mut cui, "sources_panel_scenes", side, |ui| {
+        ui_kit::scroll_beside(&mut cui, "sources_panel_scenes", 6.0, |ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
             // Sliding to their places as one's added, deleted or moved.
-            let ids: Vec<(u64, f32)> = self.settings.scenes.iter().map(|s| (s.id, 34.0)).collect();
+            let ids: Vec<(u64, f32)> = self.settings.scenes.iter().map(|s| (s.id, SCENE_ROW_H)).collect();
             ui_kit::sliding_rows(ui, egui::Id::new("scene_rows"), &ids, 2.0, None, |ui, i| self.scene_row(ui, ids[i].0));
             ui.add_space(12.0);
         });
@@ -90,8 +96,8 @@ impl App {
         let p = theme::pal(ui);
         ui.horizontal(|ui| {
             ui.set_min_height(28.0);
-            ui.add_space(10.0);
-            ui.label(theme::text("Scenes", 12.0, W::Medium).color(p.text3));
+            ui.add_space(8.0);
+            ui.label(theme::text("Scenes", theme::T_SMALL, W::Medium).color(p.text3));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let add = Btn::icon(Kind::Ghost, icon::PLUS).small().tip("Add a scene").show(ui);
                 ui_kit::menu_popup(&add, false, 230.0, |ui| self.add_scene_items(ui));
@@ -117,12 +123,12 @@ impl App {
         let p = theme::pal(ui);
         let Some(name) = self.settings.scenes.iter().find(|s| s.id == id).map(|s| s.name.clone()) else { return };
         let shown = id == self.settings.active_scene;
-        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::hover());
+        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), SCENE_ROW_H), Sense::hover());
         let rename_id = egui::Id::new(("rename_scene", id));
         let draft_id = rename_id.with("draft");
         if let Some(mut draft) = ui.data(|d| d.get_temp::<String>(draft_id)) {
             let mut fui = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(vec2(8.0, 3.0))).layout(egui::Layout::left_to_right(egui::Align::Center)));
-            if crate::sources_ui::name_field(&mut fui, rename_id, &mut draft, theme::font(13.5, W::Medium), rect.width() - 16.0) {
+            if crate::sources_ui::name_field(&mut fui, rename_id, &mut draft, theme::font(theme::T_BODY, W::Medium), rect.width() - 16.0) {
                 self.settings.rename_scene(id, &draft);
                 ui.data_mut(|d| d.remove::<String>(draft_id));
             } else {
@@ -137,11 +143,15 @@ impl App {
         let hv = theme::toggle(ui.ctx(), resp.id.with("hv"), over, theme::FAST);
         let on = theme::toggle(ui.ctx(), resp.id.with("on"), shown, theme::NORMAL);
         if hv > 0.0 && !shown {
-            ui.painter().rect_filled(rect, ui_kit::RADIUS, crate::sources_ui::row_fill(p, false, hv));
+            ui.painter().rect_filled(rect, ui_kit::RADIUS, theme::fade(p.sb_hover, hv));
         }
         if on > 0.0 {
-            ui.painter().rect_filled(rect, ui_kit::RADIUS, theme::fade(crate::sources_ui::row_fill(p, true, 0.0), on));
+            ui.painter().rect_filled(rect, ui_kit::RADIUS, theme::fade(p.sb_sel, on));
         }
+        ui_kit::focus_ring(ui, &resp, ui_kit::RADIUS);
+        let text = theme::mix(theme::mix(p.text2, p.text, hv), p.text, on);
+        let lead = Pos2::new(rect.left() + 18.0, rect.center().y);
+        ui.painter().text(lead, Align2::CENTER_CENTER, icon::STACK, egui::FontId::proportional(16.0), text);
         if shown && !self.rec_state.idle() {
             let color = if self.rec_state.streaming {
                 p.stream
@@ -150,17 +160,18 @@ impl App {
             } else {
                 p.live
             };
-            ui.painter().circle_filled(Pos2::new(rect.left() + 13.0, rect.center().y), 3.5, color);
+            let dot = lead + vec2(7.0, 5.0);
+            ui.painter().circle_filled(dot, 4.5, p.sb_sel);
+            ui.painter().circle_filled(dot, 3.0, color);
         }
-        let text = theme::mix(theme::mix(p.text2, p.text, hv), p.text, on);
-        let job = ui_kit::single_line_job(&name, theme::font(13.5, if shown { W::Medium } else { W::Regular }), text, rect.width() - 26.0 - 34.0);
+        let job = ui_kit::single_line_job(&name, theme::font(theme::T_BODY, if shown { W::Semibold } else { W::Regular }), text, rect.width() - 36.0 - 34.0);
         let g = ui.painter().layout_job(job);
-        ui.painter().galley(Pos2::new(rect.left() + 26.0, rect.center().y - g.size().y / 2.0), g, text);
+        ui.painter().galley(Pos2::new(rect.left() + 36.0, rect.center().y - g.size().y / 2.0), g, text);
         // Its menu's button: on hover (and the one shown), and while its menu
         // is open (the pointer's in the menu then, off the row).
         let open_key = egui::Id::new(("scene_menu_open", id));
         let menu_open = ui.data(|d| d.get_temp::<bool>(open_key)).unwrap_or(false);
-        if over || shown || menu_open {
+        if over || shown || menu_open || resp.has_focus() {
             let more = Rect::from_center_size(Pos2::new(rect.right() - 16.0, rect.center().y), vec2(24.0, 24.0));
             let mut mui = ui.new_child(egui::UiBuilder::new().id_salt(("scene_more", id)).max_rect(more).layout(egui::Layout::left_to_right(egui::Align::Center)));
             let b = Btn::icon(Kind::Ghost, icon::DOTS_THREE).small().tip("Rename, duplicate, move, delete").show(&mut mui);
@@ -226,7 +237,7 @@ impl App {
         ui.painter().rect_filled(rect, ui_kit::RADIUS, theme::mix(p.control, p.control_h, hv));
         let lead = Pos2::new(rect.left() + 16.0, rect.center().y);
         ui.painter().text(lead, Align2::CENTER_CENTER, egui_phosphor::fill::STACK, egui::FontId::new(15.0, theme::fill_family()), p.text2);
-        let job = ui_kit::single_line_job(&name, theme::font(13.5, W::Medium), p.text, rect.width() - 30.0 - 26.0);
+        let job = ui_kit::single_line_job(&name, theme::font(theme::T_BODY, W::Medium), p.text, rect.width() - 30.0 - 26.0);
         let g = ui.painter().layout_job(job);
         ui.painter().galley(Pos2::new(rect.left() + 30.0, rect.center().y - g.size().y / 2.0), g, p.text);
         ui_kit::chevron(ui.painter(), Pos2::new(rect.right() - 14.0, rect.center().y), 3.5, 0.0, p.text2);
@@ -282,7 +293,7 @@ impl App {
             let p = theme::pal(ui);
             let title = app.settings.scene().map(|s| s.name.clone()).unwrap_or_default();
             if wide {
-                ui.label(theme::text(&title, 15.0, W::Semibold).color(p.text));
+                ui.label(theme::text(&title, theme::T_TITLE, W::Semibold).color(p.text));
                 // The video's size, then while cropping on the preview what's
                 // cropped and Done: the page's own, here rather than in a row
                 // over the preview of their own.
@@ -293,7 +304,7 @@ impl App {
                 }
                 if let Some(l) = app.canvas.crop_mode {
                     ui.add_space(10.0);
-                    ui.label(theme::text(format!("Cropping {}", app.settings.layer_title(l)), 12.5, W::Regular).color(p.text2));
+                    ui.label(theme::text(format!("Cropping {}", app.settings.layer_title(l)), theme::T_SMALL, W::Regular).color(p.text2));
                     ui.add_space(4.0);
                     if Btn::new(Kind::Primary, "Done").with_icon(icon::CHECK).small().tip("Stop cropping (Enter)").show(ui).clicked() {
                         app.canvas.crop_mode = None;
