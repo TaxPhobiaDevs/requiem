@@ -57,15 +57,19 @@ pub(crate) fn read(path: &Path) -> Result<Movie> {
     let mut f = File::open(path)?;
     let len = f.metadata()?.len();
     let moov = find_top(&mut f, len, b"moov")?.context("no moov box")?;
+    read_moov(&moov)
+}
+
+pub(crate) fn read_moov(moov: &[u8]) -> Result<Movie> {
     // Fragmented (a recording cut off by a crash, as ours are written): the
     // index is in the fragments, not here.
-    if child(&moov, b"mvex").is_some() {
+    if child(moov, b"mvex").is_some() {
         bail!("a fragmented file");
     }
-    let mvhd = child(&moov, b"mvhd").context("no mvhd")?;
+    let mvhd = child(moov, b"mvhd").context("no mvhd")?;
     let (timescale, duration) = times(mvhd).context("a short mvhd")?;
     let mut tracks = Vec::new();
-    for trak in children(&moov, b"trak") {
+    for trak in children(moov, b"trak") {
         tracks.push(track(trak, timescale)?);
     }
     // From the first stream's start to the last one's end, as ffprobe's
@@ -75,7 +79,7 @@ pub(crate) fn read(path: &Path) -> Result<Movie> {
     let end = tracks.iter().map(|t| t.end).fold(0.0, f64::max);
     let start = tracks.iter().map(|t| t.start).fold(f64::INFINITY, f64::min);
     let seconds = if end > 0.0 { end - start.min(end) } else if timescale > 0 { duration as f64 / timescale as f64 } else { 0.0 };
-    Ok(Movie { seconds, tracks, comment: comment(&moov) })
+    Ok(Movie { seconds, tracks, comment: comment(moov) })
 }
 
 /// A track's edit list, in seconds: where it starts the media on the

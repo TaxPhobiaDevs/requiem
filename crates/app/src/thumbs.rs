@@ -239,51 +239,53 @@ fn generate(key: u64, video: &Path) -> (Option<egui::ColorImage>, Option<Duratio
         return (load(&jpg), None);
     }
     let dur_file = cache_dir().join(format!("{key:016x}.dur"));
-    let cached = std::fs::read_to_string(&dur_file).ok().and_then(|s| s.trim().parse::<f64>().ok());
-    let duration = match cached {
-        Some(secs) => Some(Duration::from_secs_f64(secs)),
-        None => {
-            let d = probe_duration(video);
-            if let Some(d) = d {
-                let _ = std::fs::create_dir_all(cache_dir());
-                let _ = std::fs::write(&dur_file, d.as_secs_f64().to_string());
-            }
-            d
-        }
-    };
+    let cached = std::fs::read_to_string(&dur_file).ok().and_then(|s| s.trim().parse::<f64>().ok()).and_then(|s| Duration::try_from_secs_f64(s).ok());
+    let mut image = None;
+    let mut decoded_duration = None;
     if !jpg.exists() {
         let _ = std::fs::create_dir_all(cache_dir());
         // The first frame: what you see when the clip starts playing. Kept
         // as it's decoded (no reading the JPEG back).
-        if let Some((w, h, rgba)) = first_frame(video) {
+        if let Some((w, h, rgba, duration)) = first_frame(video) {
             if let Some(bytes) = media::encode_jpeg(&rgba, w as u16, h as u16, 85) {
                 let _ = std::fs::write(&jpg, bytes);
             }
-            return (Some(egui::ColorImage::from_rgba_unmultiplied([w, h], &rgba)), duration);
+            image = Some(egui::ColorImage::from_rgba_unmultiplied([w, h], &rgba));
+            decoded_duration = duration;
+        } else {
+            let _ = media::ffmpeg_background()
+                .args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
+                .arg(video)
+                .args(["-frames:v", "1", "-vf", &format!("scale={WIDTH}:-2"), "-q:v", "4"])
+                .arg(&jpg)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
         }
-        let _ = media::ffmpeg_background()
-            .args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
-            .arg(video)
-            .args(["-frames:v", "1", "-vf", &format!("scale={WIDTH}:-2"), "-q:v", "4"])
-            .arg(&jpg)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
     }
-    (load(&jpg), duration)
+    let duration = cached.or(decoded_duration).or_else(|| probe_duration(video));
+    if cached.is_none() && let Some(duration) = duration {
+        let _ = std::fs::create_dir_all(cache_dir());
+        let _ = std::fs::write(&dur_file, duration.as_secs_f64().to_string());
+    }
+    (image.or_else(|| load(&jpg)), duration)
 }
 
 /// A clip's first frame, [`WIDTH`] wide, as (width, height, RGBA), by the
 /// decoder playback uses: ~30 ms where ffmpeg took ~150 ms (and twice the
 /// CPU time) to start and write it. `None` where that can't open the clip.
-fn first_frame(video: &Path) -> Option<(usize, usize, Vec<u8>)> {
+fn first_frame(video: &Path) -> Option<(usize, usize, Vec<u8>, Option<Duration>)> {
     #[cfg(windows)]
-    let mut dec = capture::decode::Decoder::open_thumbnail(video, WIDTH).ok()?;
+    let mut dec = capture::decode::Decoder::open_thumbnail(video, WIDTH, media::thumbnail_duration).ok()?;
     #[cfg(not(windows))]
     let mut dec = capture::decode::Decoder::open_rgba(video, WIDTH).ok()?;
+    #[cfg(windows)]
+    let duration = dec.thumbnail_duration().and_then(|s| Duration::try_from_secs_f64(s).ok());
+    #[cfg(not(windows))]
+    let duration = None;
     let p = dec.frame(0).ok()??;
-    (p.rgba.len() == p.width as usize * p.height as usize * 4 && p.width > 0).then(|| (p.width as usize, p.height as usize, p.rgba))
+    (p.rgba.len() == p.width as usize * p.height as usize * 4 && p.width > 0).then(|| (p.width as usize, p.height as usize, p.rgba, duration))
 }
 
 /// A picture `w` wide (box-averaged), as (width, height, RGBA).
@@ -354,7 +356,7 @@ mod first_frame_tests {
     fn first_frame_is_ffmpegs() {
         let clip = PathBuf::from(std::env::var("REQUIEM_CLIP").unwrap());
         let t = Instant::now();
-        let (w, h, ours) = first_frame(&clip).expect("decoded");
+        let (w, h, ours, _) = first_frame(&clip).expect("decoded");
         let ours_ms = t.elapsed().as_secs_f64() * 1000.0;
         let t = Instant::now();
         let thumbnail = std::env::temp_dir().join(format!("hc-first-frame-{}.jpg", std::process::id()));

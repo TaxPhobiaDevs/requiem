@@ -24,6 +24,7 @@
 //! decoder only sorts out holding them back.
 
 use std::mem::ManuallyDrop;
+use std::fs::File;
 use std::path::Path;
 use std::sync::OnceLock;
 
@@ -84,14 +85,17 @@ struct Inner {
     frame_units: i64,
     /// Frames come out in a different order than they go in (B-frames).
     reordered: bool,
+    duration: Option<f64>,
 }
 
 impl Inner {
     /// The decoder for `path`'s video, on the GPU of `manager`; in
     /// low-latency mode if asked and the video has no B-frames (see the
     /// module's doc).
-    fn open(path: &Path, manager: &IMFDXGIDeviceManager, low_latency: bool) -> Result<Self> {
-        let index = Index::read(path)?;
+    fn open(path: &Path, manager: &IMFDXGIDeviceManager, low_latency: bool, duration_from: Option<fn(&[u8]) -> Option<f64>>) -> Result<Self> {
+        let mut file = File::open(path)?;
+        let mut duration = None;
+        let index = Index::read_file(&mut file, |moov| duration = duration_from.and_then(|get| get(moov)))?;
         if index.samples.is_empty() {
             bail!("no video frames");
         }
@@ -145,12 +149,13 @@ impl Inner {
                 events,
                 need_input: 0,
                 have_output: 0,
-                blocks: Blocks::open(path)?,
+                blocks: Blocks::from_file(path, file)?,
                 index,
                 next: 0,
                 drained: false,
                 drain_complete: false,
                 keys,
+                duration,
                 frame_units,
                 reordered,
             })
@@ -399,6 +404,7 @@ pub(crate) struct Stream {
     keys: Vec<usize>,
     frame_units: i64,
     reordered: bool,
+    pub(crate) duration: Option<f64>,
     fps: f64,
     cmd: std::sync::mpsc::Sender<Cmd>,
     frames: std::sync::mpsc::Receiver<Result<Option<Frame>>>,
@@ -413,17 +419,17 @@ impl Stream {
     /// `low_latency`: each frame out as soon as it's decoded, for decoders
     /// that jump about (scrubbing's), where the video allows it (see the
     /// module's doc).
-    pub(crate) fn open(path: &Path, manager: &IMFDXGIDeviceManager, low_latency: bool) -> Result<Self> {
+    pub(crate) fn open(path: &Path, manager: &IMFDXGIDeviceManager, low_latency: bool, duration_from: Option<fn(&[u8]) -> Option<f64>>) -> Result<Self> {
         let (cmd, cmds) = std::sync::mpsc::channel::<Cmd>();
         let (frames_tx, frames) = std::sync::mpsc::channel::<Result<Option<Frame>>>();
-        let (opened_tx, opened) = std::sync::mpsc::channel::<Result<(Index, Vec<usize>, i64, bool, f64)>>();
+        let (opened_tx, opened) = std::sync::mpsc::channel::<Result<(Index, Vec<usize>, i64, bool, f64, Option<f64>)>>();
         let (path, manager) = (path.to_path_buf(), SendManager(manager.clone()));
         std::thread::Builder::new().name("direct decode".into()).spawn(move || {
             super::system::com_init();
             let manager = manager;
-            let mut inner = match Inner::open(&path, &manager.0, low_latency) {
+            let mut inner = match Inner::open(&path, &manager.0, low_latency, duration_from) {
                 Ok(i) => {
-                    let _ = opened_tx.send(Ok((i.index.clone(), i.keys.clone(), i.frame_units, i.reordered, i.fps())));
+                    let _ = opened_tx.send(Ok((i.index.clone(), i.keys.clone(), i.frame_units, i.reordered, i.fps(), i.duration)));
                     i
                 }
                 Err(e) => {
@@ -452,15 +458,15 @@ impl Stream {
                             return;
                         }
                         // The next one while the caller converts this one.
-                        if more {
+                        if more && duration_from.is_none() {
                             ahead = Some(inner.read());
                         }
                     }
                 }
             }
         })?;
-        let (index, keys, frame_units, reordered, fps) = opened.recv().context("the decoder thread stopped")??;
-        Ok(Self { index, keys, frame_units, reordered, fps, cmd, frames, last: None, stuck: false })
+        let (index, keys, frame_units, reordered, fps, duration) = opened.recv().context("the decoder thread stopped")??;
+        Ok(Self { index, keys, frame_units, reordered, fps, duration, cmd, frames, last: None, stuck: false })
     }
 
     /// Frames per second, from the frame times (the caller usually knows better).

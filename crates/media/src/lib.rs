@@ -233,6 +233,16 @@ pub fn probe(source: &Path) -> Result<ClipInfo> {
     probe_ffprobe(source)
 }
 
+/// Same duration as a regular probe, from the index already read for decoding.
+#[cfg(windows)]
+pub fn thumbnail_duration(moov: &[u8]) -> Option<f64> {
+    if std::env::var_os("REQUIEM_FFPROBE").is_some() {
+        return None;
+    }
+    let movie = mp4::read_moov(moov).ok()?;
+    movie.tracks.iter().any(|t| t.kind == mp4::Kind::Video).then_some(movie.seconds)
+}
+
 /// [`probe`] from an MP4's or MOV's index, the same facts ffprobe gives.
 fn probe_mp4(source: &Path) -> Result<ClipInfo> {
     let movie = mp4::read(source)?;
