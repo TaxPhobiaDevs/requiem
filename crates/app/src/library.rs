@@ -296,22 +296,29 @@ impl App {
             _ => None,
         };
         let what = if paths.len() == 1 { "it" } else { "them" };
+        let kind = if paths.iter().all(|p| clips::is_image(p)) { "screenshot" } else { "clip" };
         let title = match (permanently, paths.len()) {
-            (true, 1) => "Delete for good?".to_owned(),
-            (true, n) => format!("Delete {n} clips for good?"),
-            (false, 1) => format!("Move to the {bin}?"),
-            (false, n) => format!("Move {n} clips to the {bin}?"),
+            (true, 1) => format!("Delete this {kind} for good?"),
+            (true, n) => format!("Delete {n} {kind}s for good?"),
+            (false, 1) => format!("Move this {kind} to the {bin}?"),
+            (false, n) => format!("Move {n} {kind}s to the {bin}?"),
         };
-        let tex = one.as_ref().and_then(|c| self.thumbs.get(ctx, c).and_then(|t| t.texture.clone()));
+        let (tex, length) = one.as_ref().and_then(|c| self.thumbs.get(ctx, c).map(|t| (t.texture.clone(), t.duration))).unwrap_or_default();
         let (mut yes, mut no) = (false, false);
         let modal = ui_kit::dialog(ctx, "confirm_delete", 380.0, |ui| {
             ui_kit::dialog_title(ui, &title);
             if let Some(c) = &one {
-                clip_row(ui, c, tex.as_ref(), None);
+                let mut under = c.folder.clone().unwrap_or_else(|| "Other".to_owned());
+                if let Some(d) = length.filter(|_| !c.is_image()) {
+                    under += &format!(" · {}", crate::thumbs::format_duration(d));
+                }
+                under += &format!(" · {}", c.human_size());
+                ui.add_space(4.0);
+                clip_row(ui, c, tex.as_ref(), &under);
                 ui.add_space(8.0);
             }
             if permanently {
-                ui_kit::dialog_text(ui, &format!("You can't get {what} back."));
+                ui_kit::dialog_text(ui, "This can't be undone.");
             } else {
                 ui_kit::dialog_text(ui, &format!("You can get {what} back from the {bin}."));
             }
@@ -524,7 +531,7 @@ impl App {
             submit = out.response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             if let Some(e) = &d.error {
                 ui.add_space(4.0);
-                ui.label(theme::text(e, 12.5, theme::W::Regular).color(theme::pal(ui).danger));
+                ui.label(theme::text(e, theme::T_SMALL, theme::W::Regular).color(theme::pal(ui).danger));
             }
             ui_kit::dialog_buttons(ui, |ui| {
                 if ui.add(ui_kit::button(button, true)).clicked() {
@@ -714,7 +721,7 @@ impl App {
             submit = out.response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             if let Some(e) = &r.error {
                 ui.add_space(4.0);
-                ui.label(theme::text(e, 12.5, theme::W::Regular).color(theme::pal(ui).danger));
+                ui.label(theme::text(e, theme::T_SMALL, theme::W::Regular).color(theme::pal(ui).danger));
             }
             ui_kit::dialog_buttons(ui, |ui| {
                 if ui.add(ui_kit::button("Rename", true)).clicked() {
@@ -761,29 +768,37 @@ impl App {
     }
 }
 
-/// A clip in a dialog: its picture and name, and `under` the name when given.
-pub(crate) fn clip_row(ui: &mut egui::Ui, clip: &clips::Clip, tex: Option<&egui::TextureHandle>, under: Option<&str>) {
+/// A clip in a dialog: its picture, and beside its middle its name with
+/// `under` below it.
+pub(crate) fn clip_row(ui: &mut egui::Ui, clip: &clips::Clip, tex: Option<&egui::TextureHandle>, under: &str) {
+    use theme::W;
     let p = theme::pal(ui);
-    ui.horizontal(|ui| {
-        let (r, _) = ui.allocate_exact_size(egui::vec2(80.0, 45.0), Sense::hover());
-        match tex {
-            Some(t) => {
-                let uv = crate::filmstrip::crop_uv(t.size_vec2(), r.size());
-                egui::Image::from_texture((t.id(), r.size())).uv(uv).corner_radius(4).paint_at(ui, r);
-            }
-            None => {
-                ui.painter().rect_filled(r, 4, p.raise2);
-            }
+    let (row, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 63.0), Sense::hover());
+    let pic = egui::Rect::from_min_size(row.min, egui::vec2(112.0, 63.0));
+    match tex {
+        Some(t) => {
+            let uv = crate::filmstrip::crop_uv(t.size_vec2(), pic.size());
+            egui::Image::from_texture((t.id(), pic.size())).uv(uv).corner_radius(ui_kit::RADIUS).paint_at(ui, pic);
         }
-        ui.add_space(4.0);
-        ui.vertical(|ui| {
-            ui.spacing_mut().item_spacing.y = 2.0;
-            ui.add(egui::Label::new(theme::text(clip.title(), 13.5, theme::W::Medium).color(p.text)).truncate());
-            if let Some(under) = under {
-                ui.add(egui::Label::new(theme::text(under, 12.5, theme::W::Regular).color(p.text3)).truncate());
-            }
-        });
-    });
+        None => {
+            ui.painter().rect_filled(pic, ui_kit::RADIUS, p.raise2);
+        }
+    }
+    let painter = ui.painter();
+    ui_kit::picture_edge(painter, pic, ui_kit::RADIUS);
+    let x = pic.right() + 14.0;
+    let room = (row.right() - x).max(10.0);
+    let name = clip.card_name().text;
+    let title = painter.layout_job(ui_kit::single_line_job(&name, theme::font(theme::T_BODY, W::Medium), p.text, room));
+    let line = painter.layout_job(ui_kit::single_line_job(under, theme::font(theme::T_SMALL, W::Regular), p.text3, room));
+    let cut = title.elided;
+    let top = row.center().y - (title.size().y + 4.0 + line.size().y) / 2.0;
+    let line_y = top + title.size().y + 4.0;
+    painter.galley(Pos2::new(x, top), title, p.text);
+    painter.galley(Pos2::new(x, line_y), line, p.text3);
+    if cut {
+        resp.on_hover_text(name);
+    }
 }
 
 /// A way to get a clip out, picked from [`share_menu`].

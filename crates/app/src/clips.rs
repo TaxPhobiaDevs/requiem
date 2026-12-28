@@ -60,11 +60,8 @@ impl Clip {
     /// `YYYY-MM-DD_HH-MM-SS`, optionally followed by a suffix (e.g. ` (edit)`
     /// on an edited copy).
     fn own_timestamp(&self) -> Option<NaiveDateTime> {
-        let stem = self.path.file_stem()?.to_string_lossy().into_owned();
-        let ts = stem.strip_prefix("clip_").or_else(|| stem.strip_prefix("recording_")).or_else(|| stem.strip_prefix("screenshot_"))?;
-        NaiveDateTime::parse_from_str(ts.get(..19)?, "%Y-%m-%d_%H-%M-%S").ok()
+        own_name(&self.path.file_stem()?.to_string_lossy()).map(|n| n.at)
     }
-
 
     pub fn day(&self) -> NaiveDate {
         self.captured_at().date()
@@ -77,10 +74,15 @@ impl Clip {
         sanitize_name(&self.title())
     }
 
-    /// Card title: the capture time for our own clips, the file name otherwise.
+    /// The clip's whole title: the capture time for our own clips, the file
+    /// name otherwise.
     pub fn title(&self) -> String {
-        let stem = self.path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-        title_for_stem(&stem)
+        title_for_stem(&self.path.file_stem().unwrap_or_default().to_string_lossy())
+    }
+
+    /// What its card calls it ([`card_name`]).
+    pub fn card_name(&self) -> CardName {
+        card_name(&self.path.file_stem().unwrap_or_default().to_string_lossy())
     }
 
     /// Human-readable size, e.g. "1.4 GB".
@@ -369,6 +371,40 @@ pub fn day_label(day: NaiveDate) -> String {
     }
 }
 
+/// One of our own names, taken apart: `clip_…`, `recording_…` or
+/// `screenshot_…`, its time, and what follows that.
+struct OwnName<'a> {
+    kind: &'static str,
+    at: NaiveDateTime,
+    rest: &'a str,
+}
+
+fn own_name(stem: &str) -> Option<OwnName<'_>> {
+    let (kind, after) = [("clip_", ""), ("recording_", "Recording "), ("screenshot_", "Screenshot ")].into_iter().find_map(|(prefix, kind)| Some((kind, stem.strip_prefix(prefix)?)))?;
+    let at = NaiveDateTime::parse_from_str(after.get(..19)?, "%Y-%m-%d_%H-%M-%S").ok()?;
+    Some(OwnName { kind, at, rest: after.get(19..).unwrap_or("").trim() })
+}
+
+/// What a card calls a clip, without the seconds: those are in its tip.
+pub struct CardName {
+    pub text: String,
+    /// It has a name of its own; else `text` is when it was captured.
+    pub named: bool,
+}
+
+/// A card's name for a file stem: "Rooftop ace" for a clip with a name,
+/// "14:51" for one without.
+pub fn card_name(stem: &str) -> CardName {
+    let Some(OwnName { kind, at, rest }) = own_name(stem) else {
+        return CardName { text: stem.to_owned(), named: true };
+    };
+    if let Some(name) = rest.strip_prefix("- ") {
+        return CardName { text: name.to_owned(), named: true };
+    }
+    let time = crate::clock::hm(&at);
+    CardName { text: if rest.is_empty() { format!("{kind}{time}") } else { format!("{kind}{time} {rest}") }, named: false }
+}
+
 /// Friendly title for a file stem: "clip_2026-10-01_14-51-01" → "14:51:01"
 /// (or "2:51:01 PM", see `clock`),
 /// "recording_…" → "Recording 14:51:01", "screenshot_…" → "Screenshot
@@ -376,26 +412,12 @@ pub fn day_label(day: NaiveDate) -> String {
 /// Mirage") → "3 kills on Mirage · 14:51:01"; anything else (a renamed clip)
 /// as is.
 pub fn title_for_stem(stem: &str) -> String {
-    let (kind, rest) = if let Some(r) = stem.strip_prefix("clip_") {
-        ("", r)
-    } else if let Some(r) = stem.strip_prefix("recording_") {
-        ("Recording ", r)
-    } else if let Some(r) = stem.strip_prefix("screenshot_") {
-        ("Screenshot ", r)
-    } else {
-        return stem.to_owned();
-    };
-    match rest.get(..19).and_then(|ts| NaiveDateTime::parse_from_str(ts, "%Y-%m-%d_%H-%M-%S").ok()) {
-        Some(ts) => {
-            let suffix = rest.get(19..).unwrap_or("").trim();
-            let time = crate::clock::time(&ts);
-            if let Some(details) = suffix.strip_prefix("- ") {
-                return format!("{details} · {kind}{time}");
-            }
-            if suffix.is_empty() { format!("{kind}{time}") } else { format!("{kind}{time} {suffix}") }
-        }
-        None => stem.to_owned(),
+    let Some(OwnName { kind, at, rest }) = own_name(stem) else { return stem.to_owned() };
+    let time = crate::clock::time(&at);
+    if let Some(details) = rest.strip_prefix("- ") {
+        return format!("{details} · {kind}{time}");
     }
+    if rest.is_empty() { format!("{kind}{time}") } else { format!("{kind}{time} {rest}") }
 }
 
 /// A safe file name for a clip, e.g. a card title "14:51:01" → "14.51.01".
@@ -496,6 +518,20 @@ mod tests {
         assert_eq!(title_for_stem("clip_2026-10-01_14-51-01 - 3 kills on Mirage"), "3 kills on Mirage · 14:51:01");
         assert_eq!(title_for_stem("recording_2026-10-01_14-51-01 - Ace on Mirage (edit)"), "Ace on Mirage (edit) · Recording 14:51:01");
         assert_eq!(sanitize_name("14:51:01 (edit)"), "14.51.01 (edit)");
+    }
+
+    #[test]
+    fn card_names() {
+        let name = |stem: &str| {
+            let n = card_name(stem);
+            (n.text, n.named)
+        };
+        assert_eq!(name("clip_2026-10-01_14-51-01"), ("14:51".to_owned(), false));
+        assert_eq!(name("clip_2026-10-01_14-51-01 (edit)"), ("14:51 (edit)".to_owned(), false));
+        assert_eq!(name("screenshot_2026-10-01_14-51-01"), ("Screenshot 14:51".to_owned(), false));
+        assert_eq!(name("clip_2026-10-01_14-51-01 - 3 kills on Mirage"), ("3 kills on Mirage".to_owned(), true));
+        assert_eq!(name("Ace clutch"), ("Ace clutch".to_owned(), true));
+        assert_eq!(name("clip_of_the_day"), ("clip_of_the_day".to_owned(), true));
     }
 
     #[test]
