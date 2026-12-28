@@ -38,13 +38,6 @@ pub fn sample_peaks(samples: &[f32], per: usize) -> Vec<[f32; 3]> {
 }
 
 /// RGBA pixels (`width` x `height`, alpha ignored) as a JPEG.
-/// Whether `source` is a link (a clip played from the cloud) rather than a
-/// file: ffmpeg reads it as it reads a file, but what reads files itself
-/// can't, and what reads a whole clip shouldn't.
-pub fn is_url(source: &Path) -> bool {
-    source.to_str().is_some_and(|s| s.starts_with("http://") || s.starts_with("https://"))
-}
-
 pub fn encode_jpeg(rgba: &[u8], width: u16, height: u16, quality: u8) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(64 * 1024);
     jpeg_encoder::Encoder::new(&mut out, quality).encode(rgba, width, height, jpeg_encoder::ColorType::Rgba).ok()?;
@@ -145,11 +138,8 @@ const MAC_CERTIFICATES: &str = "/etc/ssl/cert.pem";
 /// The ffmpeg shipped with the Mac app is a static build: its OpenSSL looks
 /// for the certificates it trusts where it was built
 /// (`/Volumes/ffmpeg_arm64/…`), which no Mac has, so it trusted no https
-/// address. A clip played from the cloud failed ("couldn't read this video")
-/// until its copy had come down. It's pointed at the system's; a choice of
-/// the user's own (`SSL_CERT_FILE` set) stays. Windows' build checks with
-/// Windows' own certificates (GnuTLS), and Linux's looks in /etc/ssl, where
-/// distributions keep them.
+/// address. Point it at the system's certificates unless the user
+/// has set `SSL_CERT_FILE`.
 #[cfg(target_os = "macos")]
 fn trust_system_certificates(cmd: &mut Command) {
     if std::env::var_os("SSL_CERT_FILE").is_none() && Path::new(MAC_CERTIFICATES).is_file() {
@@ -232,10 +222,10 @@ impl AudioStream {
 }
 
 /// What's in a clip: MP4 and MOV (ours, and most others) read here from
-/// their index, anything else by ffprobe. HASTECLIP_FFPROBE=1 asks ffprobe
+/// their index, anything else by ffprobe. REQUIEM_FFPROBE=1 asks ffprobe
 /// every time, to compare.
 pub fn probe(source: &Path) -> Result<ClipInfo> {
-    if std::env::var_os("HASTECLIP_FFPROBE").is_none()
+    if std::env::var_os("REQUIEM_FFPROBE").is_none()
         && let Ok(info) = probe_mp4(source)
     {
         return Ok(info);
@@ -424,14 +414,11 @@ pub struct ClipTag {
     pub id: Option<String>,
 }
 
-/// What clips from the app's earlier name carry in front of the same fields.
-const LEGACY_TAG: &str = concat!("heste", "clips:");
-
-/// The file comment for a clip: `hasteclip:mix=1,2 id=3f9c…`. Recordings start
+/// The file comment for a clip: `requiem:mix=1,2 id=3f9c…`. Recordings start
 /// with just the mix; the id is added the first time the clip is edited.
 pub fn clip_tag(mix: &[usize], id: Option<&str>) -> String {
     let list: Vec<String> = mix.iter().map(|n| n.to_string()).collect();
-    let mut tag = format!("hasteclip:mix={}", list.join(","));
+    let mut tag = format!("requiem:mix={}", list.join(","));
     if let Some(id) = id {
         tag += &format!(" id={id}");
     }
@@ -447,9 +434,7 @@ pub fn render_tag(edit: &Edit, id: Option<&str>) -> String {
 }
 
 pub fn parse_clip_tag(comment: &str) -> ClipTag {
-    // The older spelling of the tag (the first versions of this app, and the
-    // clips imported from them) reads the same.
-    let Some(rest) = comment.strip_prefix("hasteclip:").or_else(|| comment.strip_prefix(LEGACY_TAG)) else { return ClipTag::default() };
+    let Some(rest) = comment.strip_prefix("requiem:") else { return ClipTag::default() };
     let mut tag = ClipTag::default();
     for field in rest.split_whitespace() {
         if let Some(list) = field.strip_prefix("mix=") {
@@ -1135,60 +1120,6 @@ pub fn decode_audio(source: &Path, stream: usize) -> Result<Vec<f32>> {
     Ok(bytes.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect())
 }
 
-/// A stream's sound summarised in `points` stretches of equal length (the
-/// clip is `duration` seconds long): each one's lowest and highest sample
-/// and mean square, both channels together, as [`sample_peaks`] gives them.
-/// Read from ffmpeg as it decodes, so a long recording is never held whole.
-/// From the file's start, as it's played ([`IN_PLACE`]).
-pub fn audio_summary(source: &Path, stream: usize, duration: f64, points: usize) -> Result<Vec<[f32; 3]>> {
-    let frames = (duration.max(0.0) * PREVIEW_RATE as f64).ceil().max(1.0) as usize;
-    // Samples (two a frame) in each stretch.
-    let per = frames.div_ceil(points.max(1)).max(1) * 2;
-    let mut child = ffmpeg()
-        .args(["-hide_banner", "-loglevel", "error", "-i"])
-        .arg(source)
-        .args(["-map", &format!("0:a:{stream}"), "-af", IN_PLACE, "-ac", "2", "-ar", &PREVIEW_RATE.to_string()])
-        .args(["-f", "f32le", "-"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .context("failed to run ffmpeg")?;
-    let mut out = child.stdout.take().context("no ffmpeg output")?;
-    let mut summary = Vec::with_capacity(points + 1);
-    let (mut lo, mut hi, mut sq, mut n) = (f32::MAX, f32::MIN, 0.0f64, 0usize);
-    let mut buf = vec![0u8; 1 << 16];
-    let mut carry: Vec<u8> = Vec::new();
-    loop {
-        let got = out.read(&mut buf)?;
-        if got == 0 {
-            break;
-        }
-        carry.extend_from_slice(&buf[..got]);
-        let whole = carry.len() / 4 * 4;
-        for b in carry[..whole].chunks_exact(4) {
-            let v = f32::from_le_bytes([b[0], b[1], b[2], b[3]]);
-            lo = lo.min(v);
-            hi = hi.max(v);
-            sq += f64::from(v * v);
-            n += 1;
-            if n == per {
-                summary.push([lo, hi, (sq / n as f64) as f32]);
-                (lo, hi, sq, n) = (f32::MAX, f32::MIN, 0.0, 0);
-            }
-        }
-        carry.drain(..whole);
-    }
-    if n > 0 {
-        summary.push([lo, hi, (sq / n as f64) as f32]);
-    }
-    let status = child.wait()?;
-    if !status.success() && summary.is_empty() {
-        bail!("ffmpeg couldn't read the sound");
-    }
-    Ok(summary)
-}
-
 /// An RGBA frame.
 pub struct Frame {
     pub width: u32,
@@ -1485,7 +1416,7 @@ pub fn render_with_progress(
     // new" of the same clip), and they must never share intermediate files.
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let work = std::env::temp_dir().join(format!("hasteclip-render-{}-{n}", std::process::id()));
+    let work = std::env::temp_dir().join(format!("requiem-render-{}-{n}", std::process::id()));
     let _ = std::fs::remove_dir_all(&work);
     std::fs::create_dir_all(&work)?;
     let result = (|| -> Result<()> {
@@ -1773,7 +1704,7 @@ fn render_video(source: &Path, info: &ClipInfo, edit: &Edit, pieces: &[Piece], w
         let whole_rate = (rate - rate.round()).abs() < 1e-6 && rate >= 1.0;
         // A video to be shown turned (a phone's) ffmpeg turns as it renders
         // it; the card's frames are as stored, so it's left to ffmpeg.
-        if whole_rate && std::env::var_os("HASTECLIP_EXPORT_FFMPEG").is_none() && !mp4::turned(source) {
+        if whole_rate && std::env::var_os("REQUIEM_EXPORT_FFMPEG").is_none() && !mp4::turned(source) {
             let out_fps = rate.round() as u32;
             let job = capture::export::Job {
                 source,
@@ -2265,9 +2196,8 @@ pub(crate) mod test_clips {
 
 #[cfg(test)]
 mod tests {
-    /// The ffmpeg shipped with the Mac app reads https addresses (a clip
-    /// played from the cloud) trusting the system's certificates, in the
-    /// background too; one from elsewhere is left to its own.
+    /// The shipped ffmpeg trusts the system's certificates in the
+    /// background too. Other builds keep their defaults.
     #[cfg(target_os = "macos")]
     #[test]
     fn the_shipped_ffmpeg_trusts_the_macs_certificates() {
@@ -2286,34 +2216,6 @@ mod tests {
             assert_eq!(certificates(&background), system);
         }
         assert_eq!(certificates(&super::command(Path::new("ffprobe"), false)), None);
-    }
-
-    #[test]
-    fn a_sound_is_summarised_as_it_decodes() {
-        // A second of a tone at half the full scale (both sides: a clip's
-        // sound is stereo), then a second of silence.
-        let dir = std::env::temp_dir().join(format!("hasteclip-summary-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let file = dir.join("tone.m4a");
-        let made = super::ffmpeg()
-            .args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "aevalsrc=if(lt(t\\,1)\\,0.5*sin(2*PI*440*t)\\,0)|if(lt(t\\,1)\\,0.5*sin(2*PI*440*t)\\,0):d=2:s=48000", "-c:a", "aac"])
-            .arg(&file)
-            .stdin(std::process::Stdio::null())
-            .status()
-            .unwrap();
-        assert!(made.success());
-        let points = super::audio_summary(&file, 0, 2.0, 4).unwrap();
-        let _ = std::fs::remove_dir_all(&dir);
-        // Four stretches (a fifth, partial, if the decoder adds a little).
-        assert!((4..=5).contains(&points.len()), "{}", points.len());
-        for &[lo, hi, ms] in &points[..2] {
-            // Where it stops, the encoder overshoots a little.
-            assert!(hi > 0.4 && hi < 0.7 && lo < -0.4 && lo > -0.7, "{lo} {hi}");
-            assert!((ms.sqrt() - 0.5 / 2f32.sqrt()).abs() < 0.05, "{points:?}");
-        }
-        for &[lo, hi, _] in &points[2..4] {
-            assert!(lo.abs() < 0.05 && hi.abs() < 0.05, "{lo} {hi}");
-        }
     }
 
     #[test]
@@ -2367,7 +2269,7 @@ mod tests {
             ("ours.mp4", vec![
                 "-f", "lavfi", "-i", "testsrc2=s=1280x720:r=60:d=2", "-f", "lavfi", "-i", &tone(440), "-f", "lavfi", "-i", &tone(660), "-f", "lavfi", "-i", &tone(880),
                 "-map", "0", "-map", "1", "-map", "2", "-map", "3", "-c:v", "libx264", "-bf", "0", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-c:a", "aac",
-                "-metadata", "comment=hasteclip:mix=1,2 id=0123456789abcdef",
+                "-metadata", "comment=requiem:mix=1,2 id=0123456789abcdef",
                 "-metadata:s:a:0", "title=Mix", "-metadata:s:a:0", "handler_name=Mix",
                 "-metadata:s:a:1", "title=Desktop", "-metadata:s:a:1", "handler_name=Desktop",
                 "-metadata:s:a:2", "handler_name=Microphone",
@@ -2376,7 +2278,7 @@ mod tests {
             ("small709.mp4", ["-f", "lavfi", "-i", "testsrc2=s=640x360:r=30:d=1", "-c:v", "libx264", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709"].iter().map(|s| s.to_string()).collect()),
             ("big601.mp4", ["-f", "lavfi", "-i", "testsrc2=s=1280x720:r=30:d=1", "-c:v", "libx264", "-colorspace", "smpte170m", "-color_primaries", "smpte170m", "-color_trc", "smpte170m"].iter().map(|s| s.to_string()).collect()),
             ("colr.mp4", ["-f", "lavfi", "-i", "testsrc2=s=1280x720:r=30:d=1", "-c:v", "libx264", "-colorspace", "bt470bg", "-movflags", "+write_colr"].iter().map(|s| s.to_string()).collect()),
-            ("quicktime.mov", ["-f", "lavfi", "-i", "testsrc2=s=1920x1080:r=30:d=1", "-f", "lavfi", "-i", "sine=d=1", "-c:v", "libx264", "-c:a", "aac", "-metadata", "comment=hasteclip:mix=1", "-metadata:s:a:0", "title=Game"].iter().map(|s| s.to_string()).collect()),
+            ("quicktime.mov", ["-f", "lavfi", "-i", "testsrc2=s=1920x1080:r=30:d=1", "-f", "lavfi", "-i", "sine=d=1", "-c:v", "libx264", "-c:a", "aac", "-metadata", "comment=requiem:mix=1", "-metadata:s:a:0", "title=Game"].iter().map(|s| s.to_string()).collect()),
             ("film.mp4", ["-f", "lavfi", "-i", "testsrc2=s=1280x720:r=24000/1001:d=2", "-c:v", "libx264"].iter().map(|s| s.to_string()).collect()),
             // Copied from a keyframe (as freeing up space trims): the
             // picture edited to start late, its movie length longer than
@@ -2481,7 +2383,7 @@ mod tests {
         assert_eq!((fit.size(&info).1, fit.frame_rate(&info)), (480, 60.0));
     }
 
-    /// A clip as HasteClip records it, `secs` long: 1080p at `fps`, 40
+    /// A clip as Requiem records it, `secs` long: 1080p at `fps`, 40
     /// Mbit/s, with its sound.
     fn recording(secs: f64, fps: f64) -> ClipInfo {
         let sound = AudioStream { index: 0, title: None, in_mix: true };
@@ -2500,7 +2402,7 @@ mod tests {
     /// would starve it ([`carries`]).
     #[test]
     fn a_size_never_lowers_the_frame_rate() {
-        // As a link goes up: under 100 MB, with the mix.
+        // Limit the export to 100 MB with only the mix.
         let up = Output { max_mb: Some(100), mix_only: true, ..Default::default() };
         // Half a minute of 240 fps (150 MB as recorded): all its frames and
         // its whole picture, at the bitrate that fits.
@@ -2766,12 +2668,11 @@ mod tests {
 
     #[test]
     fn clip_tags() {
-        assert_eq!(clip_tag(&[1, 2], None), "hasteclip:mix=1,2");
-        assert_eq!(clip_tag(&[1], Some("ab12")), "hasteclip:mix=1 id=ab12");
-        assert_eq!(parse_clip_tag("hasteclip:mix=1,2,3"), ClipTag { mix: Some(vec![1, 2, 3]), id: None });
-        assert_eq!(parse_clip_tag(&format!("{LEGACY_TAG}mix=1 id=ab12")), ClipTag { mix: Some(vec![1]), id: Some("ab12".into()) }, "the older spelling");
-        assert_eq!(parse_clip_tag("hasteclip:mix=1 id=ab12"), ClipTag { mix: Some(vec![1]), id: Some("ab12".into()) });
-        assert_eq!(parse_clip_tag("hasteclip:mix="), ClipTag { mix: Some(vec![]), id: None });
+        assert_eq!(clip_tag(&[1, 2], None), "requiem:mix=1,2");
+        assert_eq!(clip_tag(&[1], Some("ab12")), "requiem:mix=1 id=ab12");
+        assert_eq!(parse_clip_tag("requiem:mix=1,2,3"), ClipTag { mix: Some(vec![1, 2, 3]), id: None });
+        assert_eq!(parse_clip_tag("requiem:mix=1 id=ab12"), ClipTag { mix: Some(vec![1]), id: Some("ab12".into()) });
+        assert_eq!(parse_clip_tag("requiem:mix="), ClipTag { mix: Some(vec![]), id: None });
         assert_eq!(parse_clip_tag("made with something else"), ClipTag::default());
     }
 }
@@ -2904,9 +2805,8 @@ mod cut_render_tests {
 
     /// Sound that starts after its picture in the file (as most of our
     /// clips' does: up to 21 ms) plays where the file puts it, with its
-    /// picture: decoded, summarised for the web's waveform, and saved whole,
-    /// from before where it starts, with a cut, and smaller with the mix
-    /// alone, as a link's copy is made (every frame made again: on the
+    /// picture, decoded and saved whole, from before where it starts,
+    /// with a cut, and smaller with the mix alone (encoded on the
     /// graphics card where there is one). Taken from its first sample on,
     /// it came a whole start early (79 ms here).
     #[test]
@@ -2932,32 +2832,20 @@ mod cut_render_tests {
         at("decoded", burst_at(&decode_audio(&src, 0).unwrap()), 1.0);
 
         // Saved: whole; from a frame in (before the sound starts, at 79
-        // ms); with 0.5 to 0.8 s cut out; and as a link's copy.
+        // ms), with 0.5 to 0.8 s cut out, and with just the mix.
         let whole = Edit::new(&info);
         let mut from_a_frame_in = whole.clone();
         from_a_frame_in.set_parts(&[(1.0 / 30.0, 2.5)]);
         let mut with_a_cut = whole.clone();
         with_a_cut.set_parts(&[(0.0, 0.5), (0.8, 2.5)]);
-        let link_copy = Edit { output: Output { height: Some(144), mix_only: true, ..Output::default() }, ..whole.clone() };
-        for (what, edit, flash) in [("saved whole", whole, 1.0), ("saved from a frame in", from_a_frame_in, 29.0 / 30.0), ("saved with a cut", with_a_cut, 0.7), ("a link's copy", link_copy, 1.0)] {
+        let mix_only = Edit { output: Output { height: Some(144), mix_only: true, ..Output::default() }, ..whole.clone() };
+        for (what, edit, flash) in [("saved whole", whole, 1.0), ("saved from a frame in", from_a_frame_in, 29.0 / 30.0), ("saved with a cut", with_a_cut, 0.7), ("mix only", mix_only, 1.0)] {
             render_to(&src, &info, &edit, &out, None).unwrap();
             assert!(flashes(&out, flash), "{what}: the flash at {flash}");
-            // The mix, then the track it's made of (a link's copy: the mix).
+            // The mix, then any individual tracks.
             for stream in 0..probe(&out).unwrap().audio.len() {
                 at(&format!("{what}, sound {stream}"), burst_at(&decode_audio(&out, stream).unwrap()), flash);
             }
-        }
-        // The web's waveform, a point every 0.1 s: the burst in the one
-        // from 1 s, next to none of it in the one before. By loudness (the
-        // burst's mean square is 0.125), not peaks: the file can put its
-        // sound a fraction of a millisecond early (Linux's ffmpeg 8 wrote
-        // this one's start as whole milliseconds: 0.6 ms), and the burst's
-        // first quarter cycle already peaks. 79 ms early, it was 0.1.
-        let points = audio_summary(&src, 0, 3.0, 30).unwrap();
-        let (before, from) = (points[9][2], points[10][2]);
-        println!("the web's waveform at 0.9 and 1.0 s: loudness {before:.4}, {from:.4}");
-        if !(before < 0.01 && from > 0.1) {
-            off.push("the web's waveform".into());
         }
         std::fs::remove_dir_all(&dir).unwrap();
         assert!(off.is_empty(), "the sound off its picture: {}", off.join(", "));
@@ -3100,7 +2988,7 @@ mod export_bench {
     /// same: as many frames, each showing the same moment (the pictures
     /// differ only by scaling and encoding: under a level in 8×8 blocks),
     /// the sound as long as the picture. HC_SRC: a 60 fps clip with sound;
-    /// HC_FAST: a 540 fps one. HASTECLIP_ENCODER picks the card's encoder.
+    /// HC_FAST: a 540 fps one. REQUIEM_ENCODER picks the card's encoder.
     #[test]
     #[ignore = "needs clips and a graphics card"]
     fn card_exports_match_ffmpegs() {
@@ -3142,11 +3030,11 @@ mod export_bench {
             render_to(source, &info, &edit, &card, None).unwrap();
             let card_s = t.elapsed().as_secs_f64();
             // SAFETY: the tests here run one at a time (--test-threads=1).
-            unsafe { std::env::set_var("HASTECLIP_EXPORT_FFMPEG", "1") };
+            unsafe { std::env::set_var("REQUIEM_EXPORT_FFMPEG", "1") };
             let t = std::time::Instant::now();
             render_to(source, &info, &edit, &theirs, None).unwrap();
             let ffmpeg_s = t.elapsed().as_secs_f64();
-            unsafe { std::env::remove_var("HASTECLIP_EXPORT_FFMPEG") };
+            unsafe { std::env::remove_var("REQUIEM_EXPORT_FFMPEG") };
             let (a, a_len) = frames_of(&card, 160);
             let (b, b_len) = frames_of(&theirs, 160);
             let diffs: Vec<f64> = a.iter().zip(&b).map(|(x, y)| x.iter().zip(y).map(|(p, q)| p.abs_diff(*q) as f64).sum::<f64>() / x.len() as f64).collect();

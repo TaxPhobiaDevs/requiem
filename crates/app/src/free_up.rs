@@ -313,18 +313,16 @@ impl Ask {
         let o = self.outcome.as_ref();
         let picture = items.filter(|i| i.len() == 1).zip(o).and_then(|(i, o)| {
             let edit = o.plans[0].render.as_ref()?;
-            Some(video_form::Making { info: &i[0].info, edit, cap: None }.comes_to().1)
+            Some(video_form::Making { info: &i[0].info, edit }.comes_to().1)
         });
         let words = o.map_or("Working it out…".to_owned(), |o| o.words(picture));
         let sizes = video_form::Sizes {
-            names: ["Now", "After"],
             now: o.map(|o| o.now),
             after: o.map(|o| o.now.saturating_sub(o.frees)),
             // (Deleting, and leaving them as they are, is known.)
             about: o.is_some_and(|o| o.smaller > 0 || (o.frees > 0 && o.choices.0 == Some(FreeUp::Trim))),
             words: &words,
             trouble: false,
-            why: None,
             pad: ui_kit::ROW_PAD,
         };
         video_form::size_card(ui, "free_up", &sizes);
@@ -491,8 +489,6 @@ impl App {
         if work.is_empty() {
             return;
         }
-        // Made smaller here: the cloud keeps the better copy it has.
-        self.keep_cloud_copies(work.iter().filter(|(_, _, p)| p.render.is_some()).map(|(t, _, _)| t.clip.clone()));
         let permanently = self.settings.delete_permanently;
         let smaller = work.iter().any(|(_, _, p)| p.render.is_some());
         let binned = !permanently && work.iter().any(|(_, _, p)| p.then == Some(FreeUp::Delete));

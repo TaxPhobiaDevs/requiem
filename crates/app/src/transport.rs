@@ -14,7 +14,7 @@ use crate::theme::{self, W, icon};
 use crate::ui_kit::{self, Btn, Kind};
 
 /// The header's height.
-pub const HEAD_H: f32 = 52.0;
+pub const HEAD_H: f32 = 44.0;
 /// The transport bar's height.
 pub const BAR_H: f32 = 52.0;
 /// The timeline ruler's height.
@@ -40,9 +40,7 @@ pub fn header(ui: &mut egui::Ui, title: &str, unsaved: bool, centre_w: f32, mut 
     let gap = ui.spacing().item_spacing.y;
     ui.allocate_rect(rect, Sense::hover());
     ui.add_space(-gap);
-    crate::shell::drag_window_area(ui, rect, "viewer_head");
-    // Clear of the traffic lights on macOS.
-    let left_pad = if crate::shell::under_titlebar() { 82.0 } else { 12.0 };
+    let left_pad = 12.0;
     // The actions first: they're pinned right and capped to their half, so the
     // name gets what's left.
     let half = rect.width() / 2.0;

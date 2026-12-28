@@ -50,16 +50,6 @@ pub(crate) enum Filter {
     Loose,
     /// One of your collections, by id.
     Collection(String),
-    /// The clips shared with a link: what anyone with their links can watch.
-    Shared,
-    /// The clips on this computer (screenshots too): what plays without the
-    /// internet, and edits at once.
-    Here,
-    /// The clips only in the cloud: they play from there.
-    CloudOnly,
-    /// Recently deleted: clips deleted from the cloud, kept there for 30
-    /// days (its own page).
-    Deleted,
 }
 
 /// Whether the library shows clips, screenshots or both: picked on the
@@ -83,28 +73,22 @@ impl ShowKind {
 }
 
 impl Filter {
-    pub(crate) fn matches(&self, clip: &clips::Clip, cols: &Collections, links: &crate::links::Links) -> bool {
+    pub(crate) fn matches(&self, clip: &clips::Clip, cols: &Collections) -> bool {
         match self {
             Filter::All => true,
             Filter::Folder(name) => clip.folder.as_ref() == Some(name),
             Filter::Loose => clip.folder.is_none(),
             Filter::Collection(id) => cols.contains(id, &clip.path),
-            Filter::Shared => links.get(&clip.path).is_some(),
-            Filter::Here => !clip.cloud_only(),
-            Filter::CloudOnly => clip.cloud_only(),
-            Filter::Deleted => false,
         }
     }
 
     /// Back to all clips once there's nothing left to show: the last clip of a
-    /// game moved or deleted, the last link stopped, or the collection
-    /// deleted. (An emptied collection stays: you may be about to fill it.)
-    pub fn retain(&mut self, clips: &[clips::Clip], cols: &Collections, links: &crate::links::Links) {
+    /// game moved or deleted, or the collection deleted. (An emptied
+    /// collection stays: you may be about to fill it.)
+    pub fn retain(&mut self, clips: &[clips::Clip], cols: &Collections) {
         let gone = match self {
             Filter::Collection(id) => cols.get(id).is_none(),
-            // Its own page, which says when it's empty.
-            Filter::Deleted => false,
-            _ => !clips.iter().any(|c| self.matches(c, cols, links)),
+            _ => !clips.iter().any(|c| self.matches(c, cols)),
         };
         if gone {
             *self = Filter::All;
@@ -112,8 +96,8 @@ impl Filter {
     }
 
     /// Make sure the clip at `path` is shown: all clips, if it isn't here.
-    pub fn reveal(&mut self, clips: &[clips::Clip], cols: &Collections, links: &crate::links::Links, path: &Path) {
-        if clips.iter().any(|c| c.path == path && !self.matches(c, cols, links)) {
+    pub fn reveal(&mut self, clips: &[clips::Clip], cols: &Collections, path: &Path) {
+        if clips.iter().any(|c| c.path == path && !self.matches(c, cols)) {
             *self = Filter::All;
         }
     }
@@ -244,13 +228,6 @@ impl Selection {
 }
 
 pub(crate) enum Action {
-    /// Back these clips up to cloud storage now.
-    BackUp(Vec<PathBuf>),
-    /// Keep these clips only in the cloud, freeing their room here: they
-    /// stay in the library, and play from there.
-    KeepOnlyInCloud(Vec<PathBuf>),
-    /// Bring these clips that are only in the cloud to this computer.
-    Download(Vec<PathBuf>),
     /// Drag the file out of the window (to another app / the desktop).
     DragOut(Vec<PathBuf>, Option<PathBuf>),
     /// Start dragging clips inside the window (from this clip's card).
@@ -259,9 +236,9 @@ pub(crate) enum Action {
     Drop(Vec<PathBuf>, DropOn),
     Share(PathBuf, ShareChoice),
     /// Write these clips, with their edits, markers and collections, to a
-    /// `.hasteclip` file (for another library).
+    /// `.requiem` file (for another library).
     Export(Vec<PathBuf>),
-    /// Ask for `.hasteclip` files and import their clips.
+    /// Ask for `.requiem` files and import their clips.
     Import,
     Rename(PathBuf),
     Open(PathBuf),
@@ -289,40 +266,27 @@ pub(crate) enum Action {
     Deselect,
     /// Delete the selected clips.
     TrashSelected,
-    /// Settings' Cloud storage pane (from the backup line under the views).
-    CloudSettings,
     /// Ask how to free up the space these edited clips' originals take.
     FreeUp(Vec<PathBuf>),
-    /// "Delete from the cloud?" for these clips.
-    DeleteFromCloud(Vec<PathBuf>),
 }
 
 impl App {
-    /// Delete clips the way the setting says: to the Recycle Bin, or for good.
-    /// Asks first when it's for good, or when one of them is in the cloud: it
-    /// goes from the account's other computers too, out of sight from here
-    /// (as Photos and Google Photos ask). A clip only here goes to the Bin at
-    /// once, as a file manager does, the toast offering Undo.
+    /// Delete clips the way the setting says: for good, which asks first, or
+    /// to the Recycle Bin at once, as a file manager does, the toast offering
+    /// Undo.
     pub(crate) fn delete_clips(&mut self, paths: &[PathBuf]) {
         if paths.is_empty() {
             return;
         }
-        if self.settings.delete_permanently || self.reaches_cloud(paths) {
+        if self.settings.delete_permanently {
             self.confirm_delete = Some(paths.to_vec());
         } else {
             self.delete_now(paths);
         }
     }
 
-    /// Whether deleting these reaches past this computer: one of them is in
-    /// the cloud (backed up, or only there).
-    pub(crate) fn reaches_cloud(&self, paths: &[PathBuf]) -> bool {
-        paths.iter().any(|p| self.in_places(p) || self.clips.iter().any(|c| c.path == *p && c.cloud_only()))
-    }
-
-    /// "Move … to the Recycle Bin?", "Delete … for good?" or, for clips in
-    /// the cloud, "Delete … from your library?", while clips wait for it, with
-    /// the clip's picture and name when it's one. Enter confirms.
+    /// "Delete ... for good?" (or "Move to the Recycle Bin?") while clips wait
+    /// for it, with the clip's picture and name when it's one. Enter confirms.
     pub(crate) fn delete_dialog(&mut self, ctx: &egui::Context) {
         let Some(paths) = self.confirm_delete.clone() else { return };
         let permanently = self.settings.delete_permanently;
@@ -332,15 +296,11 @@ impl App {
             _ => None,
         };
         let what = if paths.len() == 1 { "it" } else { "them" };
-        let shared = paths.iter().filter(|p| self.links.get(p).is_some()).count();
-        let in_cloud = paths.iter().filter(|p| self.in_places(p) || self.clips.iter().any(|c| c.path == **p && c.cloud_only())).count();
-        let title = match (permanently, in_cloud > 0, paths.len()) {
-            (true, _, 1) => "Delete for good?".to_owned(),
-            (true, _, n) => format!("Delete {n} clips for good?"),
-            (false, true, 1) => "Delete from your library?".to_owned(),
-            (false, true, n) => format!("Delete {n} clips from your library?"),
-            (false, false, 1) => format!("Move to the {bin}?"),
-            (false, false, n) => format!("Move {n} clips to the {bin}?"),
+        let title = match (permanently, paths.len()) {
+            (true, 1) => "Delete for good?".to_owned(),
+            (true, n) => format!("Delete {n} clips for good?"),
+            (false, 1) => format!("Move to the {bin}?"),
+            (false, n) => format!("Move {n} clips to the {bin}?"),
         };
         let tex = one.as_ref().and_then(|c| self.thumbs.get(ctx, c).and_then(|t| t.texture.clone()));
         let (mut yes, mut no) = (false, false);
@@ -350,30 +310,13 @@ impl App {
                 clip_row(ui, c, tex.as_ref(), None);
                 ui.add_space(8.0);
             }
-            // In the cloud, Recently deleted (said below) is where it comes back from.
             if permanently {
                 ui_kit::dialog_text(ui, &format!("You can't get {what} back."));
-            } else if in_cloud == 0 {
+            } else {
                 ui_kit::dialog_text(ui, &format!("You can get {what} back from the {bin}."));
             }
-            // Other people may be using its link.
-            match (shared, paths.len()) {
-                (0, _) => {}
-                (_, 1) => ui_kit::dialog_text(ui, "It's shared with a link: the link stops working too."),
-                (1, _) => ui_kit::dialog_text(ui, "One of them is shared with a link: that link stops working too."),
-                (n, _) => ui_kit::dialog_text(ui, &format!("{n} of them are shared with a link: those links stop working too.")),
-            }
-            // Its cloud copy is the same clip: it goes too (for 30 days).
-            match (in_cloud, paths.len()) {
-                (0, _) => {}
-                (_, 1) => ui_kit::dialog_text(ui, "It's removed from this computer and your other computers, and Recently deleted keeps it in the cloud for 30 days. To free up space here and keep it, choose Keep only in the cloud instead."),
-                (n, 1..) if n == paths.len() => ui_kit::dialog_text(ui, "They're removed from this computer and your other computers, and Recently deleted keeps them in the cloud for 30 days."),
-                (n, _) => ui_kit::dialog_text(ui, &format!("{n} of them are removed from your other computers too, and Recently deleted keeps them in the cloud for 30 days.")),
-            }
             ui_kit::dialog_buttons(ui, |ui| {
-                // A clip in the cloud leaves the library, not just this
-                // computer (the title says so): Delete, as on the web.
-                let label = if permanently || in_cloud > 0 { "Delete".to_owned() } else { format!("Move to {bin}") };
+                let label = if permanently { "Delete".to_owned() } else { format!("Move to {bin}") };
                 yes = ui.add(ui_kit::danger_button(label)).clicked();
                 no = ui.add(ui_kit::button("Cancel", false).ghost()).clicked();
             });
@@ -388,17 +331,15 @@ impl App {
         }
     }
 
-    /// Delete clips now, everywhere: here, and their cloud copies (to
-    /// Recently deleted at once, Undo restoring them). The player moves on to
-    /// the next clip if it was showing one of them.
+    /// Delete clips now. The player moves on to the next clip if it was
+    /// showing one of them.
     pub(crate) fn delete_now(&mut self, paths: &[PathBuf]) {
-        self.delete_as(paths, Deleting::Everywhere);
+        self.delete_as(paths, Deleting::User);
     }
 
-    /// Delete clips: everywhere, or (`Deleting::Download`) only the files
-    /// here, for good, the clips staying in the library from the cloud.
+    /// Delete clips: as Settings says, or for good to make room.
     pub(crate) fn delete_as(&mut self, paths: &[PathBuf], how: Deleting) {
-        let permanently = how != Deleting::Everywhere || self.settings.delete_permanently;
+        let permanently = how != Deleting::User || self.settings.delete_permanently;
         // Where the player goes if its clip goes: the next clip it steps to
         // (in what's shown, in its order), else the one before.
         let after = self.viewer.as_ref().map(|v| v.clip().to_path_buf()).filter(|c| paths.contains(c)).map(|current| {
@@ -418,32 +359,14 @@ impl App {
             media::pcm::release(p);
             crate::proxy::release(p);
         }
-        // Which are in the cloud, counted before their files go (a file
-        // that's gone has no version to compare).
-        let was_in_cloud: Vec<PathBuf> = paths.iter().filter(|p| self.in_cloud(p)).cloned().collect();
         let mut library = self.clips.clone();
         let (mut moved, mut busy) = (Vec::new(), 0);
         let mut error = None;
         // What's needed to put them back: what went to the Bin, and the
         // collections and moments they were in.
         let mut binned = Binned::default();
-        let mut freed = 0;
         for path in paths {
             let Some(i) = library.iter().position(|c| &c.path == path) else { continue };
-            // Only in the cloud: no file here. Deleted, its cloud copy goes to
-            // Recently deleted at once (Undo restores it).
-            if let Some(id) = library[i].cloud.clone() {
-                if how == Deleting::Everywhere {
-                    let clip = library.remove(i);
-                    let kept = (crate::moments::of(&clip.path), self.collections.list().iter().filter(|c| self.collections.contains(&c.id, &clip.path)).map(|c| c.id.clone()).collect::<Vec<_>>());
-                    binned.entries.push((clip.path.clone(), crate::cloud::Entry::new(id.clone(), None), false));
-                    self.cloud.index.deleted_cloud_only(&clip.path, &id);
-                    binned.clips.push((clip.path.clone(), kept.0, kept.1));
-                    binned.cloud.push(clip.path.clone());
-                    moved.push(clip.path);
-                }
-                continue;
-            }
             if self.renders.iter().any(|j| &j.source == path) {
                 busy += 1;
                 continue;
@@ -452,13 +375,11 @@ impl App {
             // with the last copy.
             let clip = library.remove(i);
             let kept = (crate::moments::of(&clip.path), self.collections.list().iter().filter(|c| self.collections.contains(&c.id, &clip.path)).map(|c| c.id.clone()).collect::<Vec<_>>());
-            let bytes = clip.size_bytes + clip.kept_bytes;
             match delete_when_free(&clip, &library, permanently) {
                 Ok(trashed) => {
                     binned.items.extend(trashed);
                     binned.clips.push((clip.path.clone(), kept.0, kept.1));
                     moved.push(clip.path);
-                    freed += bytes;
                 }
                 Err(e) => {
                     library.insert(i, clip);
@@ -470,72 +391,19 @@ impl App {
             [one] => crate::clips::title_for_stem(&one.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()),
             _ => format!("{} clips", moved.len()),
         };
-        // Only the files here: the clips stay where they are in the library,
-        // in their collections, with their markers and links, playing from
-        // the cloud.
-        if how == Deleting::Download {
-            for p in &moved {
-                let place = crate::cloud_ui::place_in_library(&self.settings.output_dir, p);
-                self.cloud.index.moved_to_cloud(p, place);
-            }
-            self.selection.clear();
-            self.refresh_clips();
-            if let Some(e) = error {
-                self.toast_error(format!("Couldn't remove it from this computer: {e}"));
-            } else if busy > 0 {
-                self.toast_error("Clips that are still saving an edit were kept.");
-            } else if !moved.is_empty() {
-                let is = if moved.len() == 1 { "is" } else { "are" };
-                self.toast_icon(crate::theme::icon::CLOUD_CHECK, format!("Freed {} on this computer. {what} {is} still in your library, from the cloud", crate::clips::human_bytes(freed)));
-            }
-            return;
-        }
         self.collections.forget(&moved);
         crate::moments::forget(&moved);
-        // Their links stop once Undo has had its moment. A cloud clip's link
-        // is its cloud copy's: it pauses with it in Recently deleted, and
-        // comes back if it's restored.
-        let shared = moved.iter().filter(|p| self.links.get(p).is_some()).count();
-        let in_cloud = moved.iter().filter(|p| was_in_cloud.contains(p) || binned.cloud.contains(p)).count();
-        for p in &moved {
-            match self.links.get(p).cloned() {
-                Some(l) if l.cloud.is_some() => {
-                    binned.links.push((p.clone(), l));
-                    self.links.remove(p);
-                }
-                _ => self.links.deleted(p),
-            }
-            // Its cloud copy too (it's the same clip): to Recently deleted.
-            if let Some(e) = self.cloud.index.get(p) {
-                binned.entries.push((p.clone(), e.clone(), true));
-            }
-            self.cloud.index.deleted(p);
-        }
         let bin = store::bin_name();
-        let links = match (shared, moved.len()) {
-            (0, _) => "",
-            (_, 1) => ". Its link stops working",
-            _ => ". Their links stop working",
-        };
-        let here_too = binned.cloud.len() < moved.len();
         if let Some(e) = error {
             self.toast_error(format!("Couldn't delete: {e}"));
         } else if how == Deleting::ForRoom {
             // Said by the caller.
         } else if busy > 0 {
             self.toast_error("Clips that are still saving an edit were kept.");
-        } else if !moved.is_empty() && in_cloud > 0 {
-            let here = match (here_too, permanently) {
-                (false, _) => String::new(),
-                (true, true) => " from this computer".to_owned(),
-                (true, false) => format!(" to the {bin}"),
-            };
-            let also = if here_too { ", and to Recently deleted in the cloud" } else { " to Recently deleted in the cloud" };
-            self.toast_action(egui_phosphor::regular::TRASH, format!("Moved {what}{here}{also}{links}"), "Undo", crate::shell::ToastAction::Undelete(binned));
         } else if !moved.is_empty() && permanently {
-            self.toast_icon(egui_phosphor::regular::TRASH, format!("Deleted {what}{links}"));
+            self.toast_icon(egui_phosphor::regular::TRASH, format!("Deleted {what}"));
         } else if !moved.is_empty() {
-            self.toast_action(egui_phosphor::regular::TRASH, format!("Moved {what} to the {bin}{links}"), "Undo", crate::shell::ToastAction::Undelete(binned));
+            self.toast_action(egui_phosphor::regular::TRASH, format!("Moved {what} to the {bin}"), "Undo", crate::shell::ToastAction::Undelete(binned));
         }
         self.selection.clear();
         self.refresh_clips();
@@ -560,15 +428,6 @@ impl App {
                     for id in collections {
                         self.collections.add(&id, std::slice::from_ref(&path));
                     }
-                    // Its link too, if it hasn't stopped yet, and its place
-                    // in the cloud (and its cloud copy back out of Recently
-                    // deleted, however long ago that went).
-                    self.links.undeleted(&path);
-                    let entry = binned.entries.iter().find(|(p, ..)| *p == path).map(|(_, e, file)| (e.clone(), *file));
-                    self.cloud_undeleted(&path, entry);
-                }
-                for (path, link) in binned.links {
-                    self.links.set(&path, link);
                 }
                 self.refresh_clips();
             }
@@ -576,107 +435,16 @@ impl App {
         }
     }
 
-    /// Whether a clip is in more than one place: here and in the cloud, or
-    /// only in the cloud and on another of the account's computers too.
-    /// Deleting it deletes it everywhere.
-    pub(crate) fn in_places(&self, path: &Path) -> bool {
-        match self.clips.iter().find(|c| c.path == path) {
-            Some(c) => match &c.cloud {
-                Some(id) => self.cloud.remote_of(id).is_some_and(|r| r.live() && !r.held_on.is_empty()),
-                // As the library last found its file: the delete button's
-                // words ask this every frame (see `in_cloud`).
-                None => self.backed_up(c),
-            },
-            None => self.in_cloud(path),
-        }
-    }
-
-    /// What deleting these clips says: "Delete" for clips in the cloud (from
-    /// the library everywhere: [`Self::delete_tip`] says so), else "Move to
-    /// Recycle Bin"; "…" where it asks first (deleting for good).
+    /// What deleting these clips says: "Move to Recycle Bin", or "Delete..."
+    /// for good (it asks first).
     pub(crate) fn delete_word(&self, paths: &[PathBuf]) -> String {
         let n = paths.len();
-        let asks = if self.settings.delete_permanently || self.reaches_cloud(paths) { "…" } else { "" };
-        let cloud_only = paths.iter().all(|p| self.clips.iter().any(|c| c.path == *p && c.cloud_only()));
-        if paths.iter().any(|p| self.in_places(p)) {
-            return if n == 1 { format!("Delete{asks}") } else { format!("Delete {n} clips{asks}") };
-        }
-        match (self.settings.delete_permanently || cloud_only, n) {
-            (true, 1) => format!("Delete{asks}"),
-            (true, n) => format!("Delete {n} clips{asks}"),
+        match (self.settings.delete_permanently, n) {
+            (true, 1) => "Delete…".to_owned(),
+            (true, n) => format!("Delete {n} clips…"),
             (false, 1) => format!("Move to {}", store::bin_name()),
             (false, n) => format!("Move {n} clips to {}", store::bin_name()),
         }
-    }
-
-    /// What deleting clips in the cloud does, said on hover: gone from the
-    /// library everywhere, kept 30 days in Recently deleted. (A clip only
-    /// here says "Move to Recycle Bin", which needs no more.)
-    pub(crate) fn delete_tip(&self, paths: &[PathBuf]) -> Option<String> {
-        let cloud_only = paths.iter().all(|p| self.clips.iter().any(|c| c.path == *p && c.cloud_only()));
-        let (it, they) = if paths.len() == 1 { ("it", "It's") } else { ("them", "They're") };
-        if paths.iter().any(|p| self.in_places(p)) {
-            Some(format!("From your library on every computer, and the cloud. Recently deleted keeps {it} 30 days"))
-        } else if cloud_only {
-            Some(format!("{they} in Recently deleted for 30 days, then gone for good"))
-        } else {
-            None
-        }
-    }
-
-    /// Clips deleted everywhere elsewhere (on another computer, or on the
-    /// web): their copies here to the Bin (always: they're in Recently
-    /// deleted in the cloud), leaving the library, their collections and
-    /// markers, as a delete here does. Nothing goes to the cloud (it has
-    /// it), and Undo brings back the files and their cloud copies.
-    pub(crate) fn bin_deleted_elsewhere(&mut self, paths: &[PathBuf]) {
-        let library = self.clips.clone();
-        let mut binned = Binned::default();
-        let mut moved = Vec::new();
-        for path in paths {
-            let Some(clip) = library.iter().find(|c| &c.path == path) else { continue };
-            media::pcm::release(path);
-            crate::proxy::release(path);
-            let rest: Vec<clips::Clip> = library.iter().filter(|c| &c.path != path).cloned().collect();
-            let kept = (crate::moments::of(&clip.path), self.collections.list().iter().filter(|c| self.collections.contains(&c.id, &clip.path)).map(|c| c.id.clone()).collect::<Vec<_>>());
-            match delete_when_free(clip, &rest, false) {
-                Ok(trashed) => {
-                    binned.items.extend(trashed);
-                    binned.clips.push((clip.path.clone(), kept.0, kept.1));
-                    if let Some(e) = self.cloud.index.forget(path) {
-                        binned.entries.push((path.clone(), e, true));
-                    }
-                    moved.push(path.clone());
-                }
-                // Not now (in use): looked at again in a moment.
-                Err(e) => log::warn!("couldn't put {} in the Bin as it was deleted everywhere: {e}", path.display()),
-            }
-        }
-        if moved.is_empty() {
-            return;
-        }
-        self.collections.forget(&moved);
-        crate::moments::forget(&moved);
-        for p in &moved {
-            match self.links.get(p).cloned() {
-                Some(l) if l.cloud.is_some() => {
-                    binned.links.push((p.clone(), l));
-                    self.links.remove(p);
-                }
-                _ => self.links.deleted(p),
-            }
-        }
-        self.selection.paths.retain(|p| !moved.contains(p));
-        self.refresh_clips();
-        let bin = store::bin_name();
-        let words = match moved.as_slice() {
-            [one] => {
-                let title = crate::clips::title_for_stem(&one.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default());
-                format!("{title} was deleted elsewhere, so it's in the {bin} here too")
-            }
-            _ => format!("{} clips were deleted elsewhere, so they're in the {bin} here too", moved.len()),
-        };
-        self.toast_action(egui_phosphor::regular::TRASH, words, "Undo", crate::shell::ToastAction::Undelete(binned));
     }
 
     /// Ask for a name for a new collection with these clips in it.
@@ -698,38 +466,19 @@ impl App {
             self.collections.remove(id, paths);
             self.toast_icon(egui_phosphor::regular::MINUS_CIRCLE, if paths.len() == 1 { format!("Removed from {name}") } else { format!("Removed {} clips from {name}", paths.len()) });
         }
-        // Their copies in the cloud are in it (or out of it) too.
-        for path in paths {
-            self.push_details(path);
-        }
         self.selection.clear();
     }
 
-    /// The clips in collection `id`, where they are.
-    fn collection_clips(&self, id: &str) -> Vec<PathBuf> {
-        let lib = self.collections.library();
-        self.collections.get(id).map(|c| c.clips.iter().map(|k| lib.join(k)).collect()).unwrap_or_default()
-    }
-
-    /// Delete collection `id`. Its clips stay in the library, and their
-    /// copies in the cloud aren't in it anymore either.
+    /// Delete collection `id`. Its clips stay in the library.
     pub(crate) fn commit_collection_delete(&mut self, id: &str) {
-        let clips = self.collection_clips(id);
         self.collections.delete(id);
-        self.library_filter.retain(&self.clips, &self.collections, &self.links);
-        for path in &clips {
-            self.push_details(path);
-        }
-        // Gone from the cloud too, and so from every computer.
-        self.cloud.look_soon();
+        self.library_filter.retain(&self.clips, &self.collections);
     }
 
     /// Rename collection `id` to `name` (checked by
-    /// [`crate::collections::check_name`]): renamed in the cloud too, and so
-    /// on every computer (its clips say it by id: they don't change).
+    /// [`crate::collections::check_name`]).
     pub(crate) fn commit_collection_rename(&mut self, id: &str, name: &str) {
         self.collections.rename(id, name);
-        self.cloud.look_soon();
     }
 
     pub(crate) fn rename_collection(&mut self, id: String) {
@@ -806,8 +555,6 @@ impl App {
                     Ok(name) => {
                         let paths = paths.clone();
                         let id = self.collections.create(&name);
-                        // In the cloud too, empty or not.
-                        self.cloud.look_soon();
                         if paths.is_empty() {
                             // Made to fill: show it, with how to.
                             self.library_filter = Filter::Collection(id);
@@ -835,8 +582,7 @@ impl App {
     }
 
     /// Move clips to another folder of the library (`None`: the library
-    /// itself). Their edits follow by id. Clips busy saving an edit or
-    /// uploading stay where they are.
+    /// itself). Their edits follow by id.
     pub(crate) fn move_clips(&mut self, ctx: &egui::Context, paths: &[PathBuf], folder: Option<String>) {
         let lib = self.settings.output_dir.clone();
         let dir = folder.as_ref().map_or(lib.clone(), |f| lib.join(f));
@@ -864,7 +610,7 @@ impl App {
         if let Some(e) = error {
             self.toast_error(format!("Couldn't move: {e}"));
         } else if busy > 0 {
-            self.toast_error("Clips that are still saving an edit or uploading were kept where they are.");
+            self.toast_error("Clips that are still saving an edit were kept where they are.");
         } else if moved == 1 {
             self.toast_icon(egui_phosphor::regular::FOLDERS, format!("Moved to {place}"));
         } else if moved > 1 {
@@ -874,34 +620,20 @@ impl App {
         self.refresh_clips();
     }
 
-    /// A clip's file moved (renamed, or to another folder): the player, the
-    /// editor and the "new" highlight follow it.
-    /// Move or rename a clip: its file, or (one only in the cloud) its place
-    /// in the library. Everything that goes by its place follows it, and the
-    /// cloud's copy has its new name and folder.
+    /// Move or rename a clip's file. Everything that goes by its place
+    /// follows it.
     pub(crate) fn place_clip(&mut self, ctx: &egui::Context, from: &Path, to: &Path) -> std::io::Result<()> {
-        self.place_clip_as(ctx, from, to, true)
-    }
-
-    /// [`App::place_clip`]; `tell`: the cloud's copy is told (not when the
-    /// change came from the cloud).
-    pub(crate) fn place_clip_as(&mut self, ctx: &egui::Context, from: &Path, to: &Path, tell: bool) -> std::io::Result<()> {
-        if !self.clips.iter().any(|c| c.path == from && c.cloud_only()) {
-            clips::rename(from, to)?;
-        }
+        clips::rename(from, to)?;
         self.follow_rename(ctx, from, to);
         self.refresh_clips();
-        if tell {
-            self.push_details(to);
-        }
         Ok(())
     }
 
+    /// A clip's file moved (renamed, or to another folder): its collections
+    /// and markers, the player, the editor and the "new" highlight follow it.
     pub(crate) fn follow_rename(&mut self, ctx: &egui::Context, from: &Path, to: &Path) {
         self.collections.follow(from, to);
         crate::moments::follow(from, to);
-        self.follow_links(from, to);
-        self.follow_cloud(from, to);
         if let Some((p, _)) = &mut self.last_saved
             && p == from
         {
@@ -938,12 +670,10 @@ impl App {
         }
         std::fs::rename(from, &to).map_err(|e| format!("Couldn't rename: {e}"))?;
         let inside: Vec<PathBuf> = self.clips.iter().filter(|c| c.path.parent() == Some(from)).map(|c| c.path.clone()).collect();
-        let mut moved = Vec::new();
         for path in inside {
             if let Some(file) = path.file_name() {
                 let new = to.join(file);
                 self.follow_rename(ctx, &path, &new);
-                moved.push(new);
             }
         }
         let (old, new) = (file_name_of(from), file_name_of(&to));
@@ -962,10 +692,6 @@ impl App {
             self.library_filter = Filter::Folder(new);
         }
         self.refresh_clips();
-        // Their copies in the cloud are in the renamed folder too.
-        for path in moved {
-            self.push_details(&path);
-        }
         Ok(())
     }
 
@@ -1062,10 +788,6 @@ pub(crate) fn clip_row(ui: &mut egui::Ui, clip: &clips::Clip, tex: Option<&egui:
 
 /// A way to get a clip out, picked from [`share_menu`].
 pub(crate) enum ShareChoice {
-    /// The Share with a link dialog: upload it for a link, or its link.
-    Link,
-    /// Copy its link (it's shared already).
-    CopyLink,
     Copy,
     /// A screenshot's picture on the clipboard (not its file).
     CopyImage,
@@ -1073,23 +795,20 @@ pub(crate) enum ShareChoice {
     Sheet(Pos2),
     Reveal,
     Mp3,
-    /// To a `.hasteclip` file, with its edit, markers and collections.
+    /// To a `.requiem` file, with its edit, markers and collections.
     Export,
 }
 
 /// The ways to get a clip out, shared by the library's Share button and
-/// right-click menu and the player's Share button. `linked`: the clip has a
-/// share link. `image`: it's a screenshot.
-pub(crate) fn share_menu(ui: &mut egui::Ui, anchor: Pos2, linked: bool, image: bool, cloud_only: bool) -> Option<ShareChoice> {
-    crate::library_view::share_items(ui, anchor, linked, image, cloud_only)
+/// right-click menu and the player's Share button.
+pub(crate) fn share_menu(ui: &mut egui::Ui, anchor: Pos2, image: bool) -> Option<ShareChoice> {
+    crate::library_view::share_items(ui, anchor, image)
 }
 
 impl App {
     /// Do what was picked in [`share_menu`] for `file`.
     pub(crate) fn share(&mut self, frame: &eframe::Frame, file: PathBuf, choice: ShareChoice) {
         match choice {
-            ShareChoice::Link => self.open_link_dialog(file),
-            ShareChoice::CopyLink => self.copy_link(&file),
             ShareChoice::Copy => match share::copy_file(&file) {
                 Ok(()) => self.toast(format!("Copied — paste it into any app ({})", crate::hotkey_label_cmd("V"))),
                 Err(e) => self.toast_error(format!("Couldn't copy the {}: {e}", if clips::is_image(&file) { "file" } else { "clip" })),
@@ -1183,30 +902,18 @@ fn delete_when_free(clip: &clips::Clip, library: &[clips::Clip], permanently: bo
 }
 
 /// Clips just deleted, for Undo: what went to the Bin (the clips and their
-/// edits), per clip its moments and collections, the clips that were only
-/// in the cloud, and the cloud clips' links (which go with their clips).
+/// edits), per clip its moments and collections.
 #[derive(Clone, Default)]
 pub struct Binned {
     items: Vec<store::Trashed>,
     clips: Vec<(PathBuf, crate::moments::Moments, Vec<String>)>,
-    cloud: Vec<PathBuf>,
-    links: Vec<(PathBuf, crate::links::Link)>,
-    /// The clips' places in the cloud's index (and whether each had a file
-    /// here): Undo puts them back and the cloud copies out of Recently
-    /// deleted, however long after (a delete sent long ago, or one made
-    /// elsewhere).
-    entries: Vec<(PathBuf, crate::cloud::Entry, bool)>,
 }
 
 /// How clips are deleted.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Deleting {
-    /// The clip, everywhere: here (to the Bin, or for good, as Settings
-    /// says), and its cloud copy to Recently deleted.
-    Everywhere,
-    /// Only its file here, for good: it's in the cloud, and stays in the
-    /// library, playing from there.
-    Download,
+    /// As the person asked: to the Bin, or for good, as Settings says.
+    User,
     /// For good, to keep the library under its size (`library_limit`),
     /// which says so itself.
     ForRoom,
@@ -1230,7 +937,6 @@ mod tests {
             original: None,
             folder: None,
             kept_bytes: 0,
-            cloud: None,
         }
     }
 
@@ -1256,7 +962,7 @@ mod tests {
     }
 }
 
-/// The days folded away in the library, kept in its `.hasteclip` folder so
+/// The days folded away in the library, kept in its `.requiem` folder so
 /// they stay folded next time. A new day starts open.
 pub(crate) struct FoldedDays {
     lib: PathBuf,
@@ -1347,7 +1053,7 @@ mod scale_tests {
     use std::time::{Instant, SystemTime};
 
     /// What the library does every frame, timed on a big library:
-    /// `cargo test -p hasteclip library_frame_cost -- --ignored --nocapture`.
+    /// `cargo test -p requiem library_frame_cost -- --ignored --nocapture`.
     #[test]
     #[ignore]
     fn library_frame_cost() {
@@ -1367,7 +1073,6 @@ mod scale_tests {
                     original: None,
                     folder: Some(folder),
                     kept_bytes: 0,
-                    cloud: None,
                 }
             })
             .collect();
@@ -1387,7 +1092,7 @@ mod scale_tests {
         let mut version = 0;
         let update = |shown: &mut crate::library_grid::Shown, f: &Filter, q: &str, v: u64| {
             shown.update(
-                crate::library_grid::Inputs { clips: &clips, library_version: v, collections: &cols, filter: f, kind: ShowKind::All, links: &crate::links::Links::default(), query: q, sort: crate::settings::LibrarySort::Newest, lengths_version: 0, placeholders: 0, new_renders: Vec::new(), renders: &[], render_sources: &[] },
+                crate::library_grid::Inputs { clips: &clips, library_version: v, collections: &cols, filter: f, kind: ShowKind::All, query: q, sort: crate::settings::LibrarySort::Newest, lengths_version: 0, placeholders: 0, new_renders: Vec::new(), renders: &[], render_sources: &[] },
                 false,
                 |_| None,
             )

@@ -1,42 +1,28 @@
-//! The window around the pages: the rail with the app's places, the recorder
-//! top right, page headings and toasts.
+//! The window around the pages: the rail with the app's places, page
+//! headings and toasts. (The bar over them is `topbar.rs`.)
 //!
 //! - **The rail** holds the places (Clips, Sources, Settings) as big filled
 //!   icons with a word under them, so a place can't be mistaken for a filter.
-//!   On macOS it runs to the top of the window, under the traffic lights.
-//! - **The recorder** sits in the same place on every page but the player and
-//!   editor: what's happening, then the one thing you'd do now (Start
-//!   clipping, Save clip, Stop recording, End stream). Clipping, recording
-//!   and streaming run together: each shows with its dot (live is purple)
-//!   and has a stop of its own beside the status. The ∨ by the status holds
-//!   the rest as plain actions, Go live among them.
 //! - **Toasts** rise in at the bottom, say what happened with an icon, and
 //!   can carry one action (Undo, Show).
 
 use std::time::{Duration, Instant};
 
-use capture::Mode;
 use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, vec2};
 
-use crate::settings::ShortcutAction as A;
+use crate::nav::{Exit, Place};
 use crate::theme::{self, W, icon};
-use crate::ui_kit::{self, Btn, Item, Kind};
+use crate::ui_kit::{self, Btn, Kind};
 use crate::ui_kit::Dismissed as _;
 use crate::{App, Page, thumbs};
 
 /// The rail's width.
 pub const RAIL_W: f32 = 78.0;
-/// The height of a page's heading row (the recorder's row).
-pub const HEAD_H: f32 = 52.0;
-
-/// Whether the window draws under a see-through title bar (macOS): the rail
-/// and headers keep clear of the traffic lights.
-pub fn under_titlebar() -> bool {
-    cfg!(target_os = "macos")
-}
+/// The height of a page's heading row.
+pub const HEAD_H: f32 = 44.0;
 
 /// macOS: the window's buttons (close, minimise, fullscreen) centred in a
-/// title bar as tall as the headings ([`HEAD_H`]), as Finder's are: an empty
+/// title bar as tall as the top bar (`topbar::H`), as Finder's are: an empty
 /// toolbar in the unified style does it, and macOS keeps them there through
 /// resizing, fullscreen and focus (moving the buttons by hand has to be
 /// redone after each, and flickers).
@@ -53,7 +39,7 @@ pub fn centre_window_buttons(window: &impl raw_window_handle::HasWindowHandle) {
     // this runs on the main thread (checked above).
     let view: &NSView = unsafe { h.ns_view.cast::<NSView>().as_ref() };
     let Some(window) = view.window() else { return };
-    let toolbar = NSToolbar::initWithIdentifier(mtm.alloc(), &NSString::from_str("hasteclip"));
+    let toolbar = NSToolbar::initWithIdentifier(mtm.alloc(), &NSString::from_str("requiem"));
     window.setToolbar(Some(&toolbar));
     window.setToolbarStyle(NSWindowToolbarStyle::Unified);
     place_window_buttons(view);
@@ -110,20 +96,12 @@ fn place_window_buttons(view: &objc2_app_kit::NSView) {
     }
 }
 
-/// Whether the page sits in a frame of the rail's colour, under a title bar
-/// of that colour (Windows): its top-left corner is rounded, with a hairline
-/// round its top and left edges, so the title bar and rail read as one frame
-/// around it. (macOS has no title bar; Linux's is the desktop's own colour.)
-pub fn framed_page() -> bool {
-    cfg!(target_os = "windows")
-}
-
-/// How round the page's top-left corner is, in the frame: Windows 11's own
-/// window corners.
+/// How round the page's top-left corner is, in the frame the top bar and the
+/// rail make round it: Windows 11's own window corners.
 pub const PAGE_CORNER: u8 = 8;
 
-/// The hairline round a framed page's top and left edges (see
-/// [`framed_page`]), on the page's outermost pixel. Drawn over the page.
+/// The hairline round a page's top and left edges, on its outermost pixel.
+/// Drawn over the page.
 pub fn page_edge(painter: &egui::Painter, page: Rect, color: Color32) {
     let (l, t) = (page.left() + 0.5, page.top() + 0.5);
     let r = PAGE_CORNER as f32 - 0.5;
@@ -136,43 +114,6 @@ pub fn page_edge(painter: &egui::Painter, page: Rect, color: Color32) {
     }
     points.push(Pos2::new(page.right(), t));
     painter.add(egui::Shape::line(points, Stroke::new(1.0, color)));
-}
-
-/// Windows: the title bar in `caption` (the rail's colour, or the page's
-/// where there's no rail) with the app's text colour, so it reads as part of
-/// the window. Runs every frame; only tells Windows when something changed.
-/// (Windows 10 ignores the colours and keeps its own, light or dark.)
-#[cfg(target_os = "windows")]
-pub fn tint_title_bar(window: &impl raw_window_handle::HasWindowHandle, caption: Color32, dark: bool) {
-    use raw_window_handle::RawWindowHandle;
-    use std::sync::atomic::{AtomicU32, Ordering};
-    use windows::Win32::Foundation::{COLORREF, HWND};
-    use windows::core::BOOL;
-    use windows::Win32::Graphics::Dwm::{DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
-    let colorref = |c: Color32| u32::from(c.r()) | u32::from(c.g()) << 8 | u32::from(c.b()) << 16;
-    // What Windows was last told: the caption colour, the dark flag, and a
-    // bit so it's never 0 (not yet).
-    static DONE: AtomicU32 = AtomicU32::new(0);
-    let now = colorref(caption) | u32::from(dark) << 24 | 1 << 25;
-    if DONE.load(Ordering::Relaxed) == now {
-        return;
-    }
-    let Ok(handle) = window.window_handle() else { return };
-    let RawWindowHandle::Win32(h) = handle.as_raw() else { return };
-    let hwnd = HWND(h.hwnd.get() as *mut _);
-    let p = if dark { &theme::DARK } else { &theme::LIGHT };
-    let caption = COLORREF(colorref(caption));
-    let text = COLORREF(colorref(p.text));
-    // The window buttons' glyphs follow the dark flag, not the caption colour.
-    let dark_flag = BOOL::from(dark);
-    // SAFETY: `hwnd` is our live top-level window; each value is the size
-    // and type the attribute takes.
-    unsafe {
-        let _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark_flag as *const _ as *const _, size_of::<BOOL>() as u32);
-        let _ = DwmSetWindowAttribute(hwnd, DWMWA_CAPTION_COLOR, &caption as *const _ as *const _, size_of::<COLORREF>() as u32);
-        let _ = DwmSetWindowAttribute(hwnd, DWMWA_TEXT_COLOR, &text as *const _ as *const _, size_of::<COLORREF>() as u32);
-    }
-    DONE.store(now, Ordering::Relaxed);
 }
 
 /// Windows: the window goes on drawing while it's held to move or resize
@@ -336,16 +277,10 @@ pub enum ToastAction {
     Show(std::path::PathBuf),
     /// Put clips just moved to the Bin back.
     Undelete(crate::library::Binned),
-    /// Copy the clip's share link.
-    CopyLink(std::path::PathBuf),
     /// Undo the last change to the Sources page's sources (one removed).
     UndoSources,
     /// Stop the import from other apps that's running.
     CancelTransfer,
-    /// Bring these clips, only in the cloud, to this computer.
-    Download(Vec<std::path::PathBuf>),
-    /// Bring these cloud clips back out of Recently deleted (by id).
-    Restore(Vec<String>),
     /// Open Settings at this pane.
     Settings(crate::settings_ui::Pane),
 }
@@ -366,10 +301,9 @@ impl App {
         let p = theme::pal(ui);
         let rect = ui.max_rect();
         ui.painter().rect_filled(rect, 0, p.ground);
-        // With the window's own title bar above (not macOS), the first
-        // place's pill is centred on the page heading's row, level with its
-        // title and buttons.
-        let top = rect.top() + if under_titlebar() { 52.0 } else { 9.0 };
+        // The first place's pill is centred on the page heading's row, level
+        // with its title and buttons.
+        let top = rect.top() + 5.0;
         let on = match self.page {
             Page::Clips | Page::View | Page::Edit => Page::Clips,
             Page::VoiceReview | Page::Settings => Page::Settings,
@@ -407,356 +341,6 @@ impl App {
         if let Some(choice) = feedback.and_then(|r| crate::feedback::item(ui, r)) {
             self.feedback(ui.ctx(), choice);
         }
-
-        // Dragging the empty rail moves the window (it has no title bar).
-        let rest = Rect::from_min_max(Pos2::new(rect.left(), rect.top()), Pos2::new(rect.right(), top - 4.0));
-        drag_window_area(ui, rest, "rail_top");
-        let below = Rect::from_min_max(Pos2::new(rect.left(), y), Pos2::new(rect.right(), feedback.map_or(rect.bottom(), |r| r.top() - 4.0)));
-        drag_window_area(ui, below, "rail_below");
-        // The edge between the rail and the page (a framed page draws its own,
-        // round its corner).
-        if !framed_page() {
-            ui.painter().vline(rect.right() - 0.5, rect.y_range(), Stroke::new(1.0, p.line));
-        }
-    }
-
-    /// The recorder: what's running (its ∨ opens the other options), a stop
-    /// for each, and the one action that makes sense now, with its shortcut.
-    /// Clipping, recording and streaming run at once: each has its dot (the
-    /// stream's purple), and each its own stop beside the status, but the
-    /// one the action stops. `compact`: a narrow window, so just the dots
-    /// and ∨, and the action without its shortcut.
-    pub(crate) fn recorder(&mut self, ui: &mut egui::Ui, compact: bool) {
-        let p = theme::pal(ui);
-        let state = self.rec_state;
-        let since = |t: Option<Instant>| thumbs::format_duration(t.map_or(Duration::ZERO, |t| t.elapsed()));
-        // Streaming first (it's what others see), then recording, then
-        // clipping (its reach said only when it's alone).
-        let mut parts: Vec<(Mode, Color32, &str, Option<String>)> = Vec::new();
-        if state.streaming {
-            parts.push((Mode::Stream, p.stream, "Live", Some(since(self.stream_started))));
-        }
-        if state.recording {
-            parts.push((Mode::Record, p.rec, "Recording", Some(since(self.rec_started))));
-        }
-        if state.clipping {
-            let alone = parts.is_empty();
-            parts.push((Mode::ReplayBuffer, p.live, "Clipping", alone.then(|| reach(self.settings.replay_seconds))));
-        }
-        let title_font = theme::font(13.0, W::Semibold);
-        let sub_font = theme::font(13.0, W::Medium);
-        // Clipping stopped while Steam records (Pause while Steam records).
-        let paused = parts.is_empty() && self.steam_pause.paused();
-        let words: Vec<(Color32, std::sync::Arc<egui::Galley>, Option<std::sync::Arc<egui::Galley>>)> = if parts.is_empty() {
-            let (title, sub) = if paused { ("Paused", Some("Steam is recording")) } else { ("Not clipping", None) };
-            let sub = sub.map(|s| ui.painter().layout_no_wrap(s.into(), sub_font.clone(), p.text3));
-            vec![(Color32::TRANSPARENT, ui.painter().layout_no_wrap(title.into(), title_font.clone(), p.text), sub)]
-        } else {
-            parts
-                .iter()
-                .map(|(_, color, title, sub)| {
-                    let t = ui.painter().layout_no_wrap((*title).to_owned(), title_font.clone(), p.text);
-                    let s = sub.as_ref().map(|s| ui.painter().layout_no_wrap(s.clone(), sub_font.clone(), p.text3));
-                    (*color, t, s)
-                })
-                .collect()
-        };
-        // Each part: its dot, then its words; the next part's dot 18 px on.
-        let part_w = |(_, t, s): &(Color32, std::sync::Arc<egui::Galley>, Option<std::sync::Arc<egui::Galley>>)| t.size().x + s.as_ref().map_or(0.0, |g| g.size().x + 6.0);
-        let stat_target = if compact {
-            15.0 + 14.0 * (words.len() as f32 - 1.0) + 34.0
-        } else {
-            27.0 + words.iter().map(part_w).sum::<f32>() + 30.0 * (words.len() as f32 - 1.0) + 8.0 + 20.0
-        };
-        let stat_w = theme::value(ui.ctx(), egui::Id::new("rec_stat_w"), stat_target, theme::NORMAL);
-        let saving = self.saving > 0;
-        // The one action: Save clip while clipping (what you'd do now),
-        // else the stop of what runs, else Start clipping. The app's main
-        // action, the same on every page.
-        let main = if state.clipping {
-            None
-        } else if state.recording {
-            Some(Mode::Record)
-        } else if state.streaming {
-            Some(Mode::Stream)
-        } else {
-            None
-        };
-        let btn = if state.clipping {
-            Btn::new(Kind::Primary, if saving { "Saving…" } else { "Save clip" })
-                // The keys that do the same: all that's kept.
-                .keys(self.settings.shortcuts.whole_clip().and_then(|a| self.shortcut_keys(a)))
-                .tip(format!("Save the last {}", crate::settings_ui::length_words(self.settings.replay_seconds)))
-        } else if state.recording {
-            Btn::new(Kind::Stop, "Stop recording").with_icon(egui_phosphor::fill::STOP).filled().keys(self.shortcut_keys(A::ToggleRecord)).tip("Stop and save the recording")
-        } else if state.streaming {
-            Btn::new(Kind::Live, "End stream").with_icon(egui_phosphor::fill::STOP).filled().tip("Stop streaming, everywhere it's going")
-        } else {
-            Btn::new(Kind::Primary, "Start clipping").keys(self.shortcut_keys(A::ToggleBuffer)).tip(if paused {
-                "Steam is recording. Clip anyway: it stays on until Steam's next recording".to_owned()
-            } else {
-                format!("Keep the last {} ready to save", crate::settings_ui::length_words(self.settings.replay_seconds))
-            })
-        }
-        .id("recorder_action");
-        let btn = if compact { btn.keys(None) } else { btn };
-        // A stop by the status for each thing running that the action
-        // doesn't stop. Each slot (the button and the gap after it) opens
-        // from nothing, so the pill and the action move with it instead of
-        // the button arriving at full width.
-        let stops: Vec<(Mode, f32)> = [Mode::Stream, Mode::Record, Mode::ReplayBuffer]
-            .into_iter()
-            .map(|m| (m, theme::toggle(ui.ctx(), egui::Id::new(("rec_stop", stop_key(m))), state.has(m) && main != Some(m), theme::NORMAL)))
-            .filter(|(_, t)| *t > 0.0)
-            .collect();
-        let stops_w: f32 = stops.iter().map(|(_, t)| (ui_kit::CONTROL_H + 2.0) * t).sum();
-        let total = 2.0 + stat_w + 2.0 + stops_w + btn.width(ui) + 2.0;
-        // Status first, then the stops, then the action: laid out left to
-        // right in a box allocated from the right.
-        ui.allocate_ui_with_layout(vec2(total, 34.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-            let (outer, _) = ui.allocate_exact_size(vec2(total, 34.0), Sense::hover());
-            ui.painter().rect_filled(outer, 8, p.control);
-            let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(outer.shrink(2.0)).layout(egui::Layout::left_to_right(egui::Align::Center)));
-            let ui = &mut inner;
-            ui.set_clip_rect(outer.shrink(2.0).intersect(ui.clip_rect()));
-            ui.spacing_mut().item_spacing.x = 2.0;
-            let (r, resp) = ui.allocate_exact_size(vec2(stat_w, 30.0), Sense::click());
-            let menu_id = egui::Id::new("recorder_menu");
-            let open = egui::Popup::is_id_open(ui.ctx(), menu_id);
-            let hv = theme::toggle(ui.ctx(), resp.id.with("hv"), resp.hovered() || open, theme::FAST);
-            let painter = ui.painter_at(r);
-            painter.rect_filled(r, ui_kit::RADIUS, theme::fade(p.control_h, hv));
-            // Clipped to the box while its width eases between compact and not.
-            let clip = ui.painter_at(r.with_max_x(r.right() - 24.0));
-            let time = ui.input(|i| i.time);
-            let mut x = r.left() + 15.0;
-            for (color, title, sub) in &words {
-                let c = Pos2::new(x, r.center().y);
-                if parts.is_empty() {
-                    painter.circle_stroke(c, 3.5, Stroke::new(1.5, p.text3));
-                } else {
-                    status_dot(&painter, c, *color, time);
-                }
-                if compact {
-                    x += 14.0;
-                    continue;
-                }
-                let mut tx = x + 12.0;
-                clip.galley(Pos2::new(tx, r.center().y - title.size().y / 2.0), title.clone(), p.text);
-                tx += title.size().x + 6.0;
-                if let Some(g) = sub {
-                    clip.galley(Pos2::new(tx, r.center().y - g.size().y / 2.0), g.clone(), p.text3);
-                    tx += g.size().x + 6.0;
-                }
-                x = tx - 6.0 + 18.0;
-            }
-            let turn = theme::toggle(ui.ctx(), resp.id.with("turn"), open, theme::NORMAL);
-            ui_kit::chevron(&painter, Pos2::new(r.right() - 14.0, r.center().y), 3.5, turn, p.text3);
-            let said = || {
-                let all: Vec<String> = parts.iter().map(|(_, _, t, s)| s.as_ref().map_or_else(|| (*t).to_owned(), |s| format!("{t}  {s}"))).collect();
-                if !all.is_empty() {
-                    all.join(" · ")
-                } else if paused {
-                    "Paused: Steam is recording".to_owned()
-                } else {
-                    "Not clipping".to_owned()
-                }
-            };
-            let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(if compact { said() } else { "More options".to_owned() });
-            egui::Popup::menu(&resp)
-                .id(menu_id)
-                .gap(6.0)
-                .align(egui::RectAlign::BOTTOM_END)
-                .frame(ui_kit::menu_frame(ui))
-                .style(ui_kit::menu_style)
-                .show(|ui| ui_kit::menu_body(ui, 240.0, |ui| self.recorder_menu(ui)));
-            // The stops sit by the status they act on, so the action stays
-            // at the edge.
-            let mut stop = None;
-            for (mode, t) in &stops {
-                ui.spacing_mut().item_spacing.x = 0.0;
-                let (slot, _) = ui.allocate_exact_size(vec2((ui_kit::CONTROL_H + 2.0) * t, ui_kit::CONTROL_H), Sense::hover());
-                ui.spacing_mut().item_spacing.x = 2.0;
-                let enabled = state.has(*mode) && !(*mode == Mode::ReplayBuffer && saving);
-                if self.stop_button(ui, slot, *t, enabled, *mode) {
-                    stop = Some(*mode);
-                }
-            }
-            match stop {
-                Some(Mode::ReplayBuffer) => self.stop_clipping(),
-                Some(Mode::Record) => self.stop_recording(),
-                Some(Mode::Stream) => self.end_stream(),
-                None => {}
-            }
-            if btn.show(ui).clicked() {
-                if state.clipping {
-                    self.save_clip();
-                } else if state.recording {
-                    self.stop_recording();
-                } else if state.streaming {
-                    self.end_stream();
-                } else {
-                    self.start_replay_buffer();
-                }
-            }
-        });
-    }
-
-    /// A stop by the recorder's status, at the left of `slot` (cut to it
-    /// while it opens), `t` of the way in. Quiet until pointed at, then the
-    /// colour of what it stops: the action stays the bright thing in the
-    /// bar. Its square has a touch of that colour, so stops side by side
-    /// can be told apart. True when clicked.
-    fn stop_button(&self, ui: &mut egui::Ui, slot: Rect, t: f32, enabled: bool, mode: Mode) -> bool {
-        let p = theme::pal(ui);
-        let rect = Rect::from_min_size(slot.left_top(), vec2(ui_kit::CONTROL_H, ui_kit::CONTROL_H));
-        let resp = ui.interact(rect.intersect(slot), egui::Id::new(("recorder_stop", stop_key(mode))), if enabled { Sense::click() } else { Sense::hover() });
-        let hv = theme::toggle(ui.ctx(), resp.id.with("hv"), enabled && resp.hovered(), theme::FAST);
-        let pressed = enabled && resp.is_pointer_button_down_on();
-        let painter = ui.painter_at(slot);
-        let alpha = t * if enabled || !self.rec_state.has(mode) { 1.0 } else { 0.4 };
-        let color = match mode {
-            Mode::Stream => p.stream,
-            Mode::Record | Mode::ReplayBuffer => p.rec,
-        };
-        let fill = theme::mix(p.control_h, color, hv);
-        let rect = if pressed { rect.shrink(0.5) } else { rect };
-        painter.rect_filled(rect, ui_kit::RADIUS, theme::fade(fill, alpha));
-        let square = Rect::from_center_size(rect.center(), vec2(10.0, 10.0));
-        let mark = match mode {
-            Mode::ReplayBuffer => p.text2,
-            Mode::Record => theme::mix(p.text2, p.rec, 0.55),
-            Mode::Stream => theme::mix(p.text2, p.stream, 0.65),
-        };
-        painter.rect_filled(square, 2, theme::fade(theme::mix(mark, Color32::WHITE, hv), alpha));
-        let (what, keys) = match mode {
-            Mode::ReplayBuffer => ("Stop clipping", self.shortcut_keys(A::ToggleBuffer)),
-            Mode::Record => ("Stop recording", self.shortcut_keys(A::ToggleRecord)),
-            Mode::Stream => ("End stream", None),
-        };
-        let key = keys.map(|k| format!("  {}", ui_kit::key_text(&k))).unwrap_or_default();
-        let resp = if enabled { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp };
-        resp.on_hover_text(format!("{what}{key}")).clicked() && enabled
-    }
-
-    /// The recorder's ∨: the other things to start or stop now, how the
-    /// stream's going, then shortcuts to what's recorded and how far back a
-    /// clip reaches. No status repeated.
-    fn recorder_menu(&mut self, ui: &mut egui::Ui) {
-        let state = self.rec_state;
-        // The bar's action stops this already (not repeated here).
-        let main = if state.clipping {
-            None
-        } else if state.recording {
-            Some(Mode::Record)
-        } else if state.streaming {
-            Some(Mode::Stream)
-        } else {
-            None
-        };
-        // Starting clipping is the action itself while nothing runs.
-        if state.clipping {
-            if Item::new("Stop clipping").icon(egui_phosphor::fill::STOP).keys(self.shortcut_keys(A::ToggleBuffer)).show(ui).clicked() {
-                self.stop_clipping();
-            }
-        } else if !state.idle() && Item::new("Start clipping").icon(egui_phosphor::fill::TIMER).keys(self.shortcut_keys(A::ToggleBuffer)).show(ui).clicked() {
-            self.start_replay_buffer();
-        }
-        if state.recording {
-            if main != Some(Mode::Record) && Item::new("Stop recording").icon(egui_phosphor::fill::STOP).keys(self.shortcut_keys(A::ToggleRecord)).show(ui).clicked() {
-                self.stop_recording();
-            }
-        } else if Item::new("Record until you stop").icon(egui_phosphor::fill::CIRCLE).keys(self.shortcut_keys(A::ToggleRecord)).show(ui).clicked() {
-            self.start_recording();
-        }
-        if capture::STREAMING {
-            if state.streaming {
-                if main != Some(Mode::Stream) && Item::new("End stream").icon(egui_phosphor::fill::STOP).show(ui).clicked() {
-                    self.end_stream();
-                }
-            } else if Item::new("Go live…").icon(egui_phosphor::fill::BROADCAST).show(ui).clicked() {
-                self.go_live_open = true;
-                ui.close();
-            }
-        }
-        if state.streaming {
-            ui_kit::menu_sep(ui);
-            for d in self.stream_status.get() {
-                Item::new(d.name.clone()).icon(egui_phosphor::regular::BROADCAST).value(link_words(&d)).enabled(false).show(ui);
-            }
-        }
-        ui_kit::menu_sep(ui);
-        if Item::new("Sources").icon(icon::FADERS).value(self.sources_summary()).show(ui).clicked() {
-            self.page = Page::Sources;
-        }
-        // The scene shown, switched from anywhere (live while capturing),
-        // and the preset in use (another needs a fresh capture: clipping
-        // starts again, once asked; never while recording or streaming).
-        if self.settings.scenes.len() > 1 {
-            let shown = self.settings.active_scene;
-            let scenes: Vec<(u64, String)> = self.settings.scenes.iter().map(|s| (s.id, s.name.clone())).collect();
-            let now = self.settings.scene().map(|s| s.name.clone()).unwrap_or_default();
-            let mut picked = None;
-            ui_kit::submenu(ui, Item::new("Scene").icon(icon::MONITOR_PLAY).value(now), |ui| {
-                for (id, name) in scenes {
-                    if Item::new(name).check(id == shown).show(ui).clicked() {
-                        picked = Some(id);
-                    }
-                }
-            });
-            if let Some(id) = picked {
-                self.show_scene(id);
-                ui.close();
-            }
-        }
-        if self.settings.presets.len() > 1 {
-            let using = self.settings.active_preset;
-            let presets: Vec<(u64, String)> = self.settings.presets.iter().map(|p| (p.id, p.name.clone())).collect();
-            let now = self.settings.preset().map(|p| p.name.clone()).unwrap_or_default();
-            let locked = self.presets_locked();
-            let mut picked = None;
-            ui_kit::submenu(ui, Item::new("Preset").icon(icon::STACK).value(now), |ui| {
-                for (id, name) in presets {
-                    let item = Item::new(name).check(id == using);
-                    let item = match &locked {
-                        Some(why) if id != using => item.enabled(false).tip(why.clone()),
-                        _ => item,
-                    };
-                    if item.show(ui).clicked() {
-                        picked = Some(id);
-                    }
-                }
-            });
-            if let Some(id) = picked {
-                self.pick_preset(id);
-                ui.close();
-            }
-        }
-        if state.streaming && Item::new("Streaming settings").icon(icon::GEAR).show(ui).clicked() {
-            self.open_settings(crate::settings_ui::Pane::Streaming);
-        }
-        // How far back a clip reaches: while clipping, or for when it starts.
-        if !(state.clipping || state.idle()) {
-            return;
-        }
-        let words = crate::settings_ui::length_words(self.settings.replay_seconds);
-        let mut picked = None;
-        ui_kit::submenu(ui, Item::new("Clip length").icon(icon::TIMER).value(words), |ui| {
-            for secs in crate::settings_ui::REPLAY_CHOICES {
-                if Item::new(crate::settings_ui::length_words(secs)).check(self.settings.replay_seconds == secs).show(ui).clicked() {
-                    picked = Some(secs);
-                }
-            }
-            ui_kit::menu_sep(ui);
-            if Item::new("Any length in Settings…").icon(icon::TEXT_T).show(ui).clicked() {
-                self.open_settings(crate::settings_ui::Pane::Clipping);
-                ui.close();
-            }
-        });
-        if let Some(secs) = picked {
-            self.settings.replay_seconds = secs;
-            ui.close();
-        }
     }
 
     /// What's recorded, in a few words: "osu!, mic, desktop".
@@ -784,20 +368,16 @@ impl App {
         parts.join(", ")
     }
 
-    /// A page's heading row: the title (and whatever `left` adds after it),
-    /// then the recorder on the right. Dragging its empty space moves the
-    /// window.
+    /// A page's heading row: the title, and whatever `left` adds after it.
     pub(crate) fn page_head(&mut self, ui: &mut egui::Ui, title: &str, left: impl FnOnce(&mut Self, &mut egui::Ui)) {
         self.page_head_folding(ui, title, |app, ui, _| left(app, ui));
     }
 
     /// [`Self::page_head`] for a heading with things it can fold away when
-    /// it's narrow (`left` gets `tight`: put them in a menu). Room runs out
-    /// in this order: first those fold, then the recorder drops its words.
+    /// it's narrow (`left` gets `tight`: put them in a menu).
     pub(crate) fn page_head_folding(&mut self, ui: &mut egui::Ui, title: &str, left: impl FnOnce(&mut Self, &mut egui::Ui, bool)) {
         let p = theme::pal(ui);
         let rect = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), HEAD_H));
-        drag_window_area(ui, rect, "page_head");
         ui.allocate_ui_with_layout(rect.size(), egui::Layout::left_to_right(egui::Align::Center), |ui| {
             ui.set_min_height(HEAD_H);
             ui.add_space(0.0);
@@ -805,42 +385,20 @@ impl App {
                 ui.label(theme::text(title, 20.0, W::Semibold).color(p.text));
                 ui.add_space(6.0);
             }
-            // Narrow: the recorder shrinks to its dot and action, and the
-            // left side (title, search) gets what's left, never under it.
-            // Compact only when the full one doesn't fit beside what the
-            // left side needs (both as wide as last frame; the left side's
-            // search can shrink, so it counts at its smallest).
-            // The left side's width, laid out in full and folded (each as
-            // last drawn; folded unknown until it's been drawn so: guessed).
-            let full_key = egui::Id::new(("page_head_right", false));
-            let left_key = |tight: bool| egui::Id::new(("page_head_left", title, tight));
-            let full_w = ui.data(|d| d.get_temp::<f32>(full_key)).unwrap_or(340.0);
-            let left_full = ui.data(|d| d.get_temp::<f32>(left_key(false))).unwrap_or(0.0);
-            let left_tight = ui.data(|d| d.get_temp::<f32>(left_key(true))).unwrap_or(left_full * 0.6);
-            let room = rect.right() - ui.cursor().min.x;
-            let fits = |left: f32| left + 16.0 + full_w <= room;
-            let tight = !fits(left_full);
-            let compact = tight && !fits(left_tight);
-            let key = egui::Id::new(("page_head_right", compact));
-            let right_w = ui.data(|d| d.get_temp::<f32>(key)).unwrap_or(if compact { 230.0 } else { 340.0 });
-            let left_rect = Rect::from_min_max(ui.cursor().min, Pos2::new((rect.right() - right_w - 16.0).max(ui.cursor().min.x + 40.0), rect.bottom()));
-            let mut lui = ui.new_child(egui::UiBuilder::new().max_rect(left_rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
+            // Folded only when all of it doesn't fit, as wide as it was last
+            // drawn in full (its search can shrink, so that counts at its
+            // smallest).
+            let key = egui::Id::new(("page_head_left", std::mem::discriminant(&self.page), title));
+            let full = ui.data(|d| d.get_temp::<f32>(key)).unwrap_or(0.0);
+            let rest = Rect::from_min_max(ui.cursor().min, rect.max);
+            let tight = full > rest.width();
+            let mut lui = ui.new_child(egui::UiBuilder::new().max_rect(rest).layout(egui::Layout::left_to_right(egui::Align::Center)));
             left(self, &mut lui, tight);
-            // What the left side took, less the search's give (it shrinks to 80).
-            let used = lui.min_rect().width();
-            let give = (ui_kit::SEARCH_W - 80.0).max(0.0);
-            let need = if title.is_empty() { used } else { (used - give).max(0.0) };
-            ui.data_mut(|d| d.insert_temp(left_key(tight), need));
-            let right = ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let start = ui.cursor().max.x;
-                self.recorder(ui, compact);
-                self.update_button(ui, compact);
-                // How the recording keeps up: warnings, and frame blending's rate.
-                self.skipped_warning(ui, compact);
-                self.blend_status(ui, compact);
-                start - ui.cursor().max.x
-            });
-            ui.data_mut(|d| d.insert_temp(key, right.inner));
+            if !tight {
+                let used = lui.min_rect().width();
+                let give = if title.is_empty() { 0.0 } else { ui_kit::SEARCH_W - 80.0 };
+                ui.data_mut(|d| d.insert_temp(key, (used - give).max(0.0)));
+            }
         });
     }
 
@@ -914,19 +472,11 @@ impl App {
             match a {
                 ToastAction::Show(clip) => {
                     let _ = frame;
-                    self.open_viewer(clip);
+                    self.leave_for(Exit::To(Place::View(clip)));
                 }
                 ToastAction::Undelete(binned) => self.undelete(binned),
-                ToastAction::CopyLink(clip) => self.copy_link(&clip),
                 ToastAction::UndoSources => self.undo_arrangement(),
                 ToastAction::CancelTransfer => self.cancel_transfer(),
-                ToastAction::Download(clips) => self.download_clips(&clips),
-                ToastAction::Restore(ids) => {
-                    let ctx = self.ctx();
-                    for id in ids {
-                        self.restore(&ctx, id);
-                    }
-                }
                 ToastAction::Settings(pane) => self.open_settings(pane),
             }
         }
@@ -1023,15 +573,6 @@ pub fn status_dot(painter: &egui::Painter, c: Pos2, color: Color32, time: f64) {
     painter.circle_filled(c, 4.0, color);
 }
 
-/// A stop's place in the recorder, for its id.
-fn stop_key(mode: Mode) -> &'static str {
-    match mode {
-        Mode::ReplayBuffer => "clip",
-        Mode::Record => "record",
-        Mode::Stream => "stream",
-    }
-}
-
 /// How a place streamed to is doing, in a few words: "Live 12:03",
 /// "Live 12:03 · can't keep up" (frames were left out in the last few
 /// seconds), "Connecting…", "Trying again in 8 s".
@@ -1045,31 +586,6 @@ pub(crate) fn link_words(d: &capture::stream::DestinationStatus) -> String {
         Link::Live { since } => format!("Live {}", thumbs::format_duration(since.elapsed())),
         Link::Waiting { at, .. } => format!("Trying again in {} s", at.saturating_duration_since(Instant::now()).as_secs().max(1)),
         Link::Ended => "Ended".into(),
-    }
-}
-
-/// Dragging this (empty) part of the window moves it: there's no title bar
-/// on macOS. Double-clicking zooms it, as a title bar does.
-pub fn drag_window_area(ui: &egui::Ui, rect: Rect, id: &str) {
-    if !under_titlebar() {
-        return;
-    }
-    let resp = ui.interact(rect, egui::Id::new(("drag_window", id)), Sense::click_and_drag());
-    // Only its own empty space: on a button or field in it, the button gets
-    // the click and the drag (egui hands a drag to whatever senses drags, so
-    // this asks which widget the pointer is on).
-    // (The ids first, then each looked up: egui's locks don't nest.)
-    let under: Vec<egui::Id> = ui.ctx().interaction_snapshot(|s| s.contains_pointer.iter().copied().collect());
-    let mine = under.into_iter().all(|w| w == resp.id || !is_interactive(ui.ctx(), w));
-    if !mine {
-        return;
-    }
-    if resp.drag_started_by(egui::PointerButton::Primary) {
-        ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
-    }
-    if resp.double_clicked() {
-        let max = ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false));
-        ui.ctx().send_viewport_cmd(egui::ViewportCommand::Maximized(!max));
     }
 }
 
@@ -1097,11 +613,6 @@ pub(crate) fn rail_cell(ui: &egui::Ui, r: Rect, id: egui::Id, glyph: &str, label
     ui.painter().text(Pos2::new(r.center().x, pill.bottom() + 9.0), Align2::CENTER_CENTER, label, theme::font(11.0, W::Medium), color);
 }
 
-/// Whether widget `id` (as drawn last frame) takes clicks or drags.
-fn is_interactive(ctx: &egui::Context, id: egui::Id) -> bool {
-    ctx.read_response(id).is_some_and(|r| r.sense.senses_click() || r.sense.senses_drag())
-}
-
 /// How far back a clip reaches, short: "last 1 hr", "last 1 min 30 sec". In
 /// words, as a clock ("1:00:00") read as a timer standing still.
 pub fn reach(secs: u32) -> String {
@@ -1112,26 +623,6 @@ pub fn reach(secs: u32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// The window's drag area with a button on it, the pointer over both:
-    /// no lock taken inside another (it froze the app).
-    #[test]
-    fn drag_area_over_a_button() {
-        if !under_titlebar() {
-            return;
-        }
-        let ctx = egui::Context::default();
-        let at = egui::pos2(40.0, 20.0);
-        for events in [vec![egui::Event::PointerMoved(at)], vec![], vec![]] {
-            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 300.0))), events, ..Default::default() };
-            let mut out = ctx.run_ui(raw, |ui| {
-                let rect = Rect::from_min_size(Pos2::ZERO, vec2(400.0, 52.0));
-                drag_window_area(ui, rect, "test");
-                ui.put(Rect::from_min_size(egui::pos2(20.0, 10.0), vec2(60.0, 30.0)), egui::Button::new("Button"));
-            });
-            out.textures_delta.clear();
-        }
-    }
 
     /// The status dot asks for the window to be drawn again (its ring
     /// breathing) 30 times a second while it has the focus, and not at all

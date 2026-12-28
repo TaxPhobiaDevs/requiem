@@ -1,7 +1,7 @@
-//! Demo recordings: the real app, driven by a script and recorded to a video,
-//! for the website. Only in a build with the `demo` feature, and only on when
-//! `HASTECLIP_DEMO_SCRIPT=<script.json>` is set
-//! (with `HASTECLIP_LIBRARY` pointing at a copy of a library, so nothing real
+//! Demo recordings: the real app, driven by a script and recorded to a
+//! video. Only in a build with the `demo` feature, and only on when
+//! `REQUIEM_DEMO_SCRIPT=<script.json>` is set
+//! (with `REQUIEM_LIBRARY` pointing at a copy of a library, so nothing real
 //! changes); otherwise every call here is one cheap check.
 //!
 //! The script moves a drawn pointer, clicks, drags and presses keys, fed to
@@ -51,12 +51,12 @@ use std::sync::mpsc;
 use egui::{Color32, Context, Event, Id, Key, Modifiers, PointerButton, Pos2, Rect, pos2, vec2};
 use serde::Deserialize;
 
-/// The script, when `HASTECLIP_DEMO_SCRIPT` names one. Only in a build with
+/// The script, when `REQUIEM_DEMO_SCRIPT` names one. Only in a build with
 /// the `demo` feature: in any other, demos are off and all of this is unused.
 fn script_path() -> Option<&'static PathBuf> {
     static PATH: OnceLock<Option<PathBuf>> = OnceLock::new();
     PATH.get_or_init(|| {
-        let path = std::env::var_os("HASTECLIP_DEMO_SCRIPT").map(PathBuf::from)?;
+        let path = std::env::var_os("REQUIEM_DEMO_SCRIPT").map(PathBuf::from)?;
         if !cfg!(feature = "demo") {
             fail(&format!("this build can't record demos ({}): build with `--features demo`", path.display()));
         }
@@ -812,14 +812,14 @@ fn draw_pointer(ctx: &Context, at: Pos2, down: bool) {
     painter.add(egui::Shape::line(outline, egui::Stroke::new(1.1, Color32::from_gray(20))));
 }
 
-/// The library the demo runs on (`HASTECLIP_LIBRARY`).
+/// The library the demo runs on (`REQUIEM_LIBRARY`).
 fn library() -> PathBuf {
-    std::env::var_os("HASTECLIP_LIBRARY").map(PathBuf::from).unwrap_or_else(|| fail("a demo runs on a copy of a library: set HASTECLIP_LIBRARY"))
+    std::env::var_os("REQUIEM_LIBRARY").map(PathBuf::from).unwrap_or_else(|| fail("a demo runs on a copy of a library: set REQUIEM_LIBRARY"))
 }
 
 /// Where the prepared clips wait, out of the library's sight.
 fn waiting_room() -> PathBuf {
-    std::env::temp_dir().join(format!("hasteclip-demo-saves-{}", std::process::id()))
+    std::env::temp_dir().join(format!("requiem-demo-saves-{}", std::process::id()))
 }
 
 /// The clips saving will hand over: moved out of the library now, in order.
@@ -943,10 +943,11 @@ impl Recorder {
                 let size = image.size;
                 let (child, want) = ffmpeg.get_or_insert_with(|| {
                     log::info!("demo: recording {}×{} at {fps} fps", size[0], size[1]);
+                    // H.264 takes even sizes only; the window can be any.
                     let child = media::ffmpeg()
                         .args(["-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgba", "-s"])
                         .arg(format!("{}x{}", size[0], size[1]))
-                        .args(["-r", &fps.to_string(), "-i", "-", "-c:v", "libx264", "-preset", "fast", "-crf", "16", "-pix_fmt", "yuv420p", "-movflags", "+faststart"])
+                        .args(["-r", &fps.to_string(), "-i", "-", "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2", "-c:v", "libx264", "-preset", "fast", "-crf", "16", "-pix_fmt", "yuv420p", "-movflags", "+faststart"])
                         .arg(&out)
                         .stdin(std::process::Stdio::piped())
                         .spawn()

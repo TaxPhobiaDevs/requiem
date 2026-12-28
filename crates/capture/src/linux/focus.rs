@@ -147,7 +147,7 @@ pub(crate) fn program_of(pid: u32) -> Option<PathBuf> {
 /// A Wine process's Windows program: the first argument that's a Windows
 /// path to an `.exe`, as a path here (Wine's `Z:` is `/`; other drives are
 /// in the prefix's `dosdevices`).
-fn windows_program(pid: u32) -> Option<PathBuf> {
+pub(super) fn windows_program(pid: u32) -> Option<PathBuf> {
     let cmdline = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
     let arg = cmdline
         .split(|b| *b == 0)
@@ -186,7 +186,7 @@ fn wine_prefix_of(pid: u32) -> Option<PathBuf> {
 }
 
 /// Every process of ours (the same user), by id.
-fn our_processes() -> Vec<u32> {
+pub(super) fn our_processes() -> Vec<u32> {
     // SAFETY: getuid can't fail.
     let me = unsafe { libc::getuid() };
     let Ok(dir) = std::fs::read_dir("/proc") else { return Vec::new() };

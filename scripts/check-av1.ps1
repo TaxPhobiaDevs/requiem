@@ -63,22 +63,18 @@ if ($mediaOk) {
     Write-Host ($mediaFullOut.Split("`n") | Where-Object { $_ -match 'FAILED|failures:' -or $_ -match 'test result:' } | Out-String)
 }
 
-cargo test -p hasteclip legacy_settings_json_defaults_to_h264
+cargo test -p requiem legacy_settings_json_defaults_to_h264
 $s1 = ($LASTEXITCODE -eq 0)
-cargo test -p hasteclip settings_ui
+cargo test -p requiem settings_ui
 $s2 = ($LASTEXITCODE -eq 0)
-cargo test -p hasteclip export_ui
+cargo test -p requiem export_ui
 $s3 = ($LASTEXITCODE -eq 0)
-cargo test -p hasteclip free_up::tests
+cargo test -p requiem free_up::tests
 $s4 = ($LASTEXITCODE -eq 0)
-cargo test -p hasteclip links::tests::a_clip_goes_as_it_is_unless_its_picture_changes
+cargo test -p requiem video_form
 $s5 = ($LASTEXITCODE -eq 0)
-cargo test -p hasteclip links::tests::av1_clip_always_transcodes_to_h264_for_web_links
-$s6 = ($LASTEXITCODE -eq 0)
-cargo test -p hasteclip links::tests::the_dialog_says_what_goes_up
-$s7 = ($LASTEXITCODE -eq 0)
-$appOk = ($s1 -and $s2 -and $s3 -and $s4 -and $s5 -and $s6 -and $s7)
-Record-Result 'Tier 1: app settings/export/free_up/links tests' $appOk 'AV1 UI + settings tests'
+$appOk = ($s1 -and $s2 -and $s3 -and $s4 -and $s5)
+Record-Result 'Tier 1: app settings/export/free_up/video_form tests' $appOk 'AV1 UI + settings tests'
 if (-not $appOk) { throw 'app AV1/UI unit tests failed' }
 
 Write-Host '=== 4. Tier 2 & 3 Hardware/Software AV1 Round-Trip & E2E Tests ==='
@@ -89,7 +85,7 @@ if (-not $t23Cap) { throw 'capture ignored AV1 tests failed' }
 
 cargo test -p media av1 -- --ignored --nocapture --test-threads=1
 $t3Media = ($LASTEXITCODE -eq 0)
-Record-Result 'Tier 3: media AV1 GPU export & H264 link transcode' $t3Media "exit $LASTEXITCODE"
+Record-Result 'Tier 3: media AV1 GPU export' $t3Media "exit $LASTEXITCODE"
 if (-not $t3Media) { throw 'media ignored AV1 test failed' }
 
 Write-Host '=== 5. Tier 4 Live Desktop AV1 Record + Direct GPU Decode Bench ==='

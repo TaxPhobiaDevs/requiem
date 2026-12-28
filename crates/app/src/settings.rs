@@ -1584,7 +1584,7 @@ impl GameTitles {
     }
 }
 
-/// Persisted to `<config_dir>/hasteclip/settings.json`. `#[serde(default)]` lets
+/// Persisted to `<config_dir>/requiem/settings.json`. `#[serde(default)]` lets
 /// older files load after new fields are added.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -1708,14 +1708,14 @@ pub struct RecordSettings {
     pub discord_presence: bool,
     /// Going live: where to, and how.
     pub stream: StreamCfg,
-    /// Saying "HasteClip that" saves a clip (while the replay buffer runs).
+    /// Saying the wake phrase saves a clip (while the replay buffer runs).
     /// Off until turned on: listening is yours to choose. (Every settings
     /// file has it, from the first version on, so a choice saved stays.)
     pub voice_clip: bool,
     /// Keep short snippets of the microphone around what the voice detector fires on or
     /// nearly fires on, to listen through and label (never sent anywhere by itself).
     pub voice_samples: bool,
-    /// The microphone "HasteClip that" is heard through: a sound source's
+    /// The microphone the wake phrase is heard through: a sound source's
     /// id. `None`, or one that isn't on the Sources page now (another
     /// preset's): the first microphone there.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1738,7 +1738,7 @@ pub struct RecordSettings {
     pub theme: Theme,
     /// Times of day in 12 hours or 24, or as the system has them.
     pub clock: Clock,
-    /// Closing the window keeps HasteClip running in the tray (where
+    /// Closing the window keeps Requiem running in the tray (where
     /// there is one) instead of quitting.
     pub close_to_tray: bool,
     /// Started with the computer, it waits in the tray (where there is
@@ -1762,12 +1762,6 @@ pub struct RecordSettings {
     /// Deleting a clip removes it for good instead of moving it to the
     /// Recycle Bin / Trash (then it asks first).
     pub delete_permanently: bool,
-    /// With a plan: clips go up to cloud storage by themselves, and an edited
-    /// one again as its new version.
-    pub cloud_backup: bool,
-    /// With a plan: clips not opened (nor saved) in this many days go to the
-    /// cloud only, freeing their room here. `None`: every clip stays.
-    pub keep_local_days: Option<u32>,
     /// Name clips after what happened in the game ("3 kills on Mirage"), for
     /// games that report it (CS2, Dota 2, League of Legends, osu!).
     pub game_details: bool,
@@ -1821,10 +1815,6 @@ pub struct RecordSettings {
     /// How the editor last saved an edit (its size, frame rate, quality,
     /// sound): a clip never edited starts with it.
     pub export: ExportKept,
-    /// How a clip last went up to a link, when that wasn't the usual (see
-    /// `links::default_output`): the next one starts with it.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub link_export: Option<ExportKept>,
     /// Asking for a star on GitHub: what's counted, and whether it was
     /// answered (see `star.rs`).
     pub star: crate::star::Ask,
@@ -1872,7 +1862,7 @@ impl Default for RecordSettings {
             pause_for_steam: false,
             auto_update: true,
             // On to begin with: friends see what you clip, and where to get
-            // HasteClip. Settings saved before keep theirs (off).
+            // Requiem. Settings saved before keep theirs (off).
             discord_presence: true,
             stream: StreamCfg::default(),
             voice_clip: false,
@@ -1889,13 +1879,10 @@ impl Default for RecordSettings {
             delete_permanently: false,
             run_as_admin: false,
             library_limit_gb: None,
-            cloud_backup: true,
-            keep_local_days: None,
             library_sort: LibrarySort::Newest,
             sound_layout: SoundLayout::Rows,
             sources_layout: SourcesLayout::default(),
             export: ExportKept::default(),
-            link_export: None,
             theme: Theme::System,
             clock: Clock::System,
             close_to_tray: true,
@@ -1931,7 +1918,7 @@ pub struct SaveSound {
     pub sound: String,
     /// 0..=1, applied on a curve (see `sound::gain`).
     pub volume: f32,
-    /// Sounds you've added, copied into HasteClip' own folder.
+    /// Sounds you've added, copied into Requiem's own folder.
     pub custom: Vec<CustomSound>,
     /// Recorded like any other app's sound (in what's recorded after it).
     pub recorded: bool,
@@ -1939,7 +1926,7 @@ pub struct SaveSound {
 
 impl Default for SaveSound {
     fn default() -> Self {
-        Self { enabled: true, sound: "horse".into(), volume: 0.5, custom: Vec::new(), recorded: true }
+        Self { enabled: true, sound: "chime".into(), volume: 0.5, custom: Vec::new(), recorded: true }
     }
 }
 
@@ -2222,27 +2209,27 @@ pub fn fps_choices(hz: Option<u32>) -> Vec<u32> {
 /// encoder takes 1080p at up to ~540 fps (2 ms a frame, one at a time).
 pub const MAX_FPS: u32 = 600;
 
-/// `~/Movies/hasteclip` on macOS, the platform video dir elsewhere, falling back
+/// `~/Movies/requiem` on macOS, the platform video dir elsewhere, falling back
 /// to the current dir if none is known.
 pub fn default_output_dir() -> PathBuf {
     dirs::video_dir()
         .or_else(dirs::home_dir)
         .unwrap_or_else(|| PathBuf::from("."))
-        .join("hasteclip")
+        .join("requiem")
 }
 
 fn settings_path() -> Option<PathBuf> {
-    dirs::config_dir().map(|d| d.join("hasteclip").join("settings.json"))
+    dirs::config_dir().map(|d| d.join("requiem").join("settings.json"))
 }
 
-/// Dev aid: `HASTECLIP_SETTINGS=<file>` loads the settings from that file
+/// Dev aid: `REQUIEM_SETTINGS=<file>` loads the settings from that file
 /// instead (to check a setup without touching the real one; dev-hook
 /// launches never save).
 fn load_path() -> Option<PathBuf> {
-    std::env::var_os("HASTECLIP_SETTINGS").map(PathBuf::from).or_else(settings_path)
+    std::env::var_os("REQUIEM_SETTINGS").map(PathBuf::from).or_else(settings_path)
 }
 
-/// HasteClip's first launch here: no settings saved where they would be,
+/// Requiem's first launch here: no settings saved where they would be,
 /// and no clips folder where clips go (`clips`: with no settings, the
 /// default one). Older versions saved settings only once one was changed,
 /// but made that folder as soon as clipping started, so one that kept every
@@ -3362,7 +3349,7 @@ impl RecordSettings {
         }
     }
 
-    /// A built-in sound that's gone (Silverfish) becomes the default, so the
+    /// A built-in sound that's gone (Silverfish, Horse) becomes the default, so the
     /// picker names what plays.
     fn upgrade_save_sound(&mut self) {
         let s = &self.save_sound.sound;
@@ -3625,7 +3612,7 @@ mod new_install_tests {
         let dir = std::env::temp_dir().join(format!("hc-new-install-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let (settings, clips) = (dir.join("settings.json"), dir.join("hasteclip"));
+        let (settings, clips) = (dir.join("settings.json"), dir.join("requiem"));
         assert!(new_install(Some(&settings), &clips));
         assert!(!new_install(None, &clips), "nowhere to keep settings, so no telling");
         std::fs::create_dir_all(&clips).unwrap();
@@ -5089,5 +5076,16 @@ mod scene_tests {
     fn legacy_settings_json_defaults_to_h264() {
         let s = RecordSettings::from_json(br#"{"fps":60,"video_bitrate_mbps":20}"#).expect("legacy json loads");
         assert_eq!(s.codec, VideoCodec::H264);
+    }
+
+    /// Saved when there were share links and cloud storage: what's left of
+    /// it loads, and those fields go.
+    #[test]
+    fn removed_settings_are_ignored() {
+        let old = br#"{"fps":120,"cloud_backup":true,"keep_local_days":30,"link_export":{"height":720}}"#;
+        let s = RecordSettings::from_json(old).expect("old settings load");
+        assert_eq!(s.fps, 120);
+        let new = s.to_json();
+        assert!(["cloud_backup", "keep_local_days", "link_export"].iter().all(|k| !new.contains(k)), "{new}");
     }
 }

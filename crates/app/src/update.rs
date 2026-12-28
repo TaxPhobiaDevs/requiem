@@ -9,7 +9,7 @@
 //! On Linux there's no installer: the release tarball, unpacked anywhere the
 //! user can write to, updates its own folder the same way
 //! (`crate::update_linux`). On macOS the app in Applications is replaced by
-//! the release's, once it's checked to be signed with HasteClip's
+//! the release's, once it's checked to be signed with Requiem's
 //! certificate, or only what's inside it when the account can't write to
 //! Applications (`crate::update_mac`).
 //!
@@ -29,8 +29,57 @@
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
-/// Where releases are published.
-pub const REPO: &str = "https://github.com/hasteclip/hasteclip";
+pub use capture::REPO;
+
+#[derive(serde::Deserialize)]
+pub(crate) struct Release {
+    pub tag_name: String,
+    pub body: Option<String>,
+    pub published_at: Option<String>,
+    draft: bool,
+    prerelease: bool,
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    assets: Vec<Asset>,
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[derive(serde::Deserialize)]
+struct Asset {
+    name: String,
+    browser_download_url: String,
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+impl Release {
+    pub fn asset(&self, name: &str) -> Option<String> {
+        let url = &self.assets.iter().find(|a| a.name == name)?.browser_download_url;
+        url.starts_with(&format!("{REPO}/releases/download/")).then(|| url.clone())
+    }
+}
+
+pub(crate) fn releases(count: usize) -> anyhow::Result<Vec<Release>> {
+    use anyhow::Context as _;
+    let response = ureq::get(&capture::releases_url(count))
+        .header("User-Agent", "Requiem-updater")
+        .header("Accept", "application/vnd.github+json")
+        .call();
+    let mut response = match response {
+        Err(ureq::Error::StatusCode(404)) => return Ok(Vec::new()),
+        other => other.context("GitHub didn't answer")?,
+    };
+    parse_releases(&response.body_mut().read_to_string()?).context("GitHub's answer didn't make sense")
+}
+
+fn parse_releases(json: &str) -> serde_json::Result<Vec<Release>> {
+    let mut releases: Vec<Release> = serde_json::from_str(json)?;
+    releases.retain(|r| !r.draft && !r.prerelease);
+    Ok(releases)
+}
+
+#[cfg(windows)]
+fn our_package(asset: &velopack::VelopackAsset) -> bool {
+    REPO.rsplit('/').next().is_some_and(|id| id.eq_ignore_ascii_case(&asset.PackageId))
+}
 
 /// First check after launch: right away, but after the window is up.
 const FIRST_CHECK_AFTER: Duration = Duration::from_secs(3);
@@ -103,7 +152,7 @@ impl Updater {
                     let mut s = shared.lock().unwrap();
                     s.status = Status::Idle;
                     // Downloaded last time, but the app didn't quit normally.
-                    if let Some(asset) = m.get_update_pending_restart() {
+                    if let Some(asset) = m.get_update_pending_restart().filter(our_package) {
                         s.status = Status::Ready(asset.Version.clone());
                         s.ready = Some(asset);
                     }
@@ -288,12 +337,17 @@ fn run(m: velopack::UpdateManager, shared: Arc<Mutex<Shared>>, check_now: mpsc::
         }
         set(Status::Checking);
         let update = match m.check_for_updates() {
-            Ok(velopack::UpdateCheck::UpdateAvailable(info)) => {
+            Ok(velopack::UpdateCheck::UpdateAvailable(info)) if our_package(&info.TargetFullRelease) => {
                 log::info!("update check: {} is out, downloading it", info.TargetFullRelease.Version);
                 info
             }
             Ok(_) => {
                 told.now(format!("up to date ({})", m.get_current_version_as_string()), false);
+                set(Status::UpToDate);
+                continue;
+            }
+            Err(velopack::Error::Network(e)) if matches!(*e, velopack::NetworkError::Http(ureq::Error::StatusCode(404))) => {
+                told.now("up to date".into(), false);
                 set(Status::UpToDate);
                 continue;
             }
@@ -476,5 +530,37 @@ impl Told {
             Change::First => log::log!(level, "update check: {found}"),
             Change::From(was, before) => log::log!(level, "update check: {found} (before this: {was}, {before})"),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn empty_releases() {
+        assert!(super::parse_releases("[]").unwrap().is_empty());
+        assert!(super::parse_releases("{}").is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn empty_windows_feed() {
+        use std::io::{BufRead, BufReader, Write};
+        use velopack::sources::{GithubSource, UpdateSource};
+
+        // Exercise Velopack's own GitHub parser without contacting GitHub.
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let source = GithubSource::new(&format!("http://{}/owner/repo", server.local_addr().unwrap()), None, false);
+        let handler = std::thread::spawn(move || {
+            let (mut socket, _) = server.accept().unwrap();
+            for line in BufReader::new(&socket).lines() {
+                if line.unwrap().is_empty() {
+                    break;
+                }
+            }
+            socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n[]").unwrap();
+        });
+        let feed = source.get_release_feed("win", &Default::default(), "").unwrap();
+        assert!(feed.Assets.is_empty());
+        handler.join().unwrap();
     }
 }

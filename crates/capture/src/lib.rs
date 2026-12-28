@@ -13,6 +13,14 @@
 
 use std::path::{Path, PathBuf};
 
+/// GitHub repository for application releases and the Linux web engine.
+pub const REPO: &str = env!("CARGO_PKG_REPOSITORY");
+
+pub fn releases_url(count: usize) -> String {
+    let path = REPO.trim_start_matches("https://github.com/");
+    format!("https://api.github.com/repos/{path}/releases?per_page={count}")
+}
+
 #[cfg(target_os = "macos")]
 mod aac;
 pub mod about;
@@ -43,6 +51,7 @@ pub mod layers;
 pub mod logging;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 mod rates;
+pub mod running;
 pub mod preview;
 pub mod webcam;
 pub mod sources;
@@ -758,7 +767,7 @@ pub enum VideoSource {
 /// is OBS Studio's own, loaded into the game the way OBS loads it, which is
 /// what anti-cheat software knows and lets in. It's never used on a game
 /// that doesn't allow it, nor on one it can't get into: one that runs as
-/// administrator while HasteClip doesn't, keeps other programs out of its
+/// administrator while Requiem doesn't, keeps other programs out of its
 /// process, or kept the hook out each time it was tried (see
 /// [`HookBlocked`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -793,7 +802,7 @@ pub enum HookBlocked {
     /// The game doesn't allow it: Counter-Strike 2 (its Trusted Mode can
     /// disconnect you from the match for it), Roblox, Destiny 2.
     NotAllowed,
-    /// It runs as administrator, and HasteClip doesn't.
+    /// It runs as administrator, and Requiem doesn't.
     Administrator,
     /// It keeps other programs out of its process, or kept the hook out each
     /// time it was tried: anti-cheat, by its name where it can be told.
@@ -831,7 +840,7 @@ pub fn window_game_capture_now(app: &str) -> Option<GameCaptureNow> {
 /// How a whole display is captured on Windows. Windows Graphics Capture draws
 /// a yellow border around the display on Windows 10 (Windows 11 lets us turn
 /// it off); Desktop Duplication draws none, but can only capture a display on
-/// the graphics card HasteClip uses. Games and apps are always recorded with
+/// the graphics card Requiem uses. Games and apps are always recorded with
 /// Windows Graphics Capture (or the game capture hook): Desktop Duplication
 /// only captures whole displays.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -1072,15 +1081,16 @@ pub fn foreground_exe() -> Option<String> {
     }
 }
 
-/// Whether the app in focus keeps HasteClip's shortcuts from it: on Windows,
-/// one that runs as administrator while HasteClip doesn't. Elsewhere, never.
-pub fn front_keeps_keys() -> bool {
+/// Whether the app in focus keeps Requiem's shortcuts from it: on Windows,
+/// one that runs as administrator while Requiem doesn't. Elsewhere, never.
+pub fn front_keeps_keys(pid: u32) -> bool {
     #[cfg(target_os = "windows")]
     {
-        win::front_above_us()
+        win::front_above_us(pid)
     }
     #[cfg(not(target_os = "windows"))]
     {
+        let _ = pid;
         false
     }
 }
@@ -1110,13 +1120,6 @@ pub fn foreground_app_path() -> Option<(String, PathBuf)> {
     {
         None
     }
-}
-
-/// The file name of a running app's bundle (`World of Warcraft.app`), by
-/// its id (bundle id, or executable for an app without one).
-#[cfg(target_os = "macos")]
-pub fn app_file_name(id: &str) -> Option<String> {
-    mac::windows::bundle_file_name(id)
 }
 
 /// Whether [`list_screens`] lists the actual screens, to pick from in the
@@ -2173,6 +2176,6 @@ mod app_icon_tests {
         assert_eq!(px.len(), 32 * 32 * 4);
         assert!(px.chunks_exact(4).any(|p| p[3] == 255), "some of it is opaque");
         assert!(px.chunks_exact(4).filter(|p| p[3] > 0).count() > 200, "it covers most of the square");
-        assert!(super::app_icon("no.such.app.hasteclip", 32).is_none());
+        assert!(super::app_icon("no.such.app.requiem", 32).is_none());
     }
 }

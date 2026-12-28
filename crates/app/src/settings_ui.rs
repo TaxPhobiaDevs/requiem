@@ -15,6 +15,7 @@
 use crate::ui_kit::Dismissed as _;
 use egui::{Align2, Color32, FontId, Pos2, Rect, vec2};
 
+use crate::nav::{Exit, Place};
 use crate::settings::{self, Container, Encoder, OutputResolution, ShortcutAction, StreamDestination, StreamService};
 use crate::theme::{self, W, icon};
 use crate::ui_kit::{self, Btn, Choice, ChoiceField, Chosen, FIELD_W, Item, Kind, Preset, Row, Seg, ValueField};
@@ -41,18 +42,13 @@ pub(crate) enum Pane {
     #[cfg(target_os = "macos")]
     Permissions,
     App,
-    /// Signing in, the plan (see `account_ui.rs`).
-    Account,
-    /// The library in the cloud: its room, backing up, what stays on this
-    /// computer (see `cloud_ui.rs`).
-    Cloud,
 }
 
 impl Pane {
     #[cfg(target_os = "macos")]
-    pub(crate) const ALL: [Pane; 9] = [Pane::Clipping, Pane::Video, Pane::Streaming, Pane::Clips, Pane::Shortcuts, Pane::Permissions, Pane::App, Pane::Account, Pane::Cloud];
+    pub(crate) const ALL: [Pane; 7] = [Pane::Clipping, Pane::Video, Pane::Streaming, Pane::Clips, Pane::Shortcuts, Pane::Permissions, Pane::App];
     #[cfg(not(target_os = "macos"))]
-    pub(crate) const ALL: [Pane; 8] = [Pane::Clipping, Pane::Video, Pane::Streaming, Pane::Clips, Pane::Shortcuts, Pane::App, Pane::Account, Pane::Cloud];
+    pub(crate) const ALL: [Pane; 6] = [Pane::Clipping, Pane::Video, Pane::Streaming, Pane::Clips, Pane::Shortcuts, Pane::App];
 
     /// The panes there are here (Streaming only where it streams).
     pub(crate) fn here() -> impl Iterator<Item = Pane> {
@@ -69,8 +65,6 @@ impl Pane {
             #[cfg(target_os = "macos")]
             Pane::Permissions => "Permissions",
             Pane::App => "App",
-            Pane::Account => "Account",
-            Pane::Cloud => "Cloud storage",
         }
     }
 
@@ -86,8 +80,6 @@ impl Pane {
             #[cfg(target_os = "macos")]
             Pane::Permissions => f::SHIELD_CHECK,
             Pane::App => f::APP_WINDOW,
-            Pane::Account => f::USER_CIRCLE,
-            Pane::Cloud => f::CLOUD,
         }
     }
 
@@ -95,7 +87,8 @@ impl Pane {
     /// the heading), the others under their own.
     fn groups(self) -> &'static [&'static str] {
         match self {
-            Pane::Clipping => &["Clipping", "Saved sound", "Voice"],
+            Pane::Clipping if crate::voice::PHRASE.is_some() => &["Clipping", "Saved sound", "Voice"],
+            Pane::Clipping => &["Clipping", "Saved sound"],
             Pane::Video => &["Video", "Motion", "File", "Capture"],
             Pane::Streaming => &["Streaming"],
             Pane::Clips => &["Clips", "Screenshots"],
@@ -103,8 +96,6 @@ impl Pane {
             #[cfg(target_os = "macos")]
             Pane::Permissions => &["Permissions"],
             Pane::App => &["App", "About"],
-            Pane::Account => &["Account"],
-            Pane::Cloud => &["Cloud storage"],
         }
     }
 }
@@ -125,7 +116,7 @@ impl Filter {
 /// it's on this system at all).
 fn group_matches(name: &str, f: &Filter) -> bool {
     match name {
-        "Clipping" => f.shows(&["clip length", "replay buffer duration", "start clipping when hasteclip opens", "auto start", "memory"]) || f.shows(STEAM_WORDS),
+        "Clipping" => f.shows(&["clip length", "replay buffer duration", "start clipping when requiem opens", "auto start", "memory"]) || f.shows(STEAM_WORDS),
         "Video" => f.shows(RESOLUTION_WORDS) || f.shows(SHAPE_WORDS),
         "Motion" => f.shows(FPS_WORDS) || capture::frame_blending() && f.shows(BLEND_WORDS),
         "File" => f.shows(CODEC_WORDS) || f.shows(QUALITY_WORDS) || f.shows(ENCODER_WORDS) || f.shows(FORMAT_WORDS),
@@ -137,19 +128,22 @@ fn group_matches(name: &str, f: &Filter) -> bool {
         "Shortcuts" => f.shows(&["shortcuts", "hotkey", "keyboard", "save clip", "take a screenshot", "start or stop clipping", "start or stop recording", "fullscreen games", "input monitoring", "permission", "system settings"]),
         #[cfg(target_os = "macos")]
         "Permissions" => crate::setup::Need::ALL.iter().any(|n| f.shows(n.words()) || f.shows(&[n.label()])) || f.shows(&["permissions", "privacy", "allow"]),
-        "Voice" => f.shows(&["save by voice", "hasteclip that", "speech", "command", "voice samples", "review", "keep", "improve", "listen to", "microphone"]),
-        "App" => (crate::elevate::OFFERED && f.shows(&["run as administrator", "administrator", "admin", "elevated", "shortcuts in games"])) || f.shows(&["appearance", "theme", "dark", "light", "system", "clock", "time", "12-hour", "24-hour", "am", "pm", "open at login", "autostart", "startup", "start with", "start in the tray", "start in the menu bar", "start minimized", "start minimised", "closing the window", "tray", "menu bar", "quit", "discord", "activity", "rich presence"]),
+        "Voice" => f.shows(&["save by voice", "speech", "command", "voice samples", "review", "keep", "improve", "listen to", "microphone"]),
+        "App" => (crate::elevate::OFFERED && f.shows(&["run as administrator", "administrator", "admin", "elevated", "shortcuts in games"])) || f.shows(&["appearance", "theme", "dark", "light", "system", "clock", "time", "12-hour", "24-hour", "am", "pm", "open at login", "autostart", "startup", "start with", "start in the tray", "start in the menu bar", "start minimized", "start minimised", "closing the window", "tray", "menu bar", "quit"]) || (crate::discord::CLIENT_ID.is_some() && f.shows(&["discord", "activity", "rich presence"])),
         "About" => f.shows(&["update", "version", "what's new", "license", "licence", "about", "source code", "copyright", "open source", "reset", "defaults"]),
-        "Account" => f.shows(crate::account_ui::ACCOUNT_WORDS),
-        "Cloud storage" => f.shows(crate::cloud_ui::CLOUD_WORDS),
         _ => false,
     }
 }
 
 impl App {
+    /// Go to Settings at `pane` (out of the editor, once it lets go).
+    pub(crate) fn open_settings(&mut self, pane: Pane) {
+        self.leave_for(Exit::To(Place::Settings(pane)));
+    }
+
     /// Settings at `pane`, as the panel opens it: the search cleared and
     /// Clip names closed.
-    pub(crate) fn open_settings(&mut self, pane: Pane) {
+    pub(crate) fn show_settings(&mut self, pane: Pane) {
         self.page = Page::Settings;
         self.settings_pane = pane;
         self.settings_query.clear();
@@ -197,7 +191,6 @@ impl App {
         let side = ui_kit::PAGE_MARGIN as f32 - 10.0;
         let inner = Rect::from_min_max(rect.min + vec2(side, 0.0), rect.max - vec2(0.0, side));
         let head = Rect::from_min_size(inner.min, vec2(inner.width(), crate::shell::HEAD_H));
-        crate::shell::drag_window_area(ui, Rect::from_min_size(head.min, vec2(70.0, head.height())), "settings_panel_head");
         let title_x = rect.left() + ui_kit::PAGE_MARGIN as f32;
         let mut hui = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(Pos2::new(title_x, head.top()), head.max)).layout(egui::Layout::left_to_right(egui::Align::Center)));
         hui.label(theme::text("Settings", 20.0, W::Semibold).color(p.text));
@@ -325,8 +318,6 @@ impl App {
             "Voice" => self.voice_group(ui, f),
             "App" => self.app_group(ui, f),
             "About" => self.about_group(ui, f),
-            "Account" => self.account_group(ui, f),
-            "Cloud storage" => self.cloud_group(ui, f),
             _ => {}
         }
     }
@@ -383,8 +374,8 @@ impl App {
                     self.length_field(ui);
                 });
             }
-            if f.shows(&["start clipping when hasteclip opens", "auto start"]) {
-                l.row(Row::new("Start clipping when HasteClip opens"), |ui| ui_kit::switch(ui, &mut self.settings.auto_start_buffer));
+            if f.shows(&["start clipping when requiem opens", "auto start"]) {
+                l.row(Row::new("Start clipping when Requiem opens"), |ui| ui_kit::switch(ui, &mut self.settings.auto_start_buffer));
             }
             if f.shows(STEAM_WORDS) {
                 l.row(Row::new("Pause while Steam records").tip("Pause while Steam records", STEAM_TIP).note(self.steam_note()), |ui| ui_kit::switch(ui, &mut self.settings.pause_for_steam));
@@ -790,7 +781,7 @@ impl App {
                     Some((gb, plan)) if plan.short => (format!("Your library is {}. The clips that are kept come to more than {}.", crate::clips::human_bytes(plan.size), crate::library_limit::gb_words(gb)), true),
                     Some((_, plan)) => (format!("Your library is {}. Past this, the oldest clips are deleted for good.", crate::clips::human_bytes(plan.size)), false),
                 };
-                let tip = "When your clips come to more than this, the oldest are deleted for good (the Recycle Bin or Trash would keep their room), till they're under it. A clip that's backed up stays in your library, from the cloud. Clips in a collection, shared with a link, or edited are kept, and so are screenshots.";
+                let tip = "When your clips come to more than this, the oldest are deleted for good (the Recycle Bin or Trash would keep their room), till they're under it. Clips in a collection or edited are kept, and so are screenshots.";
                 l.row(Row::new("Keep the library under").tip("Keep the library under", tip).note(note).warn(warn), |ui| {
                     let sizes = crate::library_limit::SIZES;
                     let mut choices = vec![Choice::new("No limit")];
@@ -1028,7 +1019,7 @@ impl App {
         }
     }
 
-    /// macOS: what HasteClip needs macOS to allow, whether it's allowed,
+    /// macOS: what Requiem needs macOS to allow, whether it's allowed,
     /// and a way to allow what isn't. Nothing here nags: a permission left
     /// off only shows as off when someone looks.
     #[cfg(target_os = "macos")]
@@ -1068,15 +1059,16 @@ impl App {
     }
 
     fn voice_group(&mut self, ui: &mut egui::Ui, f: &Filter) {
-        let problem = self.voice.problem.lock().unwrap().clone();
+        let (Some(voice), Some(phrase)) = (&self.voice, crate::voice::PHRASE) else { return };
+        let problem = voice.problem.lock().unwrap().clone();
         let note = if self.settings.voice_clip {
             match (problem, self.voice_mic().is_none()) {
                 (Some(p), _) => format!("Can't listen: {p}"),
                 (None, true) => "Add a microphone on the Sources page to use it".to_owned(),
-                _ => "Say “HasteClip that”".to_owned(),
+                _ => format!("Say “{}”", phrase.words),
             }
         } else {
-            "Say “HasteClip that”".to_owned()
+            format!("Say “{}”", phrase.words)
         };
         let (to_hear, all) = self.voice_review.summary();
         let mut review = false;
@@ -1098,8 +1090,8 @@ impl App {
         let voice_on = self.settings.voice_clip;
         let mut listen_to = None;
         ui_kit::list(ui, "voice", |l| {
-            if f.shows(&["save by voice", "hasteclip that", "speech", "command", "voice", "listen to", "microphone"]) {
-                l.row(Row::new("Save by voice").tip("Save by voice", "While clipping, say “HasteClip that” to save a clip; while recording, to mark the moment. Listening happens on this computer, for this phrase only. It isn't taken while HasteClip plays a clip, which may say it.").note(note), |ui| ui_kit::switch(ui, &mut self.settings.voice_clip));
+            if f.shows(&["save by voice", "speech", "command", "voice", "listen to", "microphone"]) {
+                l.row(Row::new("Save by voice").tip("Save by voice", "While clipping, say the phrase to save a clip. While recording, say it to mark the moment. Listening happens on this computer, for this phrase only. It isn't taken while Requiem plays a clip, which may say it.").note(note), |ui| ui_kit::switch(ui, &mut self.settings.voice_clip));
                 l.well("voice_well", voice_on && !mics.is_empty(), |l| {
                     let name = mics.iter().find(|m| heard.as_ref() == Some(&m.0)).map(|m| m.1.clone()).unwrap_or_default();
                     let tip = "The microphone the command is heard through: the one you speak into. One that also hears what the computer plays (an audio interface's playback, or speakers without headphones) hears clips and games say it too.";
@@ -1182,11 +1174,11 @@ impl App {
                 let note = match (self.settings.run_as_admin, elevated) {
                     _ if turning.is_some() => "Waiting for you to allow it in Windows' prompt",
                     (true, true) => "Running as administrator",
-                    (true, false) => "Starts as administrator the next time HasteClip starts",
+                    (true, false) => "Starts as administrator the next time Requiem starts",
                     (false, true) => "Running as administrator now: it was started that way",
                     (false, false) => "",
                 };
-                let tip = "A game that runs as administrator keeps its keys and its picture from programs that don't: HasteClip's shortcuts don't work while it's in front, and game capture can't get into it. As administrator, they do. Windows asks once to allow it, and again to turn it off; HasteClip then starts this way by itself. While it runs as administrator, files can't be dropped into it from other programs.";
+                let tip = "A game that runs as administrator keeps its keys and its picture from programs that don't: Requiem's shortcuts don't work while it's in front, and game capture can't get into it. As administrator, they do. Windows asks once to allow it, and again to turn it off; Requiem then starts this way by itself. While it runs as administrator, files can't be dropped into it from other programs.";
                 let mut on = turning.unwrap_or(self.settings.run_as_admin);
                 let (r, _) = l.row(Row::new("Run as administrator").tip("Run as administrator", tip).note(note), |ui| ui_kit::switch(ui, &mut on));
                 if r.changed() && turning.is_none() {
@@ -1214,7 +1206,7 @@ impl App {
                     }
                 });
             }
-            if f.shows(&["discord", "activity", "rich presence"]) {
+            if crate::discord::CLIENT_ID.is_some() && f.shows(&["discord", "activity", "rich presence"]) {
                 let clipping_a_game = !self.rec_state.idle() && self.clipped_game.is_some();
                 let note = match (self.settings.discord_presence, clipping_a_game) {
                     (false, _) => "",
@@ -1222,7 +1214,7 @@ impl App {
                     (true, true) if self.presence.connected() => "Showing on Discord",
                     (true, true) => "Discord isn't running",
                 };
-                let tip = "While HasteClip clips a game, your Discord profile shows “Clipping osu! with HasteClip”, with a button for others to get HasteClip. Needs Discord running.";
+                let tip = "While Requiem clips a game, your Discord profile shows “Clipping osu! with Requiem”. Needs Discord running.";
                 l.row(Row::new("Discord activity").tip("Discord activity", tip).note(note), |ui| ui_kit::switch(ui, &mut self.settings.discord_presence));
             }
         });
@@ -1275,13 +1267,13 @@ impl App {
             Status::Checking => "Checking for updates…".to_owned(),
             Status::Downloading(p) => format!("Downloading an update… {p}%"),
             Status::UpToDate => "You have the latest version.".to_owned(),
-            Status::Ready(v) => format!("Version {v} is ready and installs when you quit HasteClip."),
+            Status::Ready(v) => format!("Version {v} is ready and installs when you quit Requiem."),
             Status::Failed(e) => e.clone(),
         };
         let idle = self.rec_state.idle();
         ui_kit::list(ui, "about", |l| {
             if f.shows(&["update", "version", "what's new"]) {
-                let title = format!("HasteClip {}", self.updater.version());
+                let title = format!("Requiem {}", self.updater.version());
                 l.row(Row::new(&title).note(line.clone()), |ui| {
                     if Btn::ghost("What's new").small().show(ui).clicked() {
                         self.open_whats_new(ui.ctx());
@@ -1293,8 +1285,8 @@ impl App {
                             } else {
                                 self.rec_state.recording.then(|| "Finish your recording first".to_owned())
                             };
-                            if Btn::normal("Restart now").small().tip("Restart into the new version").locked(busy).show(ui).clicked() && self.updater.install_on_exit(true) {
-                                self.quit(ui.ctx());
+                            if Btn::normal("Restart now").small().tip("Restart into the new version").locked(busy).show(ui).clicked() {
+                                self.leave_for(Exit::Restart);
                             }
                         }
                         Status::Unavailable => {}
@@ -1310,7 +1302,7 @@ impl App {
             }
             // The copyright notice the GPL asks copies to keep showing.
             if f.shows(&["license", "licence", "about", "source code", "copyright", "open source"]) {
-                l.row(Row::new("License").note("© Kaillr. Free software under the GNU GPL, version 3 or later."), |ui| {
+                l.row(Row::new("License").note("Based on HasteClip, © Kaillr. Not official or endorsed by its author. Free software under the GNU GPL, version 3 or later."), |ui| {
                     if Btn::ghost("Source code").small().show(ui).clicked() {
                         ui.ctx().open_url(egui::OpenUrl::new_tab(crate::update::REPO));
                     }
@@ -1653,7 +1645,7 @@ impl App {
                 ui.set_width(width);
                 let p = theme::pal(ui);
                 let t = self.settings.game_titles.clone();
-                ui.add(egui::Label::new(theme::text("Clips get named after what happened in the game, for games that tell HasteClip. Clips where nothing happened keep their time.", 13.5, W::Regular).color(p.text2)).wrap());
+                ui.add(egui::Label::new(theme::text("Clips get named after what happened in the game, for games that tell Requiem. Clips where nothing happened keep their time.", 13.5, W::Regular).color(p.text2)).wrap());
                 ui.add_space(18.0);
                 ui.label(theme::text("Your clips will be called", 13.0, W::Semibold).color(p.text2));
                 ui.add_space(6.0);
@@ -1936,7 +1928,7 @@ const ENCODER_WORDS: &[&str] = &["encoder", "hardware", "software", "gpu"];
 const FORMAT_WORDS: &[&str] = &["file format", "mp4", "mov", "container"];
 /// What finds Pause while Steam records in the search.
 const STEAM_WORDS: &[&str] = &["pause while steam records", "steam", "game recording", "background recording"];
-const STEAM_TIP: &str = "While Steam's own Game Recording is recording a game, HasteClip stops clipping, so the game isn't recorded twice. When Steam stops, clipping starts again, if it was on. Start clipping yourself to clip anyway: it stays on until Steam's next recording. Recording and going live aren't paused.";
+const STEAM_TIP: &str = "While Steam's own Game Recording is recording a game, Requiem stops clipping, so the game isn't recorded twice. When Steam stops, clipping starts again, if it was on. Start clipping yourself to clip anyway: it stays on until Steam's next recording. Recording and going live aren't paused.";
 
 /// The screen capture setting shows: Windows, where there's a choice.
 const SCREEN_CAPTURE: bool = cfg!(target_os = "windows");
@@ -1965,7 +1957,7 @@ fn screen_capture_note(choice: settings::ScreenCapture, apps: bool, in_use: Opti
         Auto => "Uses Windows Graphics Capture here",
         Duplication => "No yellow border. Can't record a display on another graphics card",
         Wgc if auto_duplicates => "Windows 10 shows a yellow border around your screen with it",
-        Wgc => "What HasteClip has always used",
+        Wgc => "Requiem's usual way here",
     };
     (note.into(), false)
 }
@@ -2282,7 +2274,7 @@ mod search_tests {
     }
 
     /// Every group is on one pane, and the search finds what moved in with
-    /// another group's: Discord activity on App, saving by voice on Clipping.
+    /// another group's: Discord activity on App.
     #[test]
     fn panes_hold_every_group_once() {
         let groups: Vec<&str> = Pane::ALL.iter().flat_map(|p| p.groups().iter().copied()).collect();
@@ -2294,8 +2286,10 @@ mod search_tests {
             let f = Filter { q: q.to_owned() };
             Pane::ALL.into_iter().filter(|p| p.groups().iter().any(|g| group_matches(g, &f))).map(Pane::label).collect()
         };
-        assert_eq!(on("discord"), ["App"]);
-        assert_eq!(on("hasteclip that"), ["Clipping"]);
+        // Without an app of ours at Discord there's no row to find.
+        let discord: &[&str] = if crate::discord::CLIENT_ID.is_some() { &["App"] } else { &[] };
+        assert_eq!(on("discord"), discord);
+        assert!(on("save by voice").is_empty());
         assert_eq!(on("license"), ["App"]);
         assert_eq!(on("fps"), ["Video"]);
     }

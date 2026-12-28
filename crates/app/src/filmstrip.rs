@@ -39,9 +39,6 @@ enum Kind {
     #[cfg(hw_decode)]
     Exact(exact::Exact),
     Keys(Keys),
-    /// Played from the cloud: no pictures until its copy's here (reading
-    /// them would read the whole clip).
-    Empty,
 }
 
 impl Filmstrip {
@@ -51,11 +48,8 @@ impl Filmstrip {
     }
 
     fn kind(ctx: &egui::Context, source: &Path, info: &ClipInfo) -> Kind {
-        if media::is_url(source) {
-            return Kind::Empty;
-        }
         #[cfg(hw_decode)]
-        if std::env::var_os("HASTECLIP_NO_HW_DECODE").is_none() {
+        if std::env::var_os("REQUIEM_NO_HW_DECODE").is_none() {
             return Kind::Exact(exact::Exact::open(ctx, source, info));
         }
         let _ = info;
@@ -80,7 +74,6 @@ impl Filmstrip {
             #[cfg(hw_decode)]
             Kind::Exact(e) => e.paint(ui, lane, from, to, dur),
             Kind::Keys(k) => k.paint(ui, lane, from, to, dur),
-            Kind::Empty => {}
         }
     }
 
@@ -91,7 +84,7 @@ impl Filmstrip {
         match &mut self.kind {
             #[cfg(hw_decode)]
             Kind::Exact(e) => e.source = to.to_path_buf(),
-            Kind::Keys(_) | Kind::Empty => {}
+            Kind::Keys(_) => {}
         }
     }
 
@@ -101,7 +94,6 @@ impl Filmstrip {
             #[cfg(hw_decode)]
             Kind::Exact(e) => e.near(t),
             Kind::Keys(k) => k.near(t),
-            Kind::Empty => None,
         }
     }
 }
@@ -163,7 +155,7 @@ mod exact {
         fn open(path: &Path, width: u32, fps: f64) -> anyhow::Result<Self> {
             let mut d = Self { path: path.to_path_buf(), width, fps, card: None, cpu: None, cpu_failed: false };
             #[cfg(target_os = "linux")]
-            if std::env::var_os("HASTECLIP_CPU_DECODE").is_none()
+            if std::env::var_os("REQUIEM_CPU_DECODE").is_none()
                 && let Some(card) = capture::decode::Card::background()
             {
                 match Decoder::open_rgba_card(path, width, &card) {

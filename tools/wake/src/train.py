@@ -1,4 +1,4 @@
-"""Train the "HasteClip that" classifier on openWakeWord embeddings.
+"""Train the wake phrase classifier on openWakeWord embeddings.
 
 usage: python train.py <name> [steps]
   env: ARCH (mlp|conv), WIDTH, DROPOUT, LR, EVAL_EVERY, MINE_EVERY
@@ -31,7 +31,7 @@ LR = float(os.environ.get("LR", "1e-3"))
 EVAL_EVERY = int(os.environ.get("EVAL_EVERY", "5000"))
 MINE_EVERY = int(os.environ.get("MINE_EVERY", "2000"))
 # Near misses: loss weight, and how many of the currently surest ones (mined
-# like everyday audio) go in each batch: rhymes ("taste clip that") are rare
+# like everyday audio) go in each batch: rhymes are rare
 # in the mix but are what fires.
 NEAR_W = float(os.environ.get("NEAR_W", "2.0"))
 N_HARD_NEAR = int(os.environ.get("HARD_NEAR", "0"))

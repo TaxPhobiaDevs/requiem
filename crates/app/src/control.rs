@@ -1,10 +1,10 @@
-//! Control from other apps on this computer: HasteClip's Stream Deck
-//! plugin, or anything else that speaks it (`docs/control.md` says what's
-//! said, line by line).
+//! Control from other apps on this computer: a Stream Deck plugin, or
+//! anything else that speaks it (`docs/control.md` says what's said, line by
+//! line).
 //!
 //! It comes in on the app's own port (see `tray::claim`): a connection
 //! that opens with the word `ctrl`, where a later launch says `show` or
-//! `quit`. Only the HasteClip that runs has the port (a development test
+//! `quit`. Only the Requiem that runs has the port (a development test
 //! instance beside it doesn't), so only it answers, and only to this
 //! computer. From then on each side writes one JSON object a line: the
 //! client says hello, then asks for things; the app says hello back, tells
@@ -35,7 +35,7 @@ use crate::settings::{CaptureTarget, LayerKey, RecordSettings, SourceKind, Visua
 /// added, so a client of an older one is still answered. It goes up when
 /// an older app would quietly ignore what's new, so a client can tell from
 /// the hello: 2 saves the length `save_clip` asks for (`secs`), where 1
-/// (HasteClip 0.8) saved all it kept.
+/// saved all it kept.
 pub const VERSION: u64 = 2;
 
 /// The longest line read: anything longer isn't a request.
@@ -406,7 +406,7 @@ fn serve(stream: TcpStream, hub: &Hub) {
     let _ = socket.set_read_timeout(None);
     let (out, queue) = mpsc::sync_channel(BACKLOG);
     spawn_writer(writer, queue);
-    let _ = out.try_send(line(&json!({ "hello": VERSION, "app": "HasteClip", "version": env!("CARGO_PKG_VERSION") })));
+    let _ = out.try_send(line(&json!({ "hello": VERSION, "app": "Requiem", "version": env!("CARGO_PKG_VERSION") })));
     let id = hub.join(out.clone(), socket);
     while let Some(text) = read_line(&mut reader) {
         if text.trim().is_empty() {
@@ -759,7 +759,7 @@ mod tests {
         }
     }
 
-    /// A client, as the Stream Deck plugin is: through the app's port.
+    /// A client, as a Stream Deck plugin is: through the app's port.
     struct Client {
         out: TcpStream,
         lines: BufReader<TcpStream>,
@@ -800,7 +800,7 @@ mod tests {
         client.send("ctrl{\"hello\":1,\"client\":\"test\"}\n");
         let hello = client.next();
         assert_eq!(hello["hello"], VERSION);
-        assert_eq!(hello["app"], "HasteClip");
+        assert_eq!(hello["app"], "Requiem");
         joined(control);
         client
     }
@@ -937,7 +937,7 @@ mod tests {
 
     /// A client speaking either version is answered with this one's, 2: a
     /// client tells from it that a length it asks for is what's saved
-    /// (HasteClip 0.8, saying 1, saved all it kept).
+    /// (version 1 saved all it kept).
     #[test]
     fn either_version_is_answered_with_this_one() {
         let (port, _control) = serving(Arc::new(Counted::default()));

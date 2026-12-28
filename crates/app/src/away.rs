@@ -13,8 +13,8 @@ const BACKGROUND: Rgba<u8> = Rgba([0, 0, 0, 255]);
 const LOGO: u32 = 300;
 /// Where the white artwork sits inside the icon (its tile is black, so on
 /// black only the artwork shows), as fractions of the icon's height.
-const ART_TOP: f32 = 245.0 / 1024.0;
-const ART_BOTTOM: f32 = 738.0 / 1024.0;
+const ART_TOP: f32 = 266.0 / 1024.0;
+const ART_BOTTOM: f32 = 748.0 / 1024.0;
 /// From the bottom of the artwork to the top of the lettering.
 const GAP: f32 = 38.0;
 const TEXT: &str = "Tabbed out";

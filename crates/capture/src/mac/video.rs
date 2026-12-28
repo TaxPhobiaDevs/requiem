@@ -632,7 +632,7 @@ impl Picture {
         }
         let filter = unsafe { SCContentFilter::initWithDisplay_excludingWindows(SCContentFilter::alloc(), display, &NSArray::new()) };
         let stream = unsafe { SCStream::initWithFilter_configuration_delegate(SCStream::alloc(), &filter, &config, None) };
-        let queue = DispatchQueue::new("hasteclip.sck.video", None);
+        let queue = DispatchQueue::new("requiem.sck.video", None);
         unsafe { stream.addStreamOutput_type_sampleHandlerQueue_error(ProtocolObject::from_ref(&*output), SCStreamOutputType::Screen, Some(&queue)) }
             .map_err(|e| anyhow::anyhow!("can't capture the screen: {}", e.localizedDescription()))?;
         {
@@ -898,10 +898,9 @@ fn follow_apps(
                 active = None;
             }
         }
-        let listed = |id: &str| config.ids.iter().find(|a| a.eq_ignore_ascii_case(id)).cloned();
-        if let Some((_, id)) = windows::frontmost() {
-            if let Some(app) = listed(&id) {
-                active = Some(app);
+        if let Some((pid, id)) = windows::frontmost() {
+            if let Some(app) = config.ids.iter().find(|a| crate::running::matches(a, pid as u32, &id)) {
+                active = Some(app.clone());
             }
         }
         let all = windows::windows(false);

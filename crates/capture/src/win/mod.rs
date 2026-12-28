@@ -55,17 +55,17 @@ pub(crate) use camera::{controls as camera_controls, picture as camera_picture, 
 pub use system::{app_window_size, cursor_state, display_bounds, foreground_app_path, foreground_exe, list_apps, list_screens, list_windowed_apps};
 pub(crate) use system::display_pixels;
 
-/// Whether HasteClip runs as administrator (the app's Run as administrator).
+/// Whether Requiem runs as administrator (the app's Run as administrator).
 pub fn elevated() -> bool {
     system::elevated()
 }
 
-/// Whether the window in front runs as administrator and HasteClip doesn't.
-/// Windows then keeps every key from HasteClip: the registered shortcuts
+/// Whether the window in front runs as administrator and Requiem doesn't.
+/// Windows then keeps every key from Requiem: the registered shortcuts
 /// and the key hook alike (tried: real presses in an elevated window reach
 /// neither).
-pub fn front_above_us() -> bool {
-    !system::elevated() && system::foreground_window().is_some_and(|w| system::runs_elevated(system::window_pid(w)) == Some(true))
+pub fn front_above_us(pid: u32) -> bool {
+    system::foreground_window().map(system::window_pid) == Some(pid) && !system::elevated() && system::runs_elevated(pid) == Some(true)
 }
 
 pub fn av1_support() -> crate::Av1Support {
@@ -933,7 +933,7 @@ impl WindowCapture {
 /// (`frozen`); and not while the hook failed on the window lately, nor once
 /// the game kept it out each time it was tried (`failures`).
 fn window_plan(app: &str, window: windows::Win32::Foundation::HWND, hook: &crate::GameHook, frozen: bool, failures: &HookFailures) -> (hook::Plan, String) {
-    let (mut plan, mut why) = hook::plan(app, window, hook);
+    let (mut plan, mut why) = hook::plan(crate::running::split(app).1, window, hook);
     if plan == hook::Plan::Watch && frozen {
         plan = hook::Plan::Hook;
     }
@@ -1594,9 +1594,12 @@ impl Video {
                         active = None;
                     }
                 }
-                let listed = |exe: &str| config.ids.iter().find(|a| a.eq_ignore_ascii_case(exe)).cloned();
                 let foreground = system::foreground_app();
-                let focused = foreground.as_ref().and_then(|f| Some((f.hwnd, listed(&f.exe)?, f.main)));
+                let focused = foreground.as_ref().and_then(|f| {
+                    let pid = system::window_pid(f.hwnd);
+                    let app = config.ids.iter().find(|a| crate::running::matches(a, pid, &f.exe))?;
+                    Some((f.hwnd, app.clone(), f.main))
+                });
                 if let Some((_, app, _)) = &focused {
                     active = Some(app.clone());
                 }
@@ -2726,7 +2729,7 @@ struct PacerCtl {
 }
 
 /// Where frames wait, logged (a warning) for every 5 s in which frames were
-/// skipped (every 5 s at `debug`: `HASTECLIP_ENCODE_LOG=1`), so a log from a PC that can't
+/// skipped (every 5 s at `debug`: `REQUIEM_ENCODE_LOG=1`), so a log from a PC that can't
 /// keep up says what it's short of: how late the pacer closed frames and how
 /// long closing took (CPU), and which of its steps the slowest one's time
 /// went to, how long the GPU took to finish a frame's work after it was
@@ -3330,12 +3333,12 @@ struct SourceStats {
     fewest: u32,
     most: u32,
     late: u32,
-    /// When its pictures came (logged at `debug`: `HASTECLIP_BLEND_LOG=1`).
+    /// When its pictures came (logged at `debug`: `REQUIEM_BLEND_LOG=1`).
     timing: Timing,
 }
 
 /// When a source's pictures came against the looks (logged at `debug`,
-/// `HASTECLIP_BLEND_LOG=1`): how far apart, in looks (a quarter of one each), where between
+/// `REQUIEM_BLEND_LOG=1`): how far apart, in looks (a quarter of one each), where between
 /// two looks each fell (a picture halfway between is right for the looks
 /// either side of it), and how many came before the one before them.
 #[derive(Default)]
@@ -3816,7 +3819,7 @@ mod tests {
 
     /// With nothing running, a screenshot of the main screen is taken by a
     /// capture of its own: the screen's size, opaque, not all black.
-    /// `HASTECLIP_SHOT=<file.png>` keeps it to look at.
+    /// `REQUIEM_SHOT=<file.png>` keeps it to look at.
     #[test]
     #[ignore = "captures the screen: cargo test -p capture screenshot_of_the_screen -- --ignored"]
     fn screenshot_of_the_screen() {
@@ -3831,7 +3834,7 @@ mod tests {
         assert_eq!(img.bgra.len(), (w * h * 4) as usize);
         assert!(img.bgra.chunks_exact(4).all(|p| p[3] == 255));
         assert!(img.bgra.chunks_exact(4).any(|p| p[0] > 16 || p[1] > 16 || p[2] > 16), "all black");
-        if let Some(out) = std::env::var_os("HASTECLIP_SHOT") {
+        if let Some(out) = std::env::var_os("REQUIEM_SHOT") {
             let rgb: Vec<u8> = img.bgra.chunks_exact(4).flat_map(|p| [p[2], p[1], p[0]]).collect();
             let header = format!("P6\n{w} {h}\n255\n");
             std::fs::write(out, [header.as_bytes(), &rgb].concat()).unwrap();
@@ -4444,7 +4447,7 @@ mod tests {
     /// with OpenGL (`GL=1`, the default) or Direct3D 11 (`GL=0`), and the app
     /// list follows it, hooked (`CAPTURE=wgc`: with Windows' capture
     /// instead, as a game with anti-cheat is). `OTHER=1`: something else
-    /// keeps the hook going too, as OBS's Game Capture or another HasteClip
+    /// keeps the hook going too, as OBS's Game Capture or another Requiem
     /// capturing the game does. `REMAKES=n` (3). Nothing of the screen is
     /// kept.
     #[test]
@@ -4460,16 +4463,16 @@ mod tests {
         let built = std::env::current_exe().unwrap().parent().unwrap().parent().unwrap().join("examples").join("hook_target.exe");
         assert!(built.is_file(), "no {}: cargo build -p capture --example hook_target", built.display());
         assert!(hook::available(), "the hook's files aren't next to the test (target\\game-hook)");
-        // A copy beside an empty `EasyAntiCheat` folder: a HasteClip that's
+        // A copy beside an empty `EasyAntiCheat` folder: a Requiem that's
         // installed and running leaves it alone (anti-cheat), so it can't
         // hook it too.
-        let dir = std::env::temp_dir().join("hasteclip-remakes");
+        let dir = std::env::temp_dir().join("requiem-remakes");
         std::fs::create_dir_all(dir.join("EasyAntiCheat")).unwrap();
         let exe = dir.join("hook_target.exe");
         std::fs::copy(&built, &exe).unwrap();
         if !wgc {
             // SAFETY: set before any thread that reads it starts.
-            unsafe { std::env::set_var("HASTECLIP_FORCE_HOOK", "hook_target.exe") };
+            unsafe { std::env::set_var("REQUIEM_FORCE_HOOK", "hook_target.exe") };
         }
 
         let secs = EVERY * (remakes + 1) as f64;

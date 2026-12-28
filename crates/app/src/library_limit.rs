@@ -3,14 +3,11 @@
 //! then, and as soon as the size is chosen (which asks first, saying what
 //! goes, when that's any).
 //!
-//! - **What goes**: the oldest videos first. One backed up to the cloud
-//!   only leaves this computer (it stays in the library, from the cloud);
-//!   any other is deleted for good: the Recycle Bin or Trash would keep
-//!   its room.
-//! - **What stays, always**: clips in a collection, shared with a link, or
-//!   edited (time was put into them), screenshots (they're small), the
-//!   clip open in the player or the editor, and one still saving an edit.
-//!   With cloud backup on, a clip waits till it's up.
+//! - **What goes**: the oldest videos first, deleted for good: the Recycle
+//!   Bin or Trash would keep their room.
+//! - **What stays, always**: clips in a collection or edited (time was put
+//!   into them), screenshots (they're small), the clip open in the player or
+//!   the editor, and one still saving an edit.
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -35,8 +32,6 @@ pub(crate) struct Plan {
     pub size: u64,
     /// Deleted for good, oldest first.
     pub delete: Vec<PathBuf>,
-    /// Kept only in the cloud.
-    pub to_cloud: Vec<PathBuf>,
     /// What that frees.
     pub frees: u64,
     /// The oldest and newest of them, as the library dates them.
@@ -47,7 +42,7 @@ pub(crate) struct Plan {
 
 impl Plan {
     pub fn count(&self) -> usize {
-        self.delete.len() + self.to_cloud.len()
+        self.delete.len()
     }
 }
 
@@ -73,19 +68,17 @@ impl App {
     /// What keeping the library under `gb` takes now.
     pub(crate) fn limit_plan(&self, gb: u32) -> Plan {
         let limit = u64::from(gb) * GB;
-        let here: Vec<&Clip> = self.clips.iter().filter(|c| !c.cloud_only()).collect();
-        let size: u64 = here.iter().map(|c| c.size_bytes + c.kept_bytes).sum();
+        let size: u64 = self.clips.iter().map(|c| c.size_bytes + c.kept_bytes).sum();
         let mut plan = Plan { size, ..Plan::default() };
         if size <= limit {
             return plan;
         }
         let open: Vec<PathBuf> = self.viewer.as_ref().map(|v| v.clip().to_path_buf()).into_iter().chain(self.editor.as_ref().map(|e| e.clip().to_path_buf())).collect();
-        let waits_for_backup = self.settings.cloud_backup && self.can_back_up();
-        let mut oldest: Vec<&Clip> = here
-            .into_iter()
+        let mut oldest: Vec<&Clip> = self
+            .clips
+            .iter()
             .filter(|c| !c.is_image() && c.id.is_none() && c.original.is_none())
             .filter(|c| !self.collections.list().iter().any(|k| self.collections.contains(&k.id, &c.path)))
-            .filter(|c| self.links.get(&c.path).is_none())
             .filter(|c| !open.contains(&c.path) && !self.renders.iter().any(|j| j.source == c.path))
             .collect();
         oldest.sort_by_key(|c| c.captured_at());
@@ -94,14 +87,7 @@ impl App {
             if left <= limit {
                 break;
             }
-            let to_cloud = self.can_keep_only_in_cloud(c);
-            // Not deleted for good while it's up, or ever was (deleting it
-            // here would take its cloud copy too): only to the cloud only,
-            // once the cloud's said it has it as it is.
-            if !to_cloud && (waits_for_backup || self.cloud.index.get(&c.path).is_some()) {
-                continue;
-            }
-            (if to_cloud { &mut plan.to_cloud } else { &mut plan.delete }).push(c.path.clone());
+            plan.delete.push(c.path.clone());
             let bytes = c.size_bytes + c.kept_bytes;
             left -= bytes.min(left);
             plan.frees += bytes;
@@ -120,30 +106,22 @@ impl App {
             return;
         }
         self.limit.checked = Some(Instant::now());
-        // Some are on their way to the cloud only: once they're gone.
-        if self.leaving_for_cloud() {
-            return;
-        }
         let plan = self.limit_plan(gb);
         if plan.count() == 0 {
             return;
         }
         log::info!(
-            "library: {} is over its limit of {}: {} of the oldest clips go ({}), {} of them to the cloud only",
+            "library: {} is over its limit of {}: {} of the oldest clips go ({})",
             human_bytes(plan.size),
             gb_words(gb),
             plan.count(),
             human_bytes(plan.frees),
-            plan.to_cloud.len()
         );
         self.make_room(&plan, gb);
     }
 
     /// Free what `plan` says, saying so.
     fn make_room(&mut self, plan: &Plan, gb: u32) {
-        if !plan.to_cloud.is_empty() {
-            self.keep_only_in_cloud(&plan.to_cloud);
-        }
         if !plan.delete.is_empty() {
             self.delete_as(&plan.delete, crate::library::Deleting::ForRoom);
             // Any that couldn't go: delete_as has said why.
@@ -179,17 +157,13 @@ impl App {
             let day = |d: chrono::NaiveDateTime| d.format("%-d %B %Y").to_string();
             if a.date() == b.date() { format!(", from {}", day(a)) } else { format!(", from {} to {}", day(a), day(b)) }
         });
-        let gone = match (asking.plan.delete.len(), asking.plan.to_cloud.len()) {
-            (_, 0) => format!("They're deleted for good, not moved to the {}.", crate::store::bin_name()),
-            (0, _) => "They're backed up, so they stay in your library, from the cloud.".to_owned(),
-            (d, c) => format!("{c} of them stay in your library, from the cloud; the other {d} are deleted for good."),
-        };
+        let gone = format!("They're deleted for good, not moved to the {}.", crate::store::bin_name());
         let mut yes = false;
         let mut no = false;
         let modal = ui_kit::dialog(ctx, "library_limit", 420.0, |ui| {
             ui_kit::dialog_title(ui, &format!("Delete {clips} to keep your library under {}?", gb_words(gb)));
             ui_kit::dialog_text(ui, &format!("Your library is {} now. Keeping it under {} takes the {} oldest ({}){}. {gone}", human_bytes(asking.plan.size), gb_words(gb), clips, human_bytes(asking.plan.frees), when.unwrap_or_default()));
-            ui_kit::dialog_text(ui, "Clips in a collection, shared with a link, or edited are kept, and so are screenshots. From now on, the oldest go whenever the library grows past this.");
+            ui_kit::dialog_text(ui, "Clips in a collection or edited are kept, and so are screenshots. From now on, the oldest go whenever the library grows past this.");
             ui_kit::dialog_buttons(ui, |ui| {
                 if ui.add(ui_kit::danger_button(format!("Delete {clips}"))).clicked() {
                     yes = true;

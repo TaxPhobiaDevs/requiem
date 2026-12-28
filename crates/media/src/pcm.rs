@@ -52,8 +52,8 @@ const NEAR: usize = 2 * PREVIEW_RATE as usize;
 const SETTLE: Duration = Duration::from_millis(120);
 
 /// Whether the debug log has when runs start and how soon the sound
-/// they're for is there (`HASTECLIP_LOG=media::pcm=debug`, or
-/// `HASTECLIP_DEBUG_VIDEO=1` with the player's).
+/// they're for is there (`REQUIEM_LOG=media::pcm=debug`, or
+/// `REQUIEM_DEBUG_VIDEO=1` with the player's).
 fn debug() -> bool {
     log::log_enabled!(log::Level::Debug)
 }

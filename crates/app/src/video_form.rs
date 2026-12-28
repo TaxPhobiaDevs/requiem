@@ -1,6 +1,6 @@
 //! The video settings of a clip that's made again: the same rows, with the
 //! same names, in the same order, wherever that's done. The editor's Export
-//! settings, Share with a link and Free up space all draw these. (Settings'
+//! settings and Free up space draw these. (Settings'
 //! Quality and Frame blending are these menus too, for what's recorded.)
 //!
 //! - **What a row shows is what comes out.** Original says what it is
@@ -254,24 +254,16 @@ pub(crate) fn recording_quality(mbps: u32, levels: Option<[u32; 3]>) -> Menu<u32
     }
 }
 
-/// A size limit, in MB: none, a common one, or one of your own. `most`:
-/// what an upload can take at the most, whatever's chosen: that's its none.
-pub(crate) fn size_limit(now: Option<u32>, most: Option<u32>) -> Menu<Option<u32>> {
-    let mut choices: Vec<(Choice, Option<u32>)> = Vec::new();
-    if most.is_none() {
-        choices.push((Choice::new("None"), None));
-    }
-    choices.extend(SIZES.into_iter().filter(|&s| most.is_none_or(|m| s < m)).map(|s| (Choice::new(format!("{s} MB")), Some(s))));
-    if let Some(m) = most {
-        choices.push((Choice::new(format!("{m} MB")).note("the most"), None));
-    }
-    let now = now.filter(|&mb| most.is_none_or(|m| mb < m));
+/// A size limit in MB, preset or custom.
+pub(crate) fn size_limit(now: Option<u32>) -> Menu<Option<u32>> {
+    let mut choices = vec![(Choice::new("None"), None)];
+    choices.extend(SIZES.into_iter().map(|s| (Choice::new(format!("{s} MB")), Some(s))));
     Menu {
         now: choices.iter().position(|c| c.1 == now),
         choices,
-        number: now.or(most).unwrap_or(100),
-        custom: Custom { unit: "MB", range: 1..=most.unwrap_or(MAX_MB), note: "any size" },
-        typed: Box::new(move |mb| Some(mb).filter(|&mb| most.is_none_or(|m| mb < m))),
+        number: now.unwrap_or(100),
+        custom: Custom { unit: "MB", range: 1..=MAX_MB, note: "any size" },
+        typed: Box::new(Some),
     }
 }
 
@@ -395,23 +387,12 @@ pub(crate) fn settle_blend(info: &ClipInfo, o: &mut Output) {
     }
 }
 
-/// The most an upload can take, whatever's chosen.
-#[derive(Clone, Copy)]
-pub(crate) struct Cap {
-    pub mb: u32,
-    /// As it's set now, the clip goes up as it is, not made again: this
-    /// many bytes. (It fits, also where a copy, made to come out a little
-    /// under, wouldn't have all its bitrate.)
-    pub as_it_is: Option<u64>,
-}
-
 /// A clip being made as `edit` says: what it comes out as, and what each
 /// choice would make of it.
 #[derive(Clone, Copy)]
 pub(crate) struct Making<'a> {
     pub info: &'a ClipInfo,
     pub edit: &'a Edit,
-    pub cap: Option<Cap>,
 }
 
 /// What each row of a clip's settings can be, and is.
@@ -424,18 +405,8 @@ struct Rows {
 }
 
 impl Making<'_> {
-    /// `o` as it's made: within the cap, its picture what the size limit
-    /// leaves the part that's kept.
     fn made(&self, o: Output) -> Output {
-        let max_mb = match self.cap {
-            Some(c) => Some(o.max_mb.map_or(c.mb, |mb| mb.min(c.mb))),
-            None => o.max_mb,
-        };
-        Output { max_mb, ..o }.fitted(self.info, self.edit)
-    }
-
-    fn as_it_is(&self) -> Option<u64> {
-        self.cap.and_then(|c| c.as_it_is)
+        o.fitted(self.info, self.edit)
     }
 
     /// The clip's bitrates in the picture it comes out with. (The levels
@@ -445,9 +416,6 @@ impl Making<'_> {
         let (info, edit) = (self.info, self.edit);
         let whole = Output { video_kbps: None, ..self.made(edit.output) };
         let levels = export_ui::levels(info, &edit.output);
-        if self.as_it_is().is_some() {
-            return Bitrates { own: info.video_kbps, auto: false, levels };
-        }
         // Its picture is settled, so without the limit it's what that
         // picture would have.
         let own = whole.video_kbps_for(info, edit);
@@ -460,22 +428,9 @@ impl Making<'_> {
     pub(crate) fn comes_to(&self) -> (Option<u64>, String) {
         let info = self.info;
         let o = self.made(self.edit.output);
-        let (size, fps, kbps, bytes) = match self.as_it_is() {
-            Some(bytes) => ((info.width, info.height), info.fps, info.video_kbps, Some(bytes)),
-            None => (o.size(info), o.frame_rate(info), o.video_kbps_for(info, self.edit), o.estimate_bytes(info, self.edit)),
-        };
+        let (size, fps, kbps, bytes) = (o.size(info), o.frame_rate(info), o.video_kbps_for(info, self.edit), o.estimate_bytes(info, self.edit));
         let kbps = kbps.map_or(String::new(), |k| format!(" · {}", mbps(k)));
         (bytes, format!("{}×{} · {fps:.0} fps{kbps}", size.0, size.1))
-    }
-
-    /// A size limit decides what it comes out as: a smaller picture, or
-    /// less bitrate, than it would have without.
-    pub(crate) fn limited(&self) -> bool {
-        let (info, o) = (self.info, self.edit.output);
-        let made = self.made(o);
-        // (Its picture settled, what that would have without the limit.)
-        let free = Output { max_mb: None, ..made };
-        self.as_it_is().is_none() && made.max_mb.is_some() && (made.size(info).1 < Output { max_mb: None, ..o }.size(info).1 || made.video_kbps_for(info, self.edit) != free.video_kbps_for(info, self.edit))
     }
 
     /// The size limit it can't come out under however low its quality is
@@ -490,12 +445,9 @@ impl Making<'_> {
         let own_h = o.picture(info).1;
         // What a size limit would make of the picture, if it's up to it.
         let auto_h = self.made(Output { height: None, ..o }).size(info).1;
-        let auto = Some(auto_h).filter(|&h| h < own_h && self.as_it_is().is_none());
+        let auto = Some(auto_h).filter(|&h| h < own_h);
         let bitrates = self.bitrates();
-        let size = |kbps: Option<u32>| match (kbps, self.as_it_is()) {
-            (None, Some(bytes)) => Some(bytes),
-            _ => Output { video_kbps: kbps, ..self.made(o) }.estimate_bytes(info, self.edit),
-        };
+        let size = |kbps| Output { video_kbps: kbps, ..self.made(o) }.estimate_bytes(info, self.edit);
         let own_fps = info.fps.round() as u32;
         let out = o.frame_rate(info).round() as u32;
         Rows {
@@ -503,7 +455,7 @@ impl Making<'_> {
             frame_rate: frame_rate(Of::One, own_fps, o.fps),
             blending: Blending::from(&blend_rates(info, &o), out, own_fps, o.blend_fps),
             quality: quality(o.video_kbps.map_or(Quality::Original, Quality::Kbps), bitrates, size),
-            size_limit: size_limit(o.max_mb, self.cap.map(|c| c.mb)),
+            size_limit: size_limit(o.max_mb),
         }
     }
 }
@@ -522,35 +474,19 @@ fn followed(info: &ClipInfo, was: Output, now: Output) -> Output {
     o
 }
 
-/// Which of a clip's settings are shown besides the ones every form has.
-pub(crate) struct Form<'a> {
-    /// Its menus' ids begin with this: each form keeps its own (a number of
-    /// your own typed in one isn't another's).
-    pub id: &'a str,
-    /// The crop, and where choosing it on the picture is asked for (the
-    /// editor's crop tool). `None`: no crop.
-    pub crop: Option<&'a mut bool>,
-    /// The file's codec and sound tracks. An upload's aren't a choice.
-    pub file: bool,
-    /// The most it can take, whatever's chosen (an upload). `None`: any.
-    pub cap: Option<Cap>,
-}
-
 /// The settings of a clip made as `edit` says, a row each.
-pub(crate) fn rows(l: &mut List, info: &ClipInfo, edit: &mut Edit, form: Form) {
+pub(crate) fn rows(l: &mut List, info: &ClipInfo, edit: &mut Edit, on_picture: &mut bool) {
     let av1 = media::can_export_av1();
     // AV1 where it can't be made (an edit saved on another computer, an AV1
     // clip here) is H.264, as the export makes it.
-    if form.file && av1 == Some(false) && edit.output.resolved_codec(info) == VideoCodec::Av1 {
+    if av1 == Some(false) && edit.output.resolved_codec(info) == VideoCodec::Av1 {
         edit.output.codec = Some(OutputCodec::H264);
     }
     let was = edit.output;
     let mut o = was;
-    let id = |what: &str| format!("{}_{what}", form.id);
-    let r = Making { info, edit, cap: form.cap }.rows();
-    if let Some(on_picture) = form.crop {
-        l.row(Row::new("Crop").kid(), |ui| crop_menu(ui, info, &mut o.crop, on_picture));
-    }
+    let id = |what: &str| format!("export_{what}");
+    let r = Making { info, edit }.rows();
+    l.row(Row::new("Crop").kid(), |ui| crop_menu(ui, info, &mut o.crop, on_picture));
     if let (Some(h), _) = l.row(Row::new("Resolution").kid(), |ui| r.resolution.show(ui, &id("height"))) {
         o.height = h;
     }
@@ -572,23 +508,21 @@ pub(crate) fn rows(l: &mut List, info: &ClipInfo, edit: &mut Edit, form: Form) {
     if let (Some(mb), _) = l.row(Row::new("Size limit").tip("Size limit", LIMIT_ABOUT).kid(), |ui| r.size_limit.show(ui, &id("size"))) {
         o.max_mb = mb;
     }
-    if form.file {
-        if let Some(codecs) = Codecs::of(info.codec, av1)
-            && let (Some(c), _) = l.row(Row::new("Codec").kid(), |ui| codecs.show(ui, &id("codec"), o.codec))
-        {
-            o.codec = c;
-        }
-        if edit.tracks.len() > 1 {
-            l.row(Row::new("Sound").kid(), |ui| {
-                let opts = [
-                    Seg { icon: None, label: "All tracks", tip: Some("The mix, then each source on its own track, to rebalance later") },
-                    Seg { icon: None, label: "Mix only", tip: Some("Just what you hear: smaller, and some apps only play one track anyway") },
-                ];
-                if let Some(i) = ui_kit::segmented_opts(ui, id("sound"), &opts, usize::from(o.mix_only), Some(FIELD_W), true) {
-                    o.mix_only = i == 1;
-                }
-            });
-        }
+    if let Some(codecs) = Codecs::of(info.codec, av1)
+        && let (Some(c), _) = l.row(Row::new("Codec").kid(), |ui| codecs.show(ui, &id("codec"), o.codec))
+    {
+        o.codec = c;
+    }
+    if edit.tracks.len() > 1 {
+        l.row(Row::new("Sound").kid(), |ui| {
+            let opts = [
+                Seg { icon: None, label: "All tracks", tip: Some("The mix, then each source on its own track, to rebalance later") },
+                Seg { icon: None, label: "Mix only", tip: Some("Just what you hear: smaller, and some apps only play one track anyway") },
+            ];
+            if let Some(i) = ui_kit::segmented_opts(ui, id("sound"), &opts, usize::from(o.mix_only), Some(FIELD_W), true) {
+                o.mix_only = i == 1;
+            }
+        });
     }
     if o != was {
         edit.output = followed(info, was, o);
@@ -713,8 +647,6 @@ pub(crate) fn reset(ui: &mut egui::Ui, changed: bool) -> bool {
 
 /// What a [`size_card`] says.
 pub(crate) struct Sizes<'a> {
-    /// What the two are: "Now" and "After", or "Clip" and "Upload".
-    pub names: [&'a str; 2],
     pub now: Option<u64>,
     pub after: Option<u64>,
     /// `after` is worked out, not known: "~111 MB".
@@ -722,8 +654,6 @@ pub(crate) struct Sizes<'a> {
     /// What it comes out as, or what's wrong with it (`trouble`).
     pub words: &'a str,
     pub trouble: bool,
-    /// Why, where it isn't plain.
-    pub why: Option<&'a str>,
     /// How far in from its edges it is: as the rows under it are.
     pub pad: f32,
 }
@@ -757,14 +687,15 @@ pub(crate) fn size_card(ui: &mut egui::Ui, id: &str, s: &Sizes) {
         let painter = ui.painter().clone();
         let measure = |t: &str, f: &egui::FontId| painter.layout_no_wrap(t.to_owned(), f.clone(), p.text).size().x;
         let amounts = [s.now.map(human_bytes), s.after.map(if s.about { about } else { human_bytes })].map(|a| a.unwrap_or("…".to_owned()));
-        let name_w = s.names.iter().map(|n| measure(n, &name_font)).fold(0.0, f32::max) + 14.0;
+        let names = ["Now", "After"];
+        let name_w = names.iter().map(|n| measure(n, &name_font)).fold(0.0, f32::max) + 14.0;
         // Room for any size, so the bars keep their length as it changes.
         let amount_w = amounts.iter().map(|a| measure(a, &amount_font)).fold(measure("~888 MB", &amount_font), f32::max) + 14.0;
         let most = s.now.max(s.after).unwrap_or(0).max(1) as f32;
         for (i, (bytes, color)) in [(s.now, p.text3), (s.after, p.text)].into_iter().enumerate() {
             let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::hover());
             let y = r.center().y;
-            ui.painter().text(Pos2::new(r.left(), y), Align2::LEFT_CENTER, s.names[i], name_font.clone(), p.text2);
+            ui.painter().text(Pos2::new(r.left(), y), Align2::LEFT_CENTER, names[i], name_font.clone(), p.text2);
             ui.painter().text(Pos2::new(r.right(), y), Align2::RIGHT_CENTER, &amounts[i], amount_font.clone(), if i == 0 { p.text2 } else { p.text });
             let track = Rect::from_min_max(Pos2::new(r.left() + name_w, y - 3.0), Pos2::new(r.right() - amount_w, y + 3.0));
             ui.painter().rect_filled(track, 3, p.meter_bg);
@@ -786,10 +717,6 @@ pub(crate) fn size_card(ui: &mut egui::Ui, id: &str, s: &Sizes) {
         ui.allocate_ui_with_layout(vec2(room, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| words(ui, s.words, if s.trouble { p.warn } else { p.text3 }));
         if let Some(less) = less {
             ui.painter().text(line.right_top(), Align2::RIGHT_TOP, less, small.clone(), p.text3);
-        }
-        if let Some(why) = s.why {
-            ui.add_space(4.0);
-            words(ui, why, p.text3);
         }
     });
 }
@@ -824,7 +751,7 @@ mod tests {
     fn as_recorded() {
         let info = clip(60.0);
         let edit = made(&info, Output::default());
-        let r = Making { info: &info, edit: &edit, cap: None }.rows();
+        let r = Making { info: &info, edit: &edit }.rows();
         assert_eq!(r.resolution.shown(), "Original (1440p)");
         assert_eq!(r.resolution.names(), ["Original", "1080p", "720p", "480p", "360p"]);
         assert_eq!(r.frame_rate.shown(), "Original (240 fps)");
@@ -860,7 +787,7 @@ mod tests {
     fn a_size_limit_says_what_it_does() {
         let info = clip(60.0);
         let edit = made(&info, Output { max_mb: Some(50), ..Default::default() });
-        let r = Making { info: &info, edit: &edit, cap: None }.rows();
+        let r = Making { info: &info, edit: &edit }.rows();
         assert_eq!(r.size_limit.shown(), "50 MB");
         assert_eq!(r.resolution.shown(), "Auto (720p)");
         assert_eq!(r.resolution.pick("Original"), Some(1440), "kept whole");
@@ -868,38 +795,18 @@ mod tests {
         assert_eq!(r.frame_rate.shown(), "Original (240 fps)", "never lowered by itself");
         // The picture kept whole: Auto's still there to go back to.
         let edit = made(&info, Output { height: Some(1440), ..edit.output });
-        let r = Making { info: &info, edit: &edit, cap: None }.rows();
+        let r = Making { info: &info, edit: &edit }.rows();
         assert_eq!((r.resolution.shown().as_str(), r.resolution.pick("Auto")), ("Original (1440p)", None));
         // A limit that changes nothing: Original, not Auto.
         let edit = made(&info, Output { max_mb: Some(500), ..Default::default() });
-        let r = Making { info: &info, edit: &edit, cap: None }.rows();
+        let r = Making { info: &info, edit: &edit }.rows();
         assert_eq!((r.resolution.shown().as_str(), r.quality.shown().as_str()), ("Original (1440p)", "Original (48 Mbps)"));
         // Ten minutes in 10 MB: too long for it, however it looks.
         let long = clip(600.0);
         let edit = made(&long, Output { max_mb: Some(10), ..Default::default() });
-        assert_eq!(Making { info: &long, edit: &edit, cap: None }.over_the_limit(), Some(10));
+        assert_eq!(Making { info: &long, edit: &edit }.over_the_limit(), Some(10));
         let short = Edit { end: 10.0, ..edit };
-        assert_eq!(Making { info: &long, edit: &short, cap: None }.over_the_limit(), None, "ten seconds of it fit");
-    }
-
-    /// An upload's most is there without being chosen, and is no size limit
-    /// of your own. A clip that goes up as it is says what it is.
-    #[test]
-    fn an_uploads_most() {
-        let m = size_limit(None, Some(100));
-        assert_eq!(m.names(), ["10 MB", "20 MB", "50 MB", "100 MB"]);
-        assert_eq!((m.shown(), m.pick("100 MB"), m.pick("50 MB")), ("100 MB".to_owned(), None, Some(50)));
-        assert_eq!(((m.typed)(100), (m.typed)(35)), (None, Some(35)));
-        assert_eq!(size_limit(Some(35), Some(100)).shown(), "35 MB");
-        let info = clip(60.0);
-        let edit = made(&info, Output { mix_only: true, ..Default::default() });
-        let capped = Making { info: &info, edit: &edit, cap: Some(Cap { mb: 100, as_it_is: None }) };
-        assert_eq!(capped.rows().quality.shown(), "Auto (12 Mbps)", "353 MB as recorded");
-        let short = clip(16.0);
-        let edit = made(&short, Output { mix_only: true, ..Default::default() });
-        let as_it_is = Making { info: &short, edit: &edit, cap: Some(Cap { mb: 100, as_it_is: Some(95 << 20) }) };
-        assert_eq!(as_it_is.rows().quality.shown(), "Original (48 Mbps)", "95 MB goes up whole");
-        assert_eq!(as_it_is.comes_to(), (Some(95 << 20), "2560×1440 · 240 fps · 48 Mbps".to_owned()));
+        assert_eq!(Making { info: &long, edit: &short }.over_the_limit(), None, "ten seconds of it fit");
     }
 
     /// Blending is from whole multiples of the frame rate, stays on as that
@@ -909,7 +816,7 @@ mod tests {
         let info = clip(60.0);
         let at = |o: Output| {
             let edit = made(&info, o);
-            Making { info: &info, edit: &edit, cap: None }.rows().blending
+            Making { info: &info, edit: &edit }.rows().blending
         };
         let sixty = Output { fps: Some(60), blend_fps: Some(240), ..Default::default() };
         let b = at(sixty);
@@ -949,7 +856,7 @@ mod tests {
         let limited = followed(&info, balanced, Output { max_mb: Some(20), ..balanced });
         assert_eq!(limited.video_kbps, balanced.video_kbps);
         let edit = made(&info, limited);
-        assert!(Making { info: &info, edit: &edit, cap: None }.rows().quality.shown().starts_with("Auto ("), "less than any level fits");
+        assert!(Making { info: &info, edit: &edit }.rows().quality.shown().starts_with("Auto ("), "less than any level fits");
         let own = Output { video_kbps: Some(11_000), ..Default::default() };
         assert_eq!(followed(&info, own, Output { height: Some(720), ..own }).video_kbps, Some(11_000));
     }

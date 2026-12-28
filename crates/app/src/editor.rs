@@ -89,28 +89,11 @@ fn load(source: &Path, kept: &mut Kept) -> Result<Loaded, String> {
     Ok(Loaded { info, pcm })
 }
 
-/// How a clip only in the cloud is coming to this computer, for the editor
-/// to say while it waits for it.
-#[derive(Clone, Copy)]
-pub enum Coming {
-    /// Another download (one asked for) finishes first.
-    Queued,
-    /// `got` bytes of `total` (none while the cloud's still being asked for
-    /// it), and how long is left, once that can be said.
-    Going { got: u64, total: u64, left: Option<std::time::Duration> },
-}
-
-const COULDNT_OPEN: &str = "Couldn't open this clip";
-
 enum State {
-    /// Only in the cloud, as `id`: it comes to this computer first (how far
-    /// it's got is shown, `last` as it was last known), and is read once
-    /// it's here ([`Editor::arrived`]).
-    Downloading { id: String, last: Option<Coming> },
     /// Being read (what's kept comes back with it).
     Loading(Receiver<(Result<Loaded, String>, Kept)>),
-    /// What couldn't be done, and why.
-    Failed(&'static str, String),
+    /// It couldn't be opened, and why.
+    Failed(String),
     Ready(Box<Ready>),
 }
 
@@ -315,7 +298,7 @@ impl Editor {
                 Ok(l) => State::Ready(Box::new(Ready::new(ctx, &target, l, snap, from, &mut handoff, output))),
                 Err(e) => {
                     handoff.let_go();
-                    State::Failed(COULDNT_OPEN, e)
+                    State::Failed(e)
                 }
             }
         } else {
@@ -331,40 +314,6 @@ impl Editor {
             State::Loading(rx)
         };
         Self { target, state, preview_share, snap, from, handoff, output }
-    }
-
-    /// Edit `clip`, only in the cloud as `id`: the editor opens at once and
-    /// says how its download is coming along, and the clip is read once
-    /// it's here ([`Editor::arrived`]). Opened from the player: `from`
-    /// where it was, for the editor to open there, or the player to be
-    /// back there; paused, as nothing starts playing by itself after the
-    /// wait.
-    pub fn downloading(clip: &Path, id: &str, preview_share: Option<f32>, snap: bool, from: Option<Resume>, output: ExportKept) -> Self {
-        let target = EditTarget::of(clip);
-        let from = from.map(|r| Resume { playing: false, ..r });
-        Self { target, state: State::Downloading { id: id.to_owned(), last: None }, preview_share, snap, from, handoff: Handoff::default(), output }
-    }
-
-    /// The cloud clip it's waiting for, while that's coming down.
-    pub fn downloading_id(&self) -> Option<&str> {
-        match &self.state {
-            State::Downloading { id, .. } => Some(id),
-            _ => None,
-        }
-    }
-
-    /// The clip it waited for is on this computer, as `clip`: it's read as
-    /// any clip is.
-    pub fn arrived(&mut self, ctx: &egui::Context, clip: &Path) {
-        *self = Self::open(ctx, clip, self.preview_share, self.snap, self.from, Handoff::default(), self.output);
-    }
-
-    /// The clip it waited for couldn't be downloaded (`e` says why).
-    pub fn not_downloaded(&mut self, e: String) {
-        // Under its own line, why reads as a sentence.
-        let mut why = e.chars();
-        let e = why.next().map(|c| c.to_uppercase().chain(why).collect()).unwrap_or(e);
-        self.state = State::Failed("Couldn't download this clip", e);
     }
 
     /// Going back to the player: what it takes over (see `handoff.rs`).
@@ -401,10 +350,21 @@ impl Editor {
                 r.player.renamed(ctx, to);
                 r.strip.renamed(to);
             }
-            // Still in the cloud: it's read once it's here, as it's named then.
-            State::Downloading { .. } => {}
             _ => *self = Self::open(ctx, to, self.preview_share, self.snap(), self.from, Handoff::default(), self.output),
         }
+    }
+
+    /// Ask "Discard changes?", as Back does. False when there are none to
+    /// lose, and nothing is asked.
+    pub fn ask_to_leave(&mut self) -> bool {
+        let State::Ready(r) = &mut self.state else { return false };
+        r.confirm_discard = r.unsaved();
+        r.confirm_discard
+    }
+
+    /// Whether "Discard changes?" is waiting for an answer.
+    pub fn is_asking_to_leave(&self) -> bool {
+        matches!(&self.state, State::Ready(r) if r.confirm_discard)
     }
 
     /// The clip as named in the library.
@@ -439,7 +399,7 @@ impl Editor {
     /// Where the playhead is, in what's kept, and whether it's playing: for
     /// the player to carry on there, back from the editor.
     pub fn resume(&self) -> Option<Resume> {
-        // Never open (still downloading, say): where the player was.
+        // Never open: where the player was.
         let State::Ready(r) = &self.state else { return self.from };
         Some(Resume {
             at: settle(&r.edit.kept(), r.player.time(), r.info.frame_duration()),
@@ -448,9 +408,8 @@ impl Editor {
     }
 
     /// `delete_permanently`: deleting skips the Bin (Settings), for Free up
-    /// space to say. `coming`: how the clip's download is coming along,
-    /// while it's only in the cloud.
-    pub fn ui(&mut self, ui: &mut egui::Ui, delete_permanently: bool, coming: Option<Coming>) -> EditorOutcome {
+    /// space to say.
+    pub fn ui(&mut self, ui: &mut egui::Ui, delete_permanently: bool) -> EditorOutcome {
         if let State::Loading(rx) = &self.state {
             if let Ok((result, kept)) = rx.try_recv() {
                 self.handoff.kept = kept;
@@ -458,7 +417,7 @@ impl Editor {
                     Ok(l) => State::Ready(Box::new(Ready::new(ui.ctx(), &self.target, l, self.snap, self.from, &mut self.handoff, self.output))),
                     Err(e) => {
                         self.handoff.let_go();
-                        State::Failed(COULDNT_OPEN, e)
+                        State::Failed(e)
                     }
                 };
             }
@@ -466,28 +425,16 @@ impl Editor {
         if let State::Ready(r) = &mut self.state {
             return r.ui(ui, &self.target, &mut self.preview_share, delete_permanently);
         }
-        // From its copy to play from to the download itself (the same
-        // bytes), how far it had got stays up while the cloud's asked.
-        let coming = match (&mut self.state, coming) {
-            (State::Downloading { last, .. }, Some(c @ Coming::Going { total, .. })) if total > 0 => {
-                *last = Some(c);
-                Some(c)
-            }
-            (State::Downloading { last: Some(l), .. }, Some(Coming::Going { .. })) => Some(*l),
-            (_, c) => c,
-        };
-        self.waiting_ui(ui, coming.as_ref())
+        self.waiting_ui(ui)
     }
 
-    /// Until the clip's open (coming down from the cloud, being read, or it
-    /// couldn't be): its name and back, and what's going on. Back and Esc
-    /// leave.
-    fn waiting_ui(&self, ui: &mut egui::Ui, coming: Option<&Coming>) -> EditorOutcome {
+    /// Until the clip's open (being read, or it couldn't be): its name and
+    /// back, and what's going on. Back and Esc leave.
+    fn waiting_ui(&self, ui: &mut egui::Ui) -> EditorOutcome {
         let stem = self.target.clip.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         let (back, rename) = crate::transport::header(ui, &crate::clips::title_for_stem(&stem), false, 0.0, |_, _| {});
         let rect = ui.available_rect_before_wrap();
         match &self.state {
-            State::Downloading { .. } => downloading_ui(ui, rect, coming),
             State::Loading(_) => {
                 // A horizontal row fills the width and starts at the left, so
                 // size the spinner + label and place them in the middle ourselves.
@@ -500,11 +447,11 @@ impl Editor {
                 ui.put(Rect::from_min_size(at.min, Vec2::splat(spinner)), egui::Spinner::new().size(spinner));
                 ui.put(Rect::from_min_size(Pos2::new(at.min.x + spinner + gap, at.min.y), Vec2::new(galley.size().x, size.y)), egui::Label::new(text));
             }
-            State::Failed(what, e) => {
+            State::Failed(e) => {
                 let p = crate::theme::pal(ui);
                 ui.scope_builder(egui::UiBuilder::new().max_rect(Rect::from_center_size(rect.center(), Vec2::new(rect.width().min(460.0), 60.0))), |ui| {
                     ui.vertical_centered(|ui| {
-                        ui.label(crate::theme::text(*what, 15.0, crate::theme::W::Semibold).color(p.text));
+                        ui.label(crate::theme::text("Couldn't open this clip", 15.0, crate::theme::W::Semibold).color(p.text));
                         ui.add_space(4.0);
                         ui.label(crate::theme::text(e.as_str(), 13.0, crate::theme::W::Regular).color(p.text3));
                     });
@@ -524,42 +471,6 @@ impl Editor {
             EditorOutcome::Stay
         }
     }
-}
-
-/// The clip coming down from the cloud, in the middle of `rect`: how far
-/// it's got, in words and a bar, and its size and the time left under
-/// that, once they're known.
-fn downloading_ui(ui: &mut egui::Ui, rect: Rect, coming: Option<&Coming>) {
-    use crate::theme::{self, W};
-    let p = theme::pal(ui);
-    let (words, done, under) = match coming {
-        Some(Coming::Going { got, total, left }) if *total > 0 => {
-            let f = (*got as f64 / *total as f64).clamp(0.0, 1.0) as f32;
-            let mut under = format!("{} of {}", crate::export_ui::human_bytes(*got), crate::export_ui::human_bytes(*total));
-            if let Some(left) = left {
-                under += &format!(", {}", crate::links::time_left(*left));
-            }
-            (format!("Downloading  {}%", ((f * 100.0) as u32).min(99)), Some(f), under)
-        }
-        Some(Coming::Queued) => ("Waiting to download".to_owned(), None, "Another clip is downloading first".to_owned()),
-        // The cloud's still being asked for it.
-        _ => ("Downloading".to_owned(), None, String::new()),
-    };
-    let done = done.map(|f| theme::value(ui.ctx(), egui::Id::new("editor_downloading"), f, theme::NORMAL));
-    ui.scope_builder(egui::UiBuilder::new().max_rect(Rect::from_center_size(rect.center(), Vec2::new(rect.width().min(420.0), 110.0))), |ui| {
-        ui.vertical_centered(|ui| {
-            ui.label(theme::text(egui_phosphor::regular::CLOUD_ARROW_DOWN, 30.0, W::Regular).color(p.text3));
-            ui.add_space(10.0);
-            ui.label(theme::text(words, 14.0, W::Medium).color(p.text));
-            ui.add_space(10.0);
-            crate::ui_kit::progress_bar(ui, 240.0, done);
-            ui.add_space(8.0);
-            // Always a line, so nothing moves when it's known.
-            ui.label(theme::text(under, 13.0, W::Regular).color(p.text3));
-        });
-    });
-    // How far it's got changes with nothing else to draw it.
-    ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
 }
 
 impl Ready {
@@ -807,8 +718,8 @@ impl Ready {
             if export.clicked() {
                 self.export_open = !self.export_open;
             }
-            // Dev aid: `HASTECLIP_OPEN_EXPORT=1` opens it at launch.
-            if std::env::var_os("HASTECLIP_OPEN_EXPORT").is_some() && !self.export_shown {
+            // Dev aid: `REQUIEM_OPEN_EXPORT=1` opens it at launch.
+            if std::env::var_os("REQUIEM_OPEN_EXPORT").is_some() && !self.export_shown {
                 self.export_shown = true;
                 self.export_open = true;
             }
@@ -3518,76 +3429,5 @@ mod split_tests {
         let s = split(900.0, 8.0, 12.0, None);
         assert!((s.picture - 300.0).abs() < 0.01, "{}", s.picture);
         assert_eq!((s.lane, s.cut), (AUDIO_H, true));
-    }
-}
-
-#[cfg(test)]
-mod downloading_tests {
-    use super::*;
-
-    /// Every text drawn.
-    fn texts(shapes: &[egui::epaint::ClippedShape]) -> Vec<String> {
-        fn walk(s: &egui::Shape, out: &mut Vec<String>) {
-            match s {
-                egui::Shape::Text(t) => out.push(t.galley.text().to_owned()),
-                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
-                _ => {}
-            }
-        }
-        let mut out = Vec::new();
-        for c in shapes {
-            walk(&c.shape, &mut out);
-        }
-        out
-    }
-
-    /// A clip only in the cloud: the editor's open while it comes down,
-    /// says how far it's got, and Esc leaves.
-    #[test]
-    fn says_how_far_and_esc_leaves() {
-        let ctx = egui::Context::default();
-        crate::theme::install_fonts(&ctx);
-        let screen = Rect::from_min_size(Pos2::ZERO, egui::vec2(1000.0, 700.0));
-        let clip = std::env::temp_dir().join("hc-only-in-the-cloud").join("Clutch.mp4");
-        let mut ed = Editor::downloading(&clip, "cloud-id", None, true, None, ExportKept::default());
-        assert_eq!(ed.downloading_id(), Some("cloud-id"));
-        let mut frame = |coming: &Coming, events: Vec<egui::Event>| {
-            let raw = egui::RawInput { screen_rect: Some(screen), max_texture_side: Some(8192), events, ..Default::default() };
-            let mut outcome = EditorOutcome::Stay;
-            let mut out = ctx.run_ui(raw, |ui| outcome = ed.ui(ui, false, Some(*coming)));
-            out.textures_delta.clear();
-            (matches!(outcome, EditorOutcome::Close), texts(&out.shapes))
-        };
-        // Still asking the cloud for it: no number yet.
-        let (_, drawn) = frame(&Coming::Going { got: 0, total: 0, left: None }, vec![]);
-        assert!(drawn.iter().any(|t| t == "Downloading"), "{drawn:?}");
-        let going = Coming::Going { got: 420_000_000, total: 1_000_000_000, left: Some(std::time::Duration::from_secs(95)) };
-        let (closed, drawn) = frame(&going, vec![]);
-        assert!(!closed);
-        assert!(drawn.iter().any(|t| t == "Downloading  42%"), "{drawn:?}");
-        assert!(drawn.iter().any(|t| t.ends_with(", about 2 minutes left")), "{drawn:?}");
-        // Its name, with back beside it.
-        assert!(drawn.iter().any(|t| t == "Clutch"), "{drawn:?}");
-        // Its copy to play from done, the download itself asks the cloud
-        // first: how far it had got stays.
-        let (_, drawn) = frame(&Coming::Going { got: 0, total: 0, left: None }, vec![]);
-        assert!(drawn.iter().any(|t| t == "Downloading  42%"), "{drawn:?}");
-        let (_, drawn) = frame(&Coming::Queued, vec![]);
-        assert!(drawn.iter().any(|t| t == "Waiting to download"), "{drawn:?}");
-        let esc = egui::Event::Key { key: Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() };
-        assert!(frame(&going, vec![esc]).0, "Esc leaves");
-    }
-
-    /// It couldn't come down: the editor says so, and why.
-    #[test]
-    fn says_why_it_didnt_come() {
-        let mut ed = Editor::downloading(Path::new("/nowhere/Clutch.mp4"), "cloud-id", None, true, None, ExportKept::default());
-        ed.not_downloaded("HasteClip's server can't be reached. Check your connection".into());
-        assert_eq!(ed.downloading_id(), None);
-        assert!(matches!(&ed.state, State::Failed("Couldn't download this clip", e) if e.starts_with("HasteClip's server")));
-        // Back in the player, it's where it was, paused (it was a while ago).
-        let from = Resume { at: 12.5, playing: true };
-        let ed = Editor::downloading(Path::new("/nowhere/Clutch.mp4"), "cloud-id", None, true, Some(from), ExportKept::default());
-        assert!(ed.resume().is_some_and(|r| r.at == 12.5 && !r.playing));
     }
 }

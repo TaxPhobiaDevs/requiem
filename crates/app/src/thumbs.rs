@@ -124,11 +124,6 @@ impl Thumbs {
             self.ready.retain(|_, (_, used)| now.duration_since(*used) < UNUSED);
         }
         let key = key(clip);
-        // Only in the cloud: nothing here to make it from; its picture comes
-        // from the cloud ([`Thumbs::put`]).
-        if clip.cloud_only() && !self.ready.contains_key(&key) && !jpeg_path(key).exists() {
-            return None;
-        }
         if !self.ready.contains_key(&key) && self.pending.insert(key) {
             let _ = self.job_tx.send((key, clip.path.clone()));
         }
@@ -147,9 +142,6 @@ impl Thumbs {
         let key = key(clip);
         if let Some(s) = self.smalls.get(&key) {
             return Some(s.clone());
-        }
-        if clip.cloud_only() && !jpeg_path(key).exists() {
-            return None;
         }
         if !self.ready.contains_key(&key) && self.pending.insert(key) {
             let _ = self.job_tx.send((key, clip.path.clone()));
@@ -180,33 +172,6 @@ impl Thumbs {
     }
 }
 
-impl Thumbs {
-    /// A clip's picture and length, from elsewhere (a clip only in the
-    /// cloud): kept as if made here.
-    pub fn put(&mut self, clip: &Clip, jpeg: &[u8], length: Option<Duration>) {
-        let key = key(clip);
-        let _ = std::fs::create_dir_all(cache_dir());
-        if std::fs::write(jpeg_path(key), jpeg).is_err() {
-            return;
-        }
-        if let Some(d) = length {
-            let _ = std::fs::write(cache_dir().join(format!("{key:016x}.dur")), d.as_secs_f64().to_string());
-            self.durations.remove(&key);
-        }
-        self.ready.remove(&key);
-        self.pending.remove(&key);
-    }
-}
-
-/// A picture as the library's cards have them: [`WIDTH`] wide at most, as a
-/// JPEG. `None` if it isn't a picture.
-pub fn small_jpeg(bytes: &[u8]) -> Option<Vec<u8>> {
-    let img = image::load_from_memory(bytes).ok()?;
-    let img = if img.width() > WIDTH { img.resize(WIDTH, WIDTH * img.height() / img.width().max(1), image::imageops::FilterType::Triangle) } else { img };
-    let rgba = img.to_rgba8();
-    media::encode_jpeg(rgba.as_raw(), rgba.width() as u16, rgba.height() as u16, 85)
-}
-
 /// The cached thumbnail JPEG for `clip`, if it's been generated.
 pub fn cached_jpeg(clip: &Clip) -> Option<PathBuf> {
     let p = jpeg_path(key(clip));
@@ -229,7 +194,7 @@ fn key(clip: &Clip) -> u64 {
 }
 
 fn cache_dir() -> PathBuf {
-    dirs::cache_dir().unwrap_or_else(std::env::temp_dir).join("hasteclip").join("thumbs")
+    dirs::cache_dir().unwrap_or_else(std::env::temp_dir).join("requiem").join("thumbs")
 }
 
 fn generate(key: u64, video: &Path) -> (Option<egui::ColorImage>, Option<Duration>) {
@@ -352,9 +317,9 @@ mod first_frame_tests {
     /// (each pixel the average of the area it covers), in a fraction of the
     /// time ffmpeg takes to make a thumbnail (its own, bicubic).
     #[test]
-    #[ignore = "needs a clip: HASTECLIP_CLIP=<mp4> cargo test --release -p hasteclip first_frame -- --ignored --nocapture"]
+    #[ignore = "needs a clip: REQUIEM_CLIP=<mp4> cargo test --release -p requiem first_frame -- --ignored --nocapture"]
     fn first_frame_is_ffmpegs() {
-        let clip = PathBuf::from(std::env::var("HASTECLIP_CLIP").unwrap());
+        let clip = PathBuf::from(std::env::var("REQUIEM_CLIP").unwrap());
         let t = Instant::now();
         let (w, h, ours) = first_frame(&clip).expect("decoded");
         let ours_ms = t.elapsed().as_secs_f64() * 1000.0;

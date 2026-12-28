@@ -64,15 +64,20 @@ fn display_scale(x: f64, y: f64) -> f64 {
 /// Every normal app window (layer 0, big enough), front to back; with
 /// `on_screen_only`, only the ones showing.
 pub(crate) fn windows(on_screen_only: bool) -> Vec<Window> {
+    let mut out = Vec::new();
+    visit_windows(on_screen_only, |w, _| out.push(w));
+    out
+}
+
+fn visit_windows(on_screen_only: bool, mut visit: impl FnMut(Window, &CFDictionary<CFString, CFType>)) {
     let mut option = CGWindowListOption::ExcludeDesktopElements;
     if on_screen_only {
         option |= CGWindowListOption::OptionOnScreenOnly;
     }
-    let Some(list) = CGWindowListCopyWindowInfo(option, kCGNullWindowID) else { return Vec::new() };
+    let Some(list) = CGWindowListCopyWindowInfo(option, kCGNullWindowID) else { return };
     let list: CFRetained<CFArray<CFDictionary<CFString, CFType>>> = unsafe { CFRetained::cast_unchecked(list) };
     let own = std::process::id() as i32;
     let number = |d: &CFDictionary<CFString, CFType>, key: &CFString| d.get(key).and_then(|v| v.downcast::<CFNumber>().ok()).and_then(|n| n.as_i64());
-    let mut out = Vec::new();
     for i in 0..list.len() {
         let Some(d) = list.get(i) else { continue };
         if number(&d, unsafe { kCGWindowLayer }) != Some(0) {
@@ -91,9 +96,8 @@ pub(crate) fn windows(on_screen_only: bool) -> Vec<Window> {
             continue;
         }
         let on_screen = d.get(unsafe { kCGWindowIsOnscreen }).and_then(|v| v.downcast::<objc2_core_foundation::CFBoolean>().ok()).is_some_and(|b| b.as_bool());
-        out.push(Window { id: id as u32, pid: pid as i32, on_screen, x: rect.origin.x, y: rect.origin.y, width: rect.size.width, height: rect.size.height });
+        visit(Window { id: id as u32, pid: pid as i32, on_screen, x: rect.origin.x, y: rect.origin.y, width: rect.size.width, height: rect.size.height }, &d);
     }
-    out
 }
 
 fn id_of(app: &NSRunningApplication) -> Option<String> {
@@ -139,7 +143,14 @@ pub(crate) fn pids_of(id: &str) -> Vec<i32> {
 /// (the list is front to back), else its biggest one at all (a minimized
 /// game keeps its last picture).
 pub(crate) fn find_app_window(id: &str, all: &[Window]) -> Option<Window> {
-    let pids = pids_of(id);
+    let (wanted, id) = crate::running::split(id);
+    let mut pids = pids_of(id);
+    pids.retain(|pid| wanted.is_none_or(|p| p == *pid as u32));
+    if pids.is_empty() && let Some(pid) = wanted
+        && bare_path(pid as i32).is_some_and(|p| p.file_name().is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case(id)))
+    {
+        pids.push(pid as i32);
+    }
     let mine = || all.iter().filter(|w| pids.contains(&w.pid));
     mine().find(|w| w.on_screen).or_else(|| mine().max_by(|a, b| (a.width * a.height).total_cmp(&(b.width * b.height)))).copied()
 }
@@ -179,12 +190,61 @@ pub fn foreground_exe() -> Option<String> {
     frontmost().map(|(_, id)| id)
 }
 
-/// A running app's bundle's file name (`World of Warcraft.app`), else its
-/// executable's.
-pub(crate) fn bundle_file_name(id: &str) -> Option<String> {
-    let apps = NSWorkspace::sharedWorkspace().runningApplications();
-    let app = apps.iter().find(|a| id_of(a).is_some_and(|i| i.eq_ignore_ascii_case(id)))?;
-    app.bundleURL().or_else(|| app.executableURL()).and_then(|u| u.lastPathComponent()).map(|n| n.to_string())
+fn bare_path(pid: i32) -> Option<std::path::PathBuf> {
+    let mut buf = [0u8; 4096];
+    let len = unsafe { libc::proc_pidpath(pid, buf.as_mut_ptr().cast(), buf.len() as u32) };
+    (len > 0).then(|| std::path::PathBuf::from(String::from_utf8_lossy(&buf[..len as usize]).trim_end_matches('\0')))
+}
+
+pub(crate) fn running(needs_title: fn(&str, &std::path::Path) -> bool) -> Vec<crate::running::Process> {
+    use crate::running::Process;
+    use objc2_core_graphics::{CGDisplayBounds, CGGetActiveDisplayList, kCGWindowName};
+    use std::collections::HashMap;
+
+    let front = frontmost().map(|(pid, _)| pid);
+    let mut apps = HashMap::new();
+    for app in NSWorkspace::sharedWorkspace().runningApplications().iter() {
+        let pid = app.processIdentifier();
+        let Some(id) = id_of(&app) else { continue };
+        let Some(path) = app.bundleURL().or_else(|| app.executableURL()).and_then(|u| u.path()) else { continue };
+        apps.insert(pid, Process { pid: pid as u32, id, path: path.to_string().into(), foreground: front == Some(pid), window: None });
+    }
+    // Bare programs need not be registered with Launch Services. libproc
+    // returns a count of pids, but takes the buffer size in bytes.
+    let count = unsafe { libc::proc_listallpids(std::ptr::null_mut(), 0) };
+    let mut pids = vec![0i32; count.max(0) as usize + 64];
+    let bytes = std::mem::size_of_val(pids.as_slice()) as i32;
+    let n = unsafe { libc::proc_listallpids(pids.as_mut_ptr().cast(), bytes) };
+    for pid in pids.into_iter().take(n.max(0) as usize) {
+        if pid <= 0 || apps.contains_key(&pid) {
+            continue;
+        }
+        let Some(path) = bare_path(pid) else { continue };
+        let Some(id) = path.file_name().map(|s| s.to_string_lossy().into_owned()) else { continue };
+        apps.insert(pid, Process { pid: pid as u32, id, path, foreground: front == Some(pid), window: None });
+    }
+    apps.remove(&(std::process::id() as i32));
+    let mut displays = [0u32; 16];
+    let mut n = 0;
+    let _ = unsafe { CGGetActiveDisplayList(16, displays.as_mut_ptr(), &mut n) };
+    let bounds: Vec<_> = displays.into_iter().take(n as usize).map(|id| CGDisplayBounds(id)).collect();
+    visit_windows(false, |w, d| {
+        let Some(app) = apps.get_mut(&w.pid) else { return };
+        let area = if w.on_screen { (w.width * w.height) as u64 } else { 0 };
+        if app.window.as_ref().is_some_and(|old| old.area >= area) {
+            return;
+        }
+        let fullscreen = w.on_screen && bounds.iter().any(|b| {
+            w.x <= b.origin.x && w.y <= b.origin.y && w.x + w.width >= b.origin.x + b.size.width && w.y + w.height >= b.origin.y + b.size.height
+        });
+        let title = if needs_title(&app.id, &app.path) {
+            d.get(unsafe { kCGWindowName }).and_then(|v| v.downcast::<CFString>().ok()).map(|s| s.to_string()).unwrap_or_default()
+        } else {
+            String::new()
+        };
+        app.window = Some(crate::running::Window { area, fullscreen, capturable: true, title });
+    });
+    apps.into_values().collect()
 }
 
 /// How much of a macOS icon's square the icon itself fills: Apple's grid puts

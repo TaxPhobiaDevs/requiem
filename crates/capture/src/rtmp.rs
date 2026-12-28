@@ -34,7 +34,7 @@ const STALLED: Duration = Duration::from_secs(15);
 /// How often what the server says is looked at while streaming.
 const LOOK_EVERY: Duration = Duration::from_millis(100);
 /// What publishes, as the server's told: an encoder, as OBS says it.
-const FLASH_VER: &str = "FMLE/3.0 (compatible; HasteClip)";
+const FLASH_VER: &str = "FMLE/3.0 (compatible; Requiem)";
 
 // Message types.
 const SET_CHUNK_SIZE: u8 = 1;

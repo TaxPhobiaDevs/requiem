@@ -1,4 +1,4 @@
-"""Score every Piper voice (and Kokoro voice) on a plain "HasteClip that":
+"""Score each Piper and Kokoro voice on the configured phrase.
 mean phoneme error of 8 takes. Writes voices/quality.json."""
 import json, os, random, sys
 import numpy as np
@@ -7,7 +7,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import torch  # noqa: F401
 import gen, phon
 from math import gcd
-FORMS = ["hˈeɪstklˌɪp ðˈæt", "hˈeɪst klˈɪp ðˈæt", "hˈeɪstklˌɪp ðˈæt!"]
+from text import variants
+FORMS = variants("WAKE_IPA")
 def to16(a, rate):
     g = gcd(16000, rate)
     a = resample_poly(np.asarray(a, np.float32), 16000 // g, rate // g)
@@ -23,7 +24,7 @@ for name in [v for v in gen.EN + gen.ACCENT if v not in gen.SKIP]:
     takes = []
     for i in range(8):
         sp = random.randrange(v.speakers) if v.speakers > 1 else None
-        a, rate, _ = v.say([("phrase", FORMS[i % 3])], sp, 1.0)
+        a, rate, _ = v.say([("phrase", FORMS[i % len(FORMS)])], sp, 1.0)
         takes.append(to16(a, rate))
     seqs = phon.phonemes(takes)
     errs = [phon.phrase_error(s) for s in seqs]
@@ -33,7 +34,7 @@ k = gen.Kokoro(True)
 for name in k.names:
     takes = []
     for i in range(6):
-        a, rate, _ = k.say([("phrase", FORMS[i % 3])], k.k.voices[name], 1.0)
+        a, rate, _ = k.say([("phrase", FORMS[i % len(FORMS)])], k.k.voices[name], 1.0)
         takes.append(to16(a, rate))
     seqs = phon.phonemes(takes)
     errs = [phon.phrase_error(s) for s in seqs]

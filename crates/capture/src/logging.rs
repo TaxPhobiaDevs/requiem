@@ -1,6 +1,6 @@
-//! The log: what HasteClip did and decided, for whoever finds out why
+//! The log: what Requiem did and decided, for whoever finds out why
 //! something didn't work, from a log someone sent (an issue's
-//! `hasteclip.log`). The app's `logfile` says where it's kept.
+//! `requiem.log`). The app's `logfile` says where it's kept.
 //!
 //! # Logging guide
 //!
@@ -21,10 +21,10 @@
 //! - `error!`: something failed that the person will notice or lose: a
 //!   clip, a recording or a stream that didn't start or didn't finish, a
 //!   crash.
-//! - `warn!`: something went wrong that HasteClip worked around, or that
+//! - `warn!`: something went wrong that Requiem worked around, or that
 //!   may explain a problem later: a fallback, a retry, frames left out, a
 //!   device gone.
-//! - `info!`: what HasteClip does and why: what it captures and how,
+//! - `info!`: what Requiem does and why: what it captures and how,
 //!   starts and stops and what asked for them, what's saved where, settings
 //!   changed. One line for each thing that happens, never one a frame.
 //! - `debug!`, `trace!`: details for looking into one thing, written only
@@ -42,15 +42,15 @@
 //!   A line that comes again right after itself is written once, with how
 //!   many more times it came.
 //!
-//! Seeing more: `HASTECLIP_LOG=debug` logs everything of ours from `debug`
-//! on; by place, `HASTECLIP_LOG=win::hook=debug,video=trace` (a place
+//! Seeing more: `REQUIEM_LOG=debug` logs everything of ours from `debug`
+//! on; by place, `REQUIEM_LOG=win::hook=debug,video=trace` (a place
 //! covers what's in it: `win` is all of `capture::win`); other crates'
 //! (`wgpu_core=info`) the same way, theirs are kept from `warn` on. The
 //! older switches still work, each turning on its places' `debug`:
-//! `HASTECLIP_DEBUG_VIDEO`, `HASTECLIP_DEBUG_SCRUB`, `HASTECLIP_DEBUG_VOICE`,
-//! `HASTECLIP_VOICE_TRACE`, `HASTECLIP_ENCODE_LOG`, `HASTECLIP_BLEND_LOG`,
-//! `HASTECLIP_HOOK_LOG`, `HASTECLIP_WGC_LOG`, `HASTECLIP_DUPL_LOG` and
-//! `HASTECLIP_CURSOR_LOG`.
+//! `REQUIEM_DEBUG_VIDEO`, `REQUIEM_DEBUG_SCRUB`, `REQUIEM_DEBUG_VOICE`,
+//! `REQUIEM_VOICE_TRACE`, `REQUIEM_ENCODE_LOG`, `REQUIEM_BLEND_LOG`,
+//! `REQUIEM_HOOK_LOG`, `REQUIEM_WGC_LOG`, `REQUIEM_DUPL_LOG` and
+//! `REQUIEM_CURSOR_LOG`.
 
 // Where the log meets stderr, the one place that writes to it.
 #![allow(clippy::print_stderr)]
@@ -64,7 +64,7 @@ use log::{Level, LevelFilter, Log, Metadata, Record};
 
 /// Our crates: kept from `info` on unless asked otherwise. Every other
 /// crate's lines are kept from `warn` on.
-const OURS: [&str; 3] = ["hasteclip", "capture", "media"];
+const OURS: [&str; 3] = ["requiem", "capture", "media"];
 
 /// The thread that writes the app's lines.
 const WRITER: &str = "log";
@@ -85,7 +85,7 @@ const FLUSH_WAIT: Duration = Duration::from_secs(1);
 /// Start the app's log: from here on, `log`'s lines go to a thread of their
 /// own, which writes them to stderr until [`write_to`] says where (the
 /// frame pacer can't wait for a file: a line written straight there held it
-/// up 43 ms). `spec` says what more to log (`HASTECLIP_LOG`'s, see the
+/// up 43 ms). `spec` says what more to log (`REQUIEM_LOG`'s, see the
 /// guide above). A panic is logged with where it happened, and a crash
 /// (Windows' exceptions, Unix's signals) with what it was, before the
 /// process ends.
@@ -108,12 +108,12 @@ pub fn start(spec: Option<&str>) {
 
 /// Lines from here on straight to stderr, written by whoever says them
 /// (`eprintln!`, so a test's output shows them): for tests, tools and the
-/// app's helper processes. `HASTECLIP_LOG` says what more to log. Does
+/// app's helper processes. `REQUIEM_LOG` says what more to log. Does
 /// nothing once a log is started.
 pub fn to_stderr() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
-        let spec = std::env::var("HASTECLIP_LOG").ok();
+        let spec = std::env::var("REQUIEM_LOG").ok();
         let logger = Logger { filter: Filter::new(spec.as_deref()), out: Out::Stderr };
         let max = logger.filter.max();
         if log::set_boxed_logger(Box::new(logger)).is_ok() {
@@ -198,7 +198,7 @@ impl Log for Logger {
 }
 
 /// Which lines are kept: ours from `info` on and other crates' from `warn`
-/// on, unless `HASTECLIP_LOG` (and the older switches) say otherwise for
+/// on, unless `REQUIEM_LOG` (and the older switches) say otherwise for
 /// some places.
 struct Filter {
     /// Each place asked about (a target, or the start of one) and its
@@ -214,16 +214,16 @@ impl Filter {
         f.add(spec.unwrap_or(""));
         // The switches from before levels, each its places' debug.
         const SWITCHES: [(&str, &str); 10] = [
-            ("HASTECLIP_DEBUG_VIDEO", "video,proxy,scrub,viewer,editor,filmstrip,player,gpu_frames,win::decode,win::direct,media::pcm,app"),
-            ("HASTECLIP_DEBUG_SCRUB", "scrub=trace"),
-            ("HASTECLIP_DEBUG_VOICE", "voice"),
-            ("HASTECLIP_VOICE_TRACE", "voice=trace"),
-            ("HASTECLIP_ENCODE_LOG", "win,mac::blend"),
-            ("HASTECLIP_BLEND_LOG", "win"),
-            ("HASTECLIP_HOOK_LOG", "win::changes"),
-            ("HASTECLIP_WGC_LOG", "win::d3d"),
-            ("HASTECLIP_DUPL_LOG", "win::dupl"),
-            ("HASTECLIP_CURSOR_LOG", "cursor"),
+            ("REQUIEM_DEBUG_VIDEO", "video,proxy,scrub,viewer,editor,filmstrip,player,gpu_frames,win::decode,win::direct,media::pcm,app"),
+            ("REQUIEM_DEBUG_SCRUB", "scrub=trace"),
+            ("REQUIEM_DEBUG_VOICE", "voice"),
+            ("REQUIEM_VOICE_TRACE", "voice=trace"),
+            ("REQUIEM_ENCODE_LOG", "win,mac::blend"),
+            ("REQUIEM_BLEND_LOG", "win"),
+            ("REQUIEM_HOOK_LOG", "win::changes"),
+            ("REQUIEM_WGC_LOG", "win::d3d"),
+            ("REQUIEM_DUPL_LOG", "win::dupl"),
+            ("REQUIEM_CURSOR_LOG", "cursor"),
         ];
         for (switch, places) in SWITCHES {
             if std::env::var_os(switch).is_some() {
@@ -284,13 +284,13 @@ fn ours(target: &str) -> bool {
 }
 
 /// A target as the log shows it: our crates' modules without the crate
-/// (`capture::win::hook` is `win::hook`, the app's `hasteclip::service` is
+/// (`capture::win::hook` is `win::hook`, the app's `requiem::service` is
 /// `service`, its `main.rs` is `app`); others' as they are.
 fn shown(target: &str) -> &str {
-    if target == "hasteclip" {
+    if target == "requiem" {
         return "app";
     }
-    ["hasteclip::", "capture::"].iter().find_map(|p| target.strip_prefix(p)).unwrap_or(target)
+    ["requiem::", "capture::"].iter().find_map(|p| target.strip_prefix(p)).unwrap_or(target)
 }
 
 /// One line said.
@@ -545,11 +545,11 @@ fn panicked(info: &std::panic::PanicHookInfo) {
     let text = format!("panicked on thread {name} at {at}: {what}\ncalls that led to it:\n{}", native::calls());
     // The writer itself: it can't write this, so it's written here.
     if thread.name() == Some(WRITER) {
-        let line = Line { at: SystemTime::now(), level: Level::Error, target: "hasteclip::crash".into(), text };
+        let line = Line { at: SystemTime::now(), level: Level::Error, target: "requiem::crash".into(), text };
         eprint!("{}", line.text());
         return;
     }
-    log::error!(target: "hasteclip::crash", "{text}");
+    log::error!(target: "requiem::crash", "{text}");
     flush();
 }
 
@@ -721,7 +721,7 @@ mod native {
         let mut t = SystemTime::default();
         // SAFETY: fills the struct.
         unsafe { GetLocalTime(&mut t) };
-        let _ = write!(out, "{:02}:{:02}:{:02}.{:03} ERROR crash: HasteClip crashed: ", t.hour, t.minute, t.second, t.ms);
+        let _ = write!(out, "{:02}:{:02}:{:02}.{:03} ERROR crash: Requiem crashed: ", t.hour, t.minute, t.second, t.ms);
         // SAFETY: Windows hands the exception's record.
         if let Some(r) = unsafe { (*p).record.as_ref() } {
             let _ = write!(out, "{} ({:#010x}) at ", name(r.code), r.code);
@@ -844,7 +844,7 @@ mod native {
             let offset = OFFSET.load(Ordering::Acquire);
             let secs = (now.tv_sec + if offset == i64::MIN { 0 } else { offset }).rem_euclid(86_400);
             let zone = if offset == i64::MIN { " UTC" } else { "" };
-            let _ = write!(out, "{:02}:{:02}:{:02}.{:03}{zone} ERROR crash: HasteClip crashed: {}", secs / 3600, secs / 60 % 60, secs % 60, now.tv_nsec / 1_000_000, SIGNALS[i].1);
+            let _ = write!(out, "{:02}:{:02}:{:02}.{:03}{zone} ERROR crash: Requiem crashed: {}", secs / 3600, secs / 60 % 60, secs % 60, now.tv_nsec / 1_000_000, SIGNALS[i].1);
             if matches!(sig, libc::SIGSEGV | libc::SIGBUS) && !info.is_null() {
                 // SAFETY: the kernel hands this signal's info.
                 let _ = write!(out, " at address {:#x}", unsafe { fault_address(info) });
@@ -1014,7 +1014,7 @@ mod tests {
         assert_eq!(f.level("capture::win::hook::more"), LevelFilter::Trace);
         assert_eq!(f.level("capture::win"), LevelFilter::Debug, "ours, as a level on its own says");
         assert_eq!(f.level("capture::stream"), LevelFilter::Warn);
-        assert_eq!(f.level("hasteclip::service"), LevelFilter::Debug);
+        assert_eq!(f.level("requiem::service"), LevelFilter::Debug);
         assert_eq!(f.level("wgpu_core::device"), LevelFilter::Info);
         assert_eq!(f.level("naga::front"), LevelFilter::Warn, "others' from warn on");
         assert_eq!(f.level("capture::win::hooks"), LevelFilter::Debug, "a place is a whole name");
@@ -1027,11 +1027,11 @@ mod tests {
     #[test]
     fn targets_as_shown() {
         assert_eq!(shown("capture::win::hook"), "win::hook");
-        assert_eq!(shown("hasteclip::service"), "service");
-        assert_eq!(shown("hasteclip"), "app");
+        assert_eq!(shown("requiem::service"), "service");
+        assert_eq!(shown("requiem"), "app");
         assert_eq!(shown("media"), "media");
         assert_eq!(shown("wgpu_hal::dx12"), "wgpu_hal::dx12");
-        assert!(ours("media") && ours("hasteclip::crash") && !ours("capturex") && !ours("wgpu_core"));
+        assert!(ours("media") && ours("requiem::crash") && !ours("capturex") && !ours("wgpu_core"));
     }
 
     #[test]

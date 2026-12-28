@@ -6,14 +6,14 @@
 //! its permanent id, which is written into the video's own metadata:
 //!
 //! ```text
-//! Clutch ace.mp4              ← comment "hasteclip:mix=1,2 id=3f9c…"
-//! .hasteclip/3f9c…/
+//! Clutch ace.mp4              ← comment "requiem:mix=1,2 id=3f9c…"
+//! .requiem/3f9c…/
 //!     original.mp4            ← the untouched recording
 //!     edit.json               ← trim + volume, to reopen and change the edit
 //! ```
 //!
 //! Clips in the library's folders (one per game) keep theirs in the same
-//! `.hasteclip` at the library's top. Because the id travels inside the file,
+//! `.requiem` at the library's top. Because the id travels inside the file,
 //! renaming a clip or moving it to another folder never loses its edit. A clip gets its id the first time it's edited; clips
 //! that were never edited are just their file.
 
@@ -24,7 +24,7 @@ use media::Edit;
 use crate::clips::Clip;
 
 /// The hidden folder in the library that holds every clip's assets.
-pub const DIR: &str = ".hasteclip";
+pub const DIR: &str = ".requiem";
 
 /// A clip as the editor sees it: the file in the library, the file to decode
 /// (its original once it's been edited), and its id if it has one.
@@ -81,7 +81,7 @@ pub fn assets_dir(lib: &Path, id: &str) -> PathBuf {
 }
 
 /// Create a clip's asset folder. On Windows the leading dot doesn't hide
-/// `.hasteclip` the way it does on macOS and Linux, so it's marked hidden.
+/// `.requiem` the way it does on macOS and Linux, so it's marked hidden.
 pub fn create_assets_dir(lib: &Path, id: &str) -> std::io::Result<PathBuf> {
     let dir = assets_dir(lib, id);
     std::fs::create_dir_all(&dir)?;
@@ -129,7 +129,7 @@ pub fn read_id(clip: &Path) -> Option<String> {
     let comment = match capture::mp4meta::read_comment(clip) {
         Some(c) => Some(c),
         // Not MP4/MOV (e.g. older MKV clips): ask ffprobe.
-        None if !is_mp4_family(clip) => media::probe(clip).ok().and_then(|i| i.id).map(|id| format!("hasteclip: id={id}")),
+        None if !is_mp4_family(clip) => media::probe(clip).ok().and_then(|i| i.id).map(|id| format!("requiem: id={id}")),
         None => None,
     }?;
     media::parse_clip_tag(&comment).id.filter(|id| valid_id(id))
@@ -143,11 +143,6 @@ fn is_mp4_family(path: &Path) -> bool {
 
 pub(crate) fn valid_id(id: &str) -> bool {
     (8..=64).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
-}
-
-/// The edit with id `id` in library `lib`, if it's there.
-pub fn load_edit_of(lib: &Path, id: &str) -> Option<Edit> {
-    serde_json::from_slice(&std::fs::read(edit_path(lib, id)).ok()?).ok()
 }
 
 pub fn load_edit(target: &EditTarget) -> Option<Edit> {
@@ -464,7 +459,7 @@ mod tests {
         let clip = |name: &str, id: &str| {
             let path = dir.join(name);
             std::fs::write(&path, b"x").unwrap();
-            Clip { path, name: name.into(), modified: std::time::SystemTime::UNIX_EPOCH, created: None, size_bytes: 1, id: Some(id.into()), original: None, folder: None, kept_bytes: 0, cloud: None }
+            Clip { path, name: name.into(), modified: std::time::SystemTime::UNIX_EPOCH, created: None, size_bytes: 1, id: Some(id.into()), original: None, folder: None, kept_bytes: 0 }
         };
         let (a, b, c) = (clip("a.mp4", "1111"), clip("b.mp4", "1111"), clip("c.mp4", "2222"));
         for id in ["1111", "2222"] {
@@ -489,7 +484,7 @@ mod tests {
         let made = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_790_000_000);
         std::fs::File::options().write(true).open(&original).unwrap().set_modified(made).unwrap();
         let modified = std::fs::metadata(&clip_path).unwrap().modified().unwrap();
-        let clip = Clip { path: clip_path.clone(), name: "a.mp4".into(), modified, created: None, size_bytes: 4, id: None, original: Some(original), folder: None, kept_bytes: 0, cloud: None };
+        let clip = Clip { path: clip_path.clone(), name: "a.mp4".into(), modified, created: None, size_bytes: 4, id: None, original: Some(original), folder: None, kept_bytes: 0 };
         assert_eq!(restore_edit_dates(std::slice::from_ref(&clip)), 1);
         assert_eq!(std::fs::metadata(&clip_path).unwrap().modified().unwrap(), made);
         // Already right: left alone.
@@ -619,7 +614,7 @@ mod free_up_tests {
             .args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=320x240:rate=30:duration=10"])
             .args(["-f", "lavfi", "-i", "sine=frequency=440:duration=10"])
             .args(["-map", "0", "-map", "1", "-c:v", "libx264", "-g", "30", "-c:a", "aac"])
-            .args(["-metadata", &format!("comment=hasteclip:mix=1 id={id}")])
+            .args(["-metadata", &format!("comment=requiem:mix=1 id={id}")])
             .arg(path)
             .status()
             .unwrap();

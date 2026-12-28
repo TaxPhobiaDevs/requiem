@@ -1,4 +1,4 @@
-//! HasteClip — a fast, no-nonsense clip recorder.
+//! Requiem: a fast, no-nonsense clip recorder.
 //!
 //! The app opens on your clips. A slim capture bar on top always shows what's
 //! happening (buffer armed, recording, idle) and holds the one or two buttons that
@@ -13,8 +13,6 @@
 // stderr or stdout: see clippy.toml.
 #![deny(clippy::print_stderr, clippy::print_stdout)]
 
-mod account;
-mod account_ui;
 mod app_icons;
 mod archive;
 mod autoscroll;
@@ -24,9 +22,6 @@ mod away;
 mod canvas_ui;
 mod clipboard_ui;
 mod clips;
-mod cloud;
-mod cloud_sync;
-mod cloud_ui;
 mod collections;
 mod control;
 mod crop_ui;
@@ -53,7 +48,6 @@ mod library;
 mod library_limit;
 mod library_view;
 mod library_grid;
-mod links;
 mod glass;
 mod go_live;
 mod handoff;
@@ -102,11 +96,11 @@ mod tray_badge;
 mod theme;
 mod transfer;
 mod time_field;
+mod topbar;
 mod ui_kit;
 mod update;
 #[cfg(target_os = "macos")]
 mod update_mac;
-mod upload_watch;
 #[cfg(target_os = "linux")]
 mod update_linux;
 mod gpu_frames;
@@ -120,6 +114,8 @@ mod voice_review;
 mod voice_samples;
 mod web_images;
 mod whats_new;
+#[cfg(windows)]
+mod window_frame;
 mod viewer;
 mod waveform;
 mod wheel;
@@ -148,23 +144,23 @@ fn main() -> eframe::Result<()> {
     }
     // Everything logged from here on is timed and kept (see
     // `capture::logging`): to the terminal, and once it's started, the log
-    // file. `HASTECLIP_LOG` can ask for more.
-    capture::logging::start(std::env::var("HASTECLIP_LOG").ok().as_deref());
+    // file. `REQUIEM_LOG` can ask for more.
+    capture::logging::start(std::env::var("REQUIEM_LOG").ok().as_deref());
     // A development test instance (opened on a page or clip by a dev hook)
     // runs beside the real one, and leaves its single-instance lock, its log
     // and its kept files alone.
     let test_instance = std::env::vars_os().any(|(k, _)| {
         let k = k.to_string_lossy();
-        ["HASTECLIP_OPEN_", "HASTECLIP_DEMO_", "HASTECLIP_LIBRARY", "HASTECLIP_SETTINGS"].iter().any(|p| k.starts_with(p))
+        ["REQUIEM_OPEN_", "REQUIEM_DEMO_", "REQUIEM_LIBRARY", "REQUIEM_SETTINGS"].iter().any(|p| k.starts_with(p))
     });
     // An installed app has no console: what it logs goes to its log file
-    // (`HASTECLIP_LOG` does the same in a development build, or a test
-    // instance, to check it). Not yet while another HasteClip runs: a log
+    // (`REQUIEM_LOG` does the same in a development build, or a test
+    // instance, to check it). Not yet while another Requiem runs: a log
     // starting moves the one before aside, and a second launch (which only
-    // shows that one) left it logging to `hasteclip.previous.log`, with the
+    // shows that one) left it logging to `requiem.previous.log`, with the
     // second launch's few lines as the log. Once this one is sure to run.
     let log_later = {
-        let logs = (cfg!(not(debug_assertions)) && !test_instance) || std::env::var_os("HASTECLIP_LOG").is_some();
+        let logs = (cfg!(not(debug_assertions)) && !test_instance) || std::env::var_os("REQUIEM_LOG").is_some();
         let later = logs && !test_instance && tray::another_running();
         if logs && !later {
             logfile::start(test_instance);
@@ -174,14 +170,15 @@ fn main() -> eframe::Result<()> {
     #[cfg(windows)]
     logfile::log_cursor();
     // The installer's hooks (install, update, uninstall) run the app with special
-    // arguments and exit here; a downloaded update left uninstalled is put in
-    // place now. Does nothing in a development build. Uninstalled, it no
-    // longer starts with Windows (nothing would be there to start).
+    // arguments and exit here (uninstalled, it no longer starts with
+    // Windows: nothing would be there to start). An update left downloaded
+    // isn't put in place now: the updater does it, once it's sure it's ours.
     #[cfg(windows)]
     velopack::VelopackApp::build()
+        .set_auto_apply_on_startup(false)
         .on_before_uninstall_fast_callback(|_| {
             if let Err(e) = autostart::set(false) {
-                log::warn!("couldn't take HasteClip off the startup list: {e}");
+                log::warn!("couldn't take Requiem off the startup list: {e}");
             }
         })
         .run();
@@ -214,7 +211,7 @@ fn main() -> eframe::Result<()> {
             std::thread::sleep(Duration::from_millis(100));
         }
     }
-    // One HasteClip at a time: another launch shows the running one and
+    // One Requiem at a time: another launch shows the running one and
     // exits, and a build of your own takes over from it. (Not for
     // development test instances, which run beside it.)
     let instance = if test_instance {
@@ -255,8 +252,8 @@ fn main() -> eframe::Result<()> {
     // file before exiting, since destructors don't run on a signal.
     let _ = ctrlc::set_handler(quit_now);
 
-    // Dev aid: `HASTECLIP_WINDOW=WxH` opens at that size, to check layouts.
-    let size = std::env::var("HASTECLIP_WINDOW")
+    // Dev aid: `REQUIEM_WINDOW=WxH` opens at that size, to check layouts.
+    let size = std::env::var("REQUIEM_WINDOW")
         .ok()
         .and_then(|s| s.split_once('x').and_then(|(w, h)| Some([w.parse().ok()?, h.parse().ok()?])))
         .unwrap_or([1040.0, 700.0]);
@@ -267,15 +264,17 @@ fn main() -> eframe::Result<()> {
         .with_active(!(background && cfg!(windows)))
         .with_inner_size(size)
         .with_min_inner_size([560.0, 420.0])
-        .with_title("HasteClip")
+        .with_title("Requiem")
         .with_icon(app_icon());
-    // macOS: no title bar; the rail runs to the top, under the traffic lights.
+    // The top bar stands in for the system's title bar (`topbar.rs`). macOS:
+    // the window's content runs under its traffic lights. (Windows keeps the
+    // window's frame: `window_frame.rs` takes its caption away.)
     #[cfg(target_os = "macos")]
     let viewport = viewport.with_fullsize_content_view(true).with_titlebar_shown(false).with_title_shown(false);
     // Wayland names the window's app by this (its icon and name come from
     // the `.desktop` file of the same name).
     #[cfg(target_os = "linux")]
-    let viewport = viewport.with_app_id(portal_shortcuts::APP_ID);
+    let viewport = viewport.with_app_id(portal_shortcuts::APP_ID).with_decorations(false);
     let options = eframe::NativeOptions {
         viewport,
         wgpu_options: wgpu_options(),
@@ -297,7 +296,7 @@ fn main() -> eframe::Result<()> {
     };
 
     let result = eframe::run_native(
-        "HasteClip",
+        "Requiem",
         options,
         Box::new(move |cc| {
             // Started with the computer, the window goes straight to the
@@ -314,11 +313,14 @@ fn main() -> eframe::Result<()> {
                     let a = render.adapter.get_info();
                     let driver = [a.driver.as_str(), a.driver_info.as_str()].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(" ");
                     let driver = if driver.is_empty() { String::new() } else { format!(", driver {driver}") };
-                    log::info!(target: "hasteclip::system", "the window draws with {} ({:?}, {:?}{driver})", a.name, a.backend, a.device_type);
+                    log::info!(target: "requiem::system", "the window draws with {} ({:?}, {:?}{driver})", a.name, a.backend, a.device_type);
                     feedback::note_gpu(a.name);
                 }
-                None => log::warn!(target: "hasteclip::system", "the window draws without a graphics card: video can't be shown on it"),
+                None => log::warn!(target: "requiem::system", "the window draws without a graphics card: video can't be shown on it"),
             }
+            // Before the window shows, so its caption is never seen.
+            #[cfg(windows)]
+            window_frame::install(cc);
             #[cfg(target_os = "macos")]
             shell::centre_window_buttons(cc);
             ui_kit::apply(&cc.egui_ctx);
@@ -334,7 +336,7 @@ fn main() -> eframe::Result<()> {
         let text = format!("{e:?}");
         if let Some(lib) = text.split(|c: char| c.is_whitespace() || c == '(' || c == ':').find(|w| w.starts_with("lib") && w.contains(".so")) {
             log::error!(
-                "HasteClip can't open its window: {lib} is missing. Install your distro's package for it \
+                "Requiem can't open its window: {lib} is missing. Install your distro's package for it \
                  (libXcursor, libXrandr, libXi, libxkbcommon-x11 and Vulkan or OpenGL drivers are needed on X11)."
             );
         }
@@ -346,7 +348,7 @@ fn main() -> eframe::Result<()> {
     if let Err(e) = &result {
         log::error!("the window ended with an error: {e}");
     }
-    log::info!("HasteClip quit");
+    log::info!("Requiem quit");
     capture::logging::flush();
     result
 }
@@ -354,7 +356,7 @@ fn main() -> eframe::Result<()> {
 /// The renderer's setup. On Windows, D3D12, so decoded video frames can be
 /// shared with it straight from the GPU (`gpu_frames.rs`); wgpu's default
 /// pick could be Vulkan, which can't open them as simply. Elsewhere wgpu's
-/// pick. `HASTECLIP_WGPU_BACKEND` (e.g. "vulkan", "gl") overrides it, to
+/// pick. `REQUIEM_WGPU_BACKEND` (e.g. "vulkan", "gl") overrides it, to
 /// compare (or on Linux, where a GPU without a Vulkan driver gets Mesa's
 /// software one, "gl" draws on the GPU instead).
 fn wgpu_options() -> eframe::egui_wgpu::WgpuConfiguration {
@@ -374,17 +376,17 @@ fn wgpu_options() -> eframe::egui_wgpu::WgpuConfiguration {
         default(status)
     });
     if let eframe::egui_wgpu::WgpuSetup::CreateNew(new) = &mut options.wgpu_setup {
-        match std::env::var("HASTECLIP_WGPU_BACKEND") {
+        match std::env::var("REQUIEM_WGPU_BACKEND") {
             Ok(b) => new.instance_descriptor.backends = eframe::wgpu::Backends::from_comma_list(&b),
             Err(_) if cfg!(windows) => new.instance_descriptor.backends = eframe::wgpu::Backends::DX12,
             Err(_) => {}
         }
         // A development build would have the GPU driver check every call
-        // (wgpu's default): only with HASTECLIP_DEBUG_GPU, as without
+        // (wgpu's default): only with REQUIEM_DEBUG_GPU, as without
         // someone looking at what it finds (logged as wgpu's warnings and
         // errors, which are always kept), the checks just cost 170-190 MB
         // of memory. (`WGPU_VALIDATION=1` still turns them on.)
-        if std::env::var_os("HASTECLIP_DEBUG_GPU").is_none() {
+        if std::env::var_os("REQUIEM_DEBUG_GPU").is_none() {
             let checks = eframe::wgpu::InstanceFlags::VALIDATION | eframe::wgpu::InstanceFlags::GPU_BASED_VALIDATION;
             new.instance_descriptor.flags = eframe::wgpu::InstanceFlags::from_build_config().difference(checks).with_env();
         }
@@ -484,13 +486,13 @@ fn push_live_audio(live_audio: &capture::mixer::LiveAudio, settings: &settings::
     }
 }
 
-/// Launched through a dev hook (`HASTECLIP_OPEN_*`, `_DEMO_*`, `_LIBRARY`,
+/// Launched through a dev hook (`REQUIEM_OPEN_*`, `_DEMO_*`, `_LIBRARY`,
 /// `_SETTINGS`): a test instance beside the real one, which leaves the
-/// user's things alone (settings, backups, the library's cloud index).
+/// user's things alone (settings, backups).
 pub(crate) fn test_instance() -> bool {
     std::env::vars_os().any(|(k, _)| {
         let k = k.to_string_lossy();
-        ["HASTECLIP_OPEN_", "HASTECLIP_DEMO_", "HASTECLIP_LIBRARY", "HASTECLIP_SETTINGS"].iter().any(|p| k.starts_with(p))
+        ["REQUIEM_OPEN_", "REQUIEM_DEMO_", "REQUIEM_LIBRARY", "REQUIEM_SETTINGS"].iter().any(|p| k.starts_with(p))
     })
 }
 
@@ -514,15 +516,15 @@ pub(crate) fn quit_now() {
 }
 
 /// The app icon (`assets/icon-mac.svg` rendered to PNG), shown in the Dock and taskbar
-/// while running. Release bundles use `assets/hasteclip.icns` instead. On
-/// Windows and Linux, where app icons aren't drawn on a plate, the glyph
-/// without the macOS one: with the plate, it looked small.
+/// while running. Release bundles use `assets/requiem.icns` instead. On
+/// Windows and Linux, where icons fill their square, one without the room
+/// macOS leaves around the plate: with it, it looked small.
 pub(crate) fn app_icon() -> egui::IconData {
     // Linux: the icon the desktop has for the app (scripts/icons.sh).
     #[cfg(not(any(windows, target_os = "macos")))]
     let png = include_bytes!("../assets/glyph-icon/256.png");
     // Windows: as the .exe's icon has it at the sizes a window's icon is
-    // shown (the taskbar's, 24-48 px): the glyph with its keyline.
+    // shown (the taskbar's, 24-48 px): the glyph on its own dark ground.
     #[cfg(windows)]
     let png = include_bytes!("../assets/tray/glyph-64.png");
     #[cfg(target_os = "macos")]
@@ -591,6 +593,7 @@ const TOAST_FOR: Duration = Duration::from_millis(3200);
 
 struct App {
     pub(crate) page: Page,
+    topbar: topbar::TopBar,
     rec_state: RecState,
     /// When the recording, and the stream, started (for their timers).
     rec_started: Option<Instant>,
@@ -737,19 +740,6 @@ struct App {
     transfer: Option<transfer::Transfer>,
     /// The Import clips dialog, while it's open.
     pub(crate) import: Option<import_ui::ImportDialog>,
-    /// The library's shared clips, the uploads and unshares running, the
-    /// server being asked about links, and the Share with a link dialog
-    /// (see `links.rs`).
-    links: links::Links,
-    link_jobs: Vec<links::Job>,
-    link_checks: Vec<links::Check>,
-    pub(crate) link_dialog: Option<links::Dialog>,
-    /// The HasteClip account this computer's signed in to, if any, and the
-    /// Plans dialog (see `account.rs`, `account_ui.rs`).
-    pub(crate) account: account::Account,
-    pub(crate) plans_dialog: Option<account_ui::PlansDialog>,
-    /// Cloud storage: what's up, what's going up (see `cloud_ui.rs`).
-    pub(crate) cloud: cloud_ui::CloudState,
     next_render_id: u64,
     /// Open "Rename clip" dialog.
     pub(crate) rename: Option<library::Rename>,
@@ -796,6 +786,10 @@ struct App {
     /// The editor was opened from the player on this clip: closing it goes
     /// back there, not to the library (so cleaning up clips flows on).
     edit_return: Option<PathBuf>,
+    /// Where the editor is being left for, while it asks about its changes.
+    leaving: Option<nav::Exit>,
+    /// Restart into the update once no edit is being saved any more.
+    restart_after_saves: bool,
     /// The tray icon, where there is one: closing the window hides it there.
     tray: Option<tray::Tray>,
     /// The window's hidden in the tray, until it's shown again.
@@ -843,7 +837,7 @@ struct App {
     pub(crate) library_filter: library::Filter,
     /// And whether clips, screenshots or both.
     pub(crate) library_kind: library::ShowKind,
-    /// Your own groups of clips, in the library's `.hasteclip`.
+    /// Your own groups of clips, in the library's `.requiem`.
     pub(crate) collections: collections::Collections,
     pub(crate) collection_dialog: Option<library::CollectionDialog>,
     /// Where the mouse's back/forward buttons go.
@@ -851,7 +845,7 @@ struct App {
     /// Games' icons.
     pub(crate) web_images: web_images::WebImages,
     pub(crate) updater: update::Updater,
-    /// A demo being recorded (`HASTECLIP_DEMO_SCRIPT`), see `demo.rs`.
+    /// A demo being recorded (`REQUIEM_DEMO_SCRIPT`), see `demo.rs`.
     demo: Option<demo::Demo>,
     pub(crate) presence: discord::Presence,
     /// Saves a clip as Save clip is pressed, frames or not.
@@ -859,13 +853,12 @@ struct App {
     /// A Stream Deck, or another app on this computer, controlling this one
     /// (see `control.rs`).
     control: control::Control,
-    /// Listens for "HasteClip that".
-    pub(crate) voice: voice::Voice,
+    /// Present only when a wake phrase is bundled.
+    pub(crate) voice: Option<voice::Voice>,
     pub(crate) voice_review: voice_review::Review,
-    /// The game being clipped, for Discord: its app's id, the game, and when
-    /// we last checked it's still open.
-    clipped_game: Option<(String, discord::Game, Instant)>,
-    /// What's in focus while capturing, for the folder clips go in.
+    /// The active game while capturing, for Discord.
+    clipped_game: Option<discord::Game>,
+    /// Running games and the history used to file clips.
     games: games::Tracker,
     /// Record whole sessions: when a game on the list opens and closes.
     sessions: sessions::Sessions,
@@ -886,8 +879,8 @@ impl App {
         // egui keeps the window's frame in step (on Wayland, drawn by winit).
         ctx.set_theme(settings.theme.preference());
         clock::set(settings.clock);
-        // Dev aid: `HASTECLIP_THEME=light|dark` for this launch only.
-        match std::env::var("HASTECLIP_THEME").as_deref() {
+        // Dev aid: `REQUIEM_THEME=light|dark` for this launch only.
+        match std::env::var("REQUIEM_THEME").as_deref() {
             Ok("light") => ctx.set_theme(egui::ThemePreference::Light),
             Ok("dark") => ctx.set_theme(egui::ThemePreference::Dark),
             _ => {}
@@ -902,8 +895,6 @@ impl App {
         }
         let mut collections = collections::Collections::load(&settings.output_dir);
         let folded = library::FoldedDays::load(&settings.output_dir);
-        let links = links::Links::load(&settings.output_dir);
-        let cloud = cloud_ui::CloudState::load(&settings.output_dir);
         collections.reconnect(&clips);
         // Assets of clips deleted in Finder go to the Bin.
         store::sweep_orphans(&settings.output_dir, &clips);
@@ -958,8 +949,9 @@ impl App {
             saved_settings,
             persist_settings: !test_instance(),
             service,
-            voice: voice::Voice::new(quick_save.clone(), live_audio.clone(), ctx.clone()),
+            voice: voice::Voice::start(|| quick_save.clone(), live_audio.clone(), ctx.clone()),
             voice_review: Default::default(),
+            topbar: Default::default(),
             quick_save,
             control,
             hotkeys,
@@ -1036,13 +1028,6 @@ impl App {
             admin_turning: None,
             transfer: None,
             import: None,
-            links,
-            link_jobs: Vec::new(),
-            link_checks: Vec::new(),
-            link_dialog: None,
-            account: account::Account::load(),
-            plans_dialog: None,
-            cloud,
             next_render_id: 0,
             rename: None,
             selection: library::Selection::default(),
@@ -1092,6 +1077,8 @@ impl App {
             close_dialog: false,
             setup_open,
             edit_return: None,
+            leaving: None,
+            restart_after_saves: false,
             nav: nav::History::default(),
             web_images: Default::default(),
             updater,
@@ -1116,25 +1103,25 @@ impl App {
         // (see `star`).
         let today = chrono::Local::now().date_naive();
         app.settings.star.running(today);
-        // Dev aid: `HASTECLIP_OPEN_STAR=1` opens with the star card due, to
-        // check it (and, like every `HASTECLIP_OPEN_*`, never saves).
-        if std::env::var_os("HASTECLIP_OPEN_STAR").is_some() {
+        // Dev aid: `REQUIEM_OPEN_STAR=1` opens with the star card due, to
+        // check it (and, like every `REQUIEM_OPEN_*`, never saves).
+        if std::env::var_os("REQUIEM_OPEN_STAR").is_some() {
             app.settings.star = star::Ask::due_now(today);
         }
-        // Dev aid: `HASTECLIP_OPEN_EDITOR=<clip>` opens the editor at launch, so the
+        // Dev aid: `REQUIEM_OPEN_EDITOR=<clip>` opens the editor at launch, so the
         // editor can be checked without clicking through the library.
-        if let Some(clip) = std::env::var_os("HASTECLIP_OPEN_EDITOR") {
+        if let Some(clip) = std::env::var_os("REQUIEM_OPEN_EDITOR") {
             app.settings.auto_start_buffer = false;
             app.open_editor(PathBuf::from(clip));
         }
-        if let Some(clip) = std::env::var_os("HASTECLIP_OPEN_VIEWER") {
+        if let Some(clip) = std::env::var_os("REQUIEM_OPEN_VIEWER") {
             app.settings.auto_start_buffer = false;
             app.open_viewer(PathBuf::from(clip));
         }
-        // Dev aid: `HASTECLIP_DEMO_RENDER=<clip>` shows the library with a save
+        // Dev aid: `REQUIEM_DEMO_RENDER=<clip>` shows the library with a save
         // in progress (that clip's edit + a "save as new"), to check the progress UI.
-        // Point HASTECLIP_LIBRARY at a scratch folder holding a copy of the clip.
-        if let Some(dir) = std::env::var_os("HASTECLIP_LIBRARY") {
+        // Point REQUIEM_LIBRARY at a scratch folder holding a copy of the clip.
+        if let Some(dir) = std::env::var_os("REQUIEM_LIBRARY") {
             app.settings.auto_start_buffer = false;
             app.settings.output_dir = PathBuf::from(dir);
             // A demo's deletes are for good: the copy it runs on goes away
@@ -1142,7 +1129,7 @@ impl App {
             app.settings.delete_permanently = demo::on();
             app.refresh_clips();
         }
-        if let Some(clip) = std::env::var_os("HASTECLIP_DEMO_RENDER").map(PathBuf::from) {
+        if let Some(clip) = std::env::var_os("REQUIEM_DEMO_RENDER").map(PathBuf::from) {
             let target = store::EditTarget::of(&clip);
             if let Ok(info) = media::probe(&target.source) {
                 let mut edit = media::Edit::new(&info);
@@ -1152,66 +1139,62 @@ impl App {
                 app.start_render(target, info, edit, Some("Demo highlight".into()), None);
             }
         }
-        // `HASTECLIP_DEMO_COLLECTION=<name>` shows a collection; `…_NEW` adds
+        // `REQUIEM_DEMO_COLLECTION=<name>` shows a collection; `…_NEW` adds
         // the "New collection" dialog.
-        if let Some(name) = std::env::var("HASTECLIP_DEMO_COLLECTION").ok() {
+        if let Some(name) = std::env::var("REQUIEM_DEMO_COLLECTION").ok() {
             if let Some(c) = app.collections.list().iter().find(|c| c.name == name) {
                 app.library_filter = library::Filter::Collection(c.id.clone());
             }
-            if std::env::var_os("HASTECLIP_DEMO_COLLECTION_NEW").is_some() {
+            if std::env::var_os("REQUIEM_DEMO_COLLECTION_NEW").is_some() {
                 let first = app.clips.first().map(|c| c.path.clone()).into_iter().collect();
                 app.new_collection_with(first);
             }
         }
-        // `HASTECLIP_DEV_BUFFER_QUIT=<secs>`: start the replay buffer, quit
+        // `REQUIEM_DEV_BUFFER_QUIT=<secs>`: start the replay buffer, quit
         // after that long (to check quitting while capturing).
-        if std::env::var_os("HASTECLIP_DEV_BUFFER_QUIT").is_some() {
+        if std::env::var_os("REQUIEM_DEV_BUFFER_QUIT").is_some() {
             app.start_replay_buffer();
         }
-        // `HASTECLIP_DEMO_SAVING=<clip>` shows the player waiting for its edit.
-        if let Some(clip) = std::env::var_os("HASTECLIP_DEMO_SAVING").map(PathBuf::from) {
+        // `REQUIEM_DEMO_SAVING=<clip>` shows the player waiting for its edit.
+        if let Some(clip) = std::env::var_os("REQUIEM_DEMO_SAVING").map(PathBuf::from) {
             app.viewer = Some(viewer::Viewer::saving(&clip, None));
             app.page = Page::View;
         }
-        // `HASTECLIP_DEMO_DELETE=<clip>` asks to delete it (nothing is deleted
+        // `REQUIEM_DEMO_DELETE=<clip>` asks to delete it (nothing is deleted
         // unless the dialog is answered).
-        if let Some(clip) = std::env::var_os("HASTECLIP_DEMO_DELETE").map(PathBuf::from) {
+        if let Some(clip) = std::env::var_os("REQUIEM_DEMO_DELETE").map(PathBuf::from) {
             app.confirm_delete = Some(vec![clip]);
         }
-        // `HASTECLIP_DEMO_FREE_UP=<clips>` (separated as in PATH) asks how to free up their
+        // `REQUIEM_DEMO_FREE_UP=<clips>` (separated as in PATH) asks how to free up their
         // originals' space (nothing changes unless the dialog is answered).
-        if let Some(clips) = std::env::var_os("HASTECLIP_DEMO_FREE_UP") {
+        if let Some(clips) = std::env::var_os("REQUIEM_DEMO_FREE_UP") {
             let paths: Vec<PathBuf> = std::env::split_paths(&clips).collect();
             app.ask_free_up(&paths);
         }
-        if let Some(clip) = std::env::var_os("HASTECLIP_DEMO_RENAME").map(PathBuf::from) {
+        if let Some(clip) = std::env::var_os("REQUIEM_DEMO_RENAME").map(PathBuf::from) {
             app.rename_clip(clip);
         }
-        // `HASTECLIP_DEMO_LINK=<clip>` opens its Share with a link dialog.
-        if let Some(clip) = std::env::var_os("HASTECLIP_DEMO_LINK").map(PathBuf::from) {
-            app.open_link_dialog(clip);
-        }
-        // `HASTECLIP_DEMO_PREBUILD=<clip>` builds its scrub frames in the
+        // `REQUIEM_DEMO_PREBUILD=<clip>` builds its scrub frames in the
         // background at launch, as after saving it.
-        if let Some(clip) = std::env::var_os("HASTECLIP_DEMO_PREBUILD").map(PathBuf::from) {
+        if let Some(clip) = std::env::var_os("REQUIEM_DEMO_PREBUILD").map(PathBuf::from) {
             proxy::prebuild(&app.ctx(), &clip);
         }
-        // `HASTECLIP_OPEN_SOURCES=1` opens on the Sources page; naming
+        // `REQUIEM_OPEN_SOURCES=1` opens on the Sources page; naming
         // sources (`=screen,webcam`, `window`: the first window layer's) opens their cards too, `crop` the crop's page.
-        let open_sources = std::env::var_os("HASTECLIP_OPEN_SOURCES").is_some();
-        if let Some(v) = std::env::var_os("HASTECLIP_OPEN_SOURCES") {
+        let open_sources = std::env::var_os("REQUIEM_OPEN_SOURCES").is_some();
+        if let Some(v) = std::env::var_os("REQUIEM_OPEN_SOURCES") {
             app.page = Page::Sources;
             sources_ui::open_dev(&mut app, &v.to_string_lossy());
         }
-        // `HASTECLIP_OPEN_VOICE_REVIEW=1` opens the voice samples review.
-        let open_review = std::env::var_os("HASTECLIP_OPEN_VOICE_REVIEW").is_some();
+        // `REQUIEM_OPEN_VOICE_REVIEW=1` opens the voice samples review.
+        let open_review = app.voice.is_some() && std::env::var_os("REQUIEM_OPEN_VOICE_REVIEW").is_some();
         if open_review {
             app.open_voice_review();
         }
-        // `HASTECLIP_OPEN_SETTINGS=1` opens on Settings; `=video` (any
+        // `REQUIEM_OPEN_SETTINGS=1` opens on Settings; `=video` (any
         // pane's name) on that pane; `=names` on the Clips pane's
         // Clip names page, any other value searches for it.
-        if let Some(v) = std::env::var_os("HASTECLIP_OPEN_SETTINGS") {
+        if let Some(v) = std::env::var_os("REQUIEM_OPEN_SETTINGS") {
             app.page = Page::Settings;
             match v.to_string_lossy().as_ref() {
                 "1" | "" => {}
@@ -1245,25 +1228,16 @@ impl App {
     fn refresh_clips(&mut self) {
         store::set_library(&self.settings.output_dir);
         self.clips = clips::scan(&self.settings.output_dir);
-        // The clips only in the cloud, in the library with the rest.
-        let only = self.cloud_only_clips(&self.clips);
-        if !only.is_empty() {
-            self.clips.extend(only);
-            self.clips.sort_by_key(|c| std::cmp::Reverse(c.captured_at()));
-        }
         self.library_version += 1;
         if self.collections.library() != self.settings.output_dir {
             self.collections = collections::Collections::load(&self.settings.output_dir);
-        }
-        if self.links.library() != self.settings.output_dir {
-            self.links = links::Links::load(&self.settings.output_dir);
         }
         if self.folded.library() != self.settings.output_dir {
             self.folded = library::FoldedDays::load(&self.settings.output_dir);
         }
         self.collections.reconnect(&self.clips);
         self.selection.retain(&self.clips);
-        self.library_filter.retain(&self.clips, &self.collections, &self.links);
+        self.library_filter.retain(&self.clips, &self.collections);
         // The last screenshot gone: the choice of clips or screenshots goes too.
         if !self.clips.iter().any(clips::Clip::is_image) {
             self.library_kind = library::ShowKind::All;
@@ -1347,6 +1321,10 @@ impl App {
         if self.frame_size.as_ref().is_none_or(|(k, _, at)| !capturing && (*k != key || at.elapsed() > Duration::from_secs(2))) {
             let size = capture::frame_size(&key.0, key.1);
             self.frame_size = Some((key, size, Instant::now()));
+        }
+        // A temporary source's aspect must not rewrite the saved scene.
+        if self.games.pick() != games::Pick::Auto {
+            return;
         }
         let Some(frame_aspect) = self.frame_aspect() else { return };
         let screen_aspect = self.screen_picture().map(|(w, h)| w as f32 / h.max(1) as f32);
@@ -1547,13 +1525,27 @@ impl App {
     }
 
     pub(crate) fn video_source(&self) -> capture::VideoSource {
-        match &self.settings.capture {
-            settings::CaptureTarget::Apps { apps, away_screen } if capture::app_capture() => capture::VideoSource::Apps {
+        // A session pick overrides just the main picture. The scene and
+        // its saved Sources settings stay intact.
+        match (self.games.video_pick(), &self.settings.capture) {
+            (games::Pick::Game(id), _) if capture::app_capture() => capture::VideoSource::Apps {
+                ids: vec![id],
+                away_when_unfocused: false,
+                hook: self.game_hook(),
+            },
+            (games::Pick::Auto, settings::CaptureTarget::Apps { apps, away_screen }) if capture::app_capture() => capture::VideoSource::Apps {
                 ids: apps.iter().map(|a| a.id.clone()).collect(),
                 away_when_unfocused: *away_screen,
                 hook: self.game_hook(),
             },
-            _ => self.display_source(&self.screens.get(self.display_at()).map(|d| d.id.clone()).unwrap_or_else(|| "0".to_owned())),
+            (pick, _) => {
+                let id = self.screens.get(self.display_at()).map_or("0", |d| d.id.as_str());
+                let mut source = self.display_source(id);
+                if pick == games::Pick::Screen && let capture::VideoSource::Screen { hook, .. } = &mut source {
+                    hook.auto = false;
+                }
+                source
+            }
         }
     }
 
@@ -1666,10 +1658,38 @@ impl eframe::App for App {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
         }
 
+        // A menu open since last frame, the bar's among them: a key that
+        // closes it now does nothing else.
+        let menu_open = egui::Popup::is_any_open(&ctx);
+        // The viewer in fullscreen: the picture from edge to edge.
+        let edge_to_edge = self.page == Page::View && ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
         // The rail on every page but the player and editor, which get the
-        // whole window (capture keeps running underneath and the shortcuts
-        // still work).
+        // window's width (capture keeps running underneath and the shortcuts
+        // still work); the top bar over them all.
         let full = matches!(self.page, Page::Edit | Page::View);
+        #[cfg(windows)]
+        {
+            window_frame::follow_look(frame, theme::pal(ui).dark);
+            shell::keep_drawing_while_held(frame);
+            // Pressing the bar to drag it closes a menu, as pressing
+            // anything else does.
+            if window_frame::take_press() {
+                egui::Popup::close_all(&ctx);
+            }
+        }
+        if !edge_to_edge {
+            egui::Panel::top("topbar")
+                .resizable(false)
+                .show_separator_line(false)
+                .exact_size(topbar::H)
+                .frame(egui::Frame::NONE)
+                .show(ui, |ui| self.top_bar(ui, full));
+        } else {
+            #[cfg(windows)]
+            window_frame::set_zones(topbar::Zones::NONE);
+        }
+        #[cfg(target_os = "linux")]
+        topbar::window_edges(&ctx);
         if !full {
             egui::Panel::left("rail")
                 .resizable(false)
@@ -1701,22 +1721,11 @@ impl eframe::App for App {
         }
         self.toasts(&ctx, frame);
 
-        // The viewer in fullscreen: the picture from edge to edge.
-        let edge_to_edge = self.page == Page::View && ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
         let p = theme::pal(ui);
-        // The title bar is the rail's colour, framing the page with it; with
-        // no rail (the player, editor) it's the page's, so it reads as the
-        // page's own top. It changes as the rail goes and comes back.
-        #[cfg(target_os = "windows")]
-        {
-            let t = theme::toggle(&ctx, egui::Id::new("title_bar_page"), full, theme::NORMAL);
-            shell::tint_title_bar(frame, theme::mix(p.ground, p.base, t), p.dark);
-            shell::keep_drawing_while_held(frame);
-        }
-        let framed = !full && shell::framed_page();
         let page_rect = ui.available_rect_before_wrap();
-        // The frame's colour shows round the page's rounded corner.
-        if framed {
+        // The page sits in a frame of the top bar and the rail, whose colour
+        // shows round its rounded corner.
+        if !full {
             ui.painter().rect_filled(page_rect, 0, p.ground);
         }
         let central = if edge_to_edge || full {
@@ -1725,8 +1734,8 @@ impl eframe::App for App {
             // Pages that scroll run to the window's bottom edge.
             egui::Frame::new()
                 .fill(p.base)
-                .corner_radius(egui::CornerRadius { nw: if framed { shell::PAGE_CORNER } else { 0 }, ..Default::default() })
-                .inner_margin(egui::Margin { left: ui_kit::PAGE_MARGIN, right: ui_kit::PAGE_MARGIN, top: if shell::under_titlebar() { 0 } else { 4 }, bottom: 0 })
+                .corner_radius(egui::CornerRadius { nw: shell::PAGE_CORNER, ..Default::default() })
+                .inner_margin(egui::Margin { left: ui_kit::PAGE_MARGIN, right: ui_kit::PAGE_MARGIN, top: 4, bottom: 0 })
         };
         laps.lap("bars");
         // A dialog or menu open (now, or drawn last frame): it gets the keys.
@@ -1734,12 +1743,12 @@ impl eframe::App for App {
             || self.collection_dialog.is_some()
             || self.confirm_delete.is_some()
             || self.free_up.is_some()
-            || self.link_dialog.is_some()
             || self.confirm_reset
             || self.close_dialog
             || self.setup_open
             || self.show_keys.is_some()
             || ctx.memory(|m| m.top_modal_layer().is_some())
+            || menu_open
             || ctx.any_popup_open();
         ui_kit::set_overlay_open(&ctx, overlay);
         // Another page, game, collection or Settings pane starts at the top.
@@ -1776,7 +1785,7 @@ impl eframe::App for App {
                 Page::Edit => ui_kit::arrive(ui, |ui| self.editor_page(ui)),
                 Page::View => ui_kit::arrive_on(ui, if edge_to_edge { Color32::BLACK } else { p.base }, |ui| self.viewer_page(ui, frame)),
             });
-        if framed {
+        if !full {
             shell::page_edge(ui.painter(), page_rect, p.line);
         }
 
@@ -1791,13 +1800,10 @@ impl eframe::App for App {
         self.rename_dialog(&ctx);
         self.collection_dialog(&ctx);
         self.delete_dialog(&ctx);
-        self.purge_dialog(&ctx);
         self.free_up_dialog(&ctx);
         self.import_dialog(&ctx);
-        self.link_dialog(&ctx);
         self.whats_new_dialog(&ctx);
         self.limit_dialog(&ctx);
-        self.plans_dialog(&ctx);
         self.close_dialog(&ctx);
         self.keys_dialog(&ctx);
         self.go_live_dialog(&ctx);
@@ -1830,32 +1836,34 @@ impl eframe::App for App {
         if let Some(demo) = &mut self.demo {
             demo.input(ctx, raw_input);
         }
+        #[cfg(target_os = "linux")]
+        topbar::release_pointer(ctx, raw_input);
         ui_kit::replay_click(ctx, raw_input);
         self.autoscroll.input(ctx, raw_input);
         wheel::match_system(ctx, raw_input);
     }
 
     /// What runs every frame whether the window shows or not (it's hidden
-    /// in the tray): shortcuts, voice, capture events, saves and uploads,
-    /// and once a second the library, the game, Discord and the settings.
+    /// in the tray): shortcuts, voice, capture events, saves, and once a
+    /// second the library, the game, Discord and the settings.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         // From the first frame, so the press that starts a drag out is heard.
         #[cfg(target_os = "linux")]
         crate::wayland_drag::prepare(_frame);
         static LAUNCHED: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
         let launched = *LAUNCHED.get_or_init(Instant::now);
-        if let Some(secs) = std::env::var("HASTECLIP_DEV_BUFFER_QUIT").ok().and_then(|s| s.parse::<f64>().ok())
+        if let Some(secs) = std::env::var("REQUIEM_DEV_BUFFER_QUIT").ok().and_then(|s| s.parse::<f64>().ok())
             && !self.quitting
             && launched.elapsed().as_secs_f64() > secs
         {
             log::info!("dev: quitting");
             self.quit(ctx);
         }
-        // `HASTECLIP_DEV_SAVE=<secs>`: save a clip once, that long after
-        // opening (with the replay buffer running, as `HASTECLIP_DEV_BUFFER_QUIT`
+        // `REQUIEM_DEV_SAVE=<secs>`: save a clip once, that long after
+        // opening (with the replay buffer running, as `REQUIEM_DEV_BUFFER_QUIT`
         // starts it), to check what's recorded without a key press.
         static SAVED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-        if let Some(secs) = std::env::var("HASTECLIP_DEV_SAVE").ok().and_then(|s| s.parse::<f64>().ok())
+        if let Some(secs) = std::env::var("REQUIEM_DEV_SAVE").ok().and_then(|s| s.parse::<f64>().ok())
             && launched.elapsed().as_secs_f64() > secs
             && self.rec_state.clipping
             && !SAVED.swap(true, std::sync::atomic::Ordering::Relaxed)
@@ -1863,25 +1871,25 @@ impl eframe::App for App {
             log::info!("dev: saving a clip");
             self.save_clip();
         }
-        // `HASTECLIP_DEV_CAMERA_PANEL`: open on Sources with the camera panel
+        // `REQUIEM_DEV_CAMERA_PANEL`: open on Sources with the camera panel
         // (to look at it without clicking there); `=crop`, the webcam's crop page.
         static CAMERA_PANEL: std::sync::Once = std::sync::Once::new();
-        if std::env::var_os("HASTECLIP_DEV_CAMERA_PANEL").is_some()
+        if std::env::var_os("REQUIEM_DEV_CAMERA_PANEL").is_some()
             && let Some(w) = self.settings.first_webcam()
         {
             let id = w.id.clone();
             CAMERA_PANEL.call_once(|| {
                 self.page = Page::Sources;
-                if std::env::var("HASTECLIP_DEV_CAMERA_PANEL").is_ok_and(|v| v == "crop") {
+                if std::env::var("REQUIEM_DEV_CAMERA_PANEL").is_ok_and(|v| v == "crop") {
                     self.webcam_view.crop = Some(crate::webcam_ui::CameraPanel::cropping(&id));
                 } else {
                     self.camera_panel = Some(crate::webcam_ui::CameraPanel::open(&id));
                 }
             });
         }
-        // `HASTECLIP_DEV_PAGES=<secs>`: go round Clips, Sources and Settings,
-        // one every so many seconds (with `HASTECLIP_DEV_LAPS` to time it).
-        if let Some(every) = std::env::var("HASTECLIP_DEV_PAGES").ok().and_then(|s| s.parse::<f64>().ok()) {
+        // `REQUIEM_DEV_PAGES=<secs>`: go round Clips, Sources and Settings,
+        // one every so many seconds (with `REQUIEM_DEV_LAPS` to time it).
+        if let Some(every) = std::env::var("REQUIEM_DEV_PAGES").ok().and_then(|s| s.parse::<f64>().ok()) {
             static STEP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
             let step = (launched.elapsed().as_secs_f64() / every) as u64;
             if STEP.swap(step, std::sync::atomic::Ordering::Relaxed) != step && step > 0 {
@@ -1889,9 +1897,9 @@ impl eframe::App for App {
                 log::info!("dev: to {:?}", self.page);
             }
         }
-        // `HASTECLIP_DEV_SCREENSHOT=<secs>`: take a screenshot every so many
+        // `REQUIEM_DEV_SCREENSHOT=<secs>`: take a screenshot every so many
         // seconds, as its shortcut does (to check them without a key press).
-        if let Some(every) = std::env::var("HASTECLIP_DEV_SCREENSHOT").ok().and_then(|s| s.parse::<f64>().ok()) {
+        if let Some(every) = std::env::var("REQUIEM_DEV_SCREENSHOT").ok().and_then(|s| s.parse::<f64>().ok()) {
             static STEP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
             let step = (launched.elapsed().as_secs_f64() / every) as u64;
             if STEP.swap(step, std::sync::atomic::Ordering::Relaxed) != step && step > 0 {
@@ -1901,11 +1909,11 @@ impl eframe::App for App {
                 }
             }
         }
-        // `HASTECLIP_DEV_SWITCH=<secs>` (with the above): switch between the
+        // `REQUIEM_DEV_SWITCH=<secs>` (with the above): switch between the
         // whole screen and games and apps every so many seconds while
         // clipping, and save a clip a second before quitting (to check
         // switching mid-clip).
-        if let Some(every) = std::env::var("HASTECLIP_DEV_SWITCH").ok().and_then(|s| s.parse::<f64>().ok())
+        if let Some(every) = std::env::var("REQUIEM_DEV_SWITCH").ok().and_then(|s| s.parse::<f64>().ok())
             && self.rec_state.clipping
         {
             static STEP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -1915,18 +1923,18 @@ impl eframe::App for App {
                 log::info!("dev: switching to {}", if apps { "the whole screen" } else { "games and apps" });
                 self.settings.capture = if apps { settings::CaptureTarget::Screen } else { settings::CaptureTarget::Apps { apps: vec![settings::CaptureApp { id: "com.apple.Terminal".into(), name: "Terminal".into() }], away_screen: true } };
             }
-            let quit_at = std::env::var("HASTECLIP_DEV_BUFFER_QUIT").ok().and_then(|s| s.parse::<f64>().ok()).unwrap_or(f64::MAX);
+            let quit_at = std::env::var("REQUIEM_DEV_BUFFER_QUIT").ok().and_then(|s| s.parse::<f64>().ok()).unwrap_or(f64::MAX);
             static SAVED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
             if launched.elapsed().as_secs_f64() > quit_at - 1.5 && !SAVED.swap(true, std::sync::atomic::Ordering::Relaxed) {
                 log::info!("dev: saving a clip");
                 self.save_clip();
             }
         }
-        // `HASTECLIP_DEV_SCENES=<secs>`: show the next scene every so many
+        // `REQUIEM_DEV_SCENES=<secs>`: show the next scene every so many
         // seconds while capturing (to check switching live: each switch is
         // said here, and no camera should open again). With
-        // `HASTECLIP_SETTINGS=<file>` it saves nothing.
-        if let Some(every) = std::env::var("HASTECLIP_DEV_SCENES").ok().and_then(|s| s.parse::<f64>().ok())
+        // `REQUIEM_SETTINGS=<file>` it saves nothing.
+        if let Some(every) = std::env::var("REQUIEM_DEV_SCENES").ok().and_then(|s| s.parse::<f64>().ok())
             && !self.rec_state.idle()
             && self.settings.scenes.len() > 1
         {
@@ -1966,7 +1974,6 @@ impl eframe::App for App {
 
     fn on_exit(&mut self) {
         log::info!("quitting");
-        self.cloud.index.save_used();
         // A downloaded update goes in once we're gone: the next launch is the new version.
         self.updater.install_on_exit(false);
     }
@@ -2033,7 +2040,7 @@ impl App {
             self.refresh_clips();
         }
         laps.lap("library scan");
-        self.track_game();
+        self.clipped_game = if self.rec_state.idle() { None } else { self.games.active().map(|g| g.game) };
         self.tell_keys_kept();
         self.update_presence();
         laps.lap("game, discord");
@@ -2134,17 +2141,19 @@ impl App {
         // below (and the boxes refitted), never mid-change on a page.
         self.apply_switch();
 
-        // "HasteClip that": saved already, as it was said.
-        for _ in 0..self.voice.heard() {
+        // The phrase was said: saved already, as it was heard.
+        for _ in 0..self.voice.as_ref().map_or(0, voice::Voice::heard) {
             self.clip_saving();
         }
         // Not while samples are played on the speakers: the detector would hear them.
         // (Never in a demo recording: it clips nothing, and the mic stays shut.)
         // While recording, it marks the moment.
         let listen = self.settings.voice_clip && (self.rec_state.clipping || self.rec_state.recording) && self.recording_shortcut.is_none() && self.page != Page::VoiceReview && self.demo.is_none();
-        self.voice.collect(self.settings.voice_samples);
-        let mic = listen.then(|| self.voice_mic()).flatten();
-        self.voice.listen(mic.as_deref());
+        let mic = (listen && self.voice.is_some()).then(|| self.voice_mic()).flatten();
+        if let Some(voice) = &mut self.voice {
+            voice.collect(self.settings.voice_samples);
+            voice.listen(mic.as_deref());
+        }
         self.pump_capture_events();
         self.follow_sessions();
         self.follow_steam();
@@ -2169,11 +2178,6 @@ impl App {
         self.pump_admin();
         self.import_dropped(ctx);
         self.pump_transfer();
-        self.pump_links();
-        self.pump_account(ctx);
-        let t0 = Instant::now();
-        self.pump_cloud(ctx);
-        player::slow("cloud work", t0);
         // Every frame, not just while the Sources page draws: leaving the page must
         // stop the meters' capture, or macOS keeps showing its recording indicator.
         self.ensure_level_monitor();
@@ -2369,7 +2373,7 @@ impl App {
         let (mut keep, mut quit, mut cancel) = (false, false, false);
         let modal = ui_kit::dialog(ctx, "close_dialog", 420.0, |ui| {
             let place = if cfg!(target_os = "macos") { "menu bar" } else { "tray" };
-            ui_kit::dialog_title(ui, "Keep HasteClip running?");
+            ui_kit::dialog_title(ui, "Keep Requiem running?");
             ui_kit::dialog_text(ui, &format!("In the {place}, clipping and shortcuts keep working, so you can still save clips. You can change this in Settings."));
             ui_kit::dialog_buttons(ui, |ui| {
                 keep = ui.add(ui_kit::button("Keep running", true)).clicked();
@@ -2389,7 +2393,7 @@ impl App {
     }
 }
 
-// --- Capture status beside the recorder ---
+// --- Capture status beside the recorder, in the top bar ---
 impl App {
     /// How the capture kept up in its last whole second, for the status by
     /// the recorder: looked up a few times a second while capturing.
@@ -2408,11 +2412,9 @@ impl App {
     /// Shown while frames are being skipped, as a frame rate counter would
     /// say it: how many of the last whole second's ("Skipping 30 of 60
     /// fps"), what that does to the clip, and what the settings are; a click
-    /// opens Settings. `compact`: a narrow window, just the count. Laid out
-    /// right to left, before the recorder.
-    pub(crate) fn skipped_warning(&mut self, ui: &mut egui::Ui, compact: bool) {
-        let Some(s) = self.health.and_then(|h| h.last_second).filter(|s| s.skipped > 0) else { return };
-        let warn = theme::pal(ui).warn;
+    /// opens Settings. `compact`: a narrow window, a sign and the count.
+    pub(crate) fn skipped_warning(&self, p: &theme::Pal, compact: bool) -> Option<topbar::Note> {
+        let s = self.health.and_then(|h| h.last_second).filter(|s| s.skipped > 0)?;
         let r = &self.settings;
         // Caught up after a stall, more than a second's frames go at once.
         let lost = s.skipped.min(r.fps);
@@ -2432,13 +2434,8 @@ impl App {
             if blending { format!(", blended from {} fps", r.fps * r.blend_samples()) } else { String::new() },
             if blending { ", and so does turning off frame blending" } else { "" },
         );
-        let shown = if compact { format!("{}  {lost} of {} skipped", egui_phosphor::regular::WARNING, r.fps) } else { format!("{}  {text}", egui_phosphor::regular::WARNING) };
-        let label = egui::Label::new(theme::text(shown, 13.0, theme::W::Semibold).color(warn)).sense(egui::Sense::click());
-        ui.add_space(6.0);
-        let response = ui.add(label).on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand);
-        if response.clicked() {
-            self.open_settings(settings_ui::Pane::Video);
-        }
+        let shown = if compact { format!("{} {lost}", egui_phosphor::regular::WARNING) } else { format!("{}  {text}", egui_phosphor::regular::WARNING) };
+        Some(topbar::Note { id: "skipped", text: shown, color: p.warn, tip, opens: Some(settings_ui::Pane::Video) })
     }
 
     /// Frame blending, while the capture blends, as a frame rate counter
@@ -2449,11 +2446,10 @@ impl App {
     /// the screen showed in it. A warning instead while pictures miss their
     /// frame (blending fell behind: those frames reused the picture before),
     /// which a click takes to Settings. `compact`: a narrow window, only the
-    /// warning, as a count. Laid out right to left, before the recorder.
-    pub(crate) fn blend_status(&mut self, ui: &mut egui::Ui, compact: bool) {
+    /// warning, as a count.
+    pub(crate) fn blend_status(&self, p: &theme::Pal, compact: bool) -> Option<topbar::Note> {
         // A whole second has to go by to say.
-        let Some((b, s)) = self.health.and_then(|h| h.blend).and_then(|b| b.last_second.map(|s| (b, s))) else { return };
-        let p = theme::pal(ui);
+        let (b, s) = self.health.and_then(|h| h.blend).and_then(|b| b.last_second.map(|s| (b, s)))?;
         let fps = b.rate / b.looks.max(1);
         let missed = s.missed.min(b.rate);
         // Each Display and Window source is blended on its own too
@@ -2480,17 +2476,11 @@ impl App {
                  Each {fps} fps frame blends {} looks at {looks_at}, {} a second. Fewer looks, or a lower resolution, give it less to do. Click to open Settings.",
                 b.looks, b.rate,
             );
-            let shown = if compact { format!("{}  {missed} missed", egui_phosphor::regular::WARNING) } else { format!("{}  {text}", egui_phosphor::regular::WARNING) };
-            let label = egui::Label::new(theme::text(shown, 13.0, theme::W::Semibold).color(p.warn)).sense(egui::Sense::click());
-            ui.add_space(6.0);
-            let response = ui.add(label).on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand);
-            if response.clicked() {
-                self.open_settings(settings_ui::Pane::Video);
-            }
-            return;
+            let shown = if compact { format!("{} {missed}", egui_phosphor::regular::WARNING) } else { format!("{}  {text}", egui_phosphor::regular::WARNING) };
+            return Some(topbar::Note { id: "blending", text: shown, color: p.warn, tip, opens: Some(settings_ui::Pane::Video) });
         }
         if compact {
-            return;
+            return None;
         }
         let (text, blended) = if s.blended < b.rate {
             (format!("Blending {} of {} fps", s.blended, b.rate), format!("{} of {}, as skipped frames take their looks with them", s.blended, b.rate))
@@ -2520,45 +2510,22 @@ impl App {
         if !capture::BLEND_EVERY_SOURCE && self.layers_for_capture().iter().any(|l| l.source.frame_blended() && l.shown()) {
             tip.push_str("\n\nDisplay and Window sources aren't blended on this system yet: each frame shows their newest picture.");
         }
-        ui.add_space(6.0);
-        ui.add(egui::Label::new(theme::text(text, 13.0, theme::W::Medium).color(p.text3)).sense(egui::Sense::hover())).on_hover_text(tip);
+        Some(topbar::Note { id: "blending", text, color: p.text3, tip, opens: None })
     }
 
-    /// Follow the game being clipped, for Discord: the last one in focus, for
-    /// as long as it's open.
-    fn track_game(&mut self) {
-        if self.rec_state.idle() {
-            self.clipped_game = None;
-            return;
-        }
-        if let Some((id, game)) = self.games.focused() {
-            self.clipped_game = Some((id, game, Instant::now()));
-        }
-        // Not in focus for a while: is it still open?
-        if let Some((id, _, checked)) = &mut self.clipped_game
-            && checked.elapsed() > Duration::from_secs(5)
-        {
-            if capture::list_windowed_apps().iter().any(|a| a.id.eq_ignore_ascii_case(id)) {
-                *checked = Instant::now();
-            } else {
-                self.clipped_game = None;
-            }
-        }
-    }
-
-    /// A game that runs as administrator kept every shortcut from HasteClip
-    /// while it was in front: said once HasteClip's window is looked at,
+    /// A game that runs as administrator kept every shortcut from Requiem
+    /// while it was in front: said once Requiem's window is looked at,
     /// with the way round (Settings' Run as administrator).
     fn tell_keys_kept(&mut self) {
         if self.in_tray || !self.ctx().input(|i| i.viewport().focused == Some(true)) {
             return;
         }
         let Some(game) = self.games.take_keeping_keys() else { return };
-        let words = format!("{game} runs as administrator, so your shortcuts couldn't reach HasteClip while it was in front");
+        let words = format!("{game} runs as administrator, so your shortcuts couldn't reach Requiem while it was in front");
         self.toast_action(egui_phosphor::regular::KEYBOARD, words, "Settings", shell::ToastAction::Settings(settings_ui::Pane::App));
     }
 
-    /// The microphone "HasteClip that" is heard through: the one chosen in
+    /// The microphone the phrase is heard through: the one chosen in
     /// Settings, else the first on the Sources page that's turned on.
     fn voice_mic(&self) -> Option<String> {
         let mics = self.voice_mics();
@@ -2566,7 +2533,7 @@ impl App {
         chosen.or(mics.first()).map(|s| s.id.clone())
     }
 
-    /// The microphones "HasteClip that" can be heard through: those on the
+    /// The microphones the phrase can be heard through: those on the
     /// Sources page that are turned on.
     fn voice_mics(&self) -> Vec<&settings::AudioSourceCfg> {
         self.settings.audio_sources.iter().filter(|s| s.enabled && matches!(s.kind, settings::SourceKind::Microphone { .. })).collect()
@@ -2580,14 +2547,14 @@ impl App {
         }
     }
 
-    /// Where a clip saved now goes: the folder of the game in focus longest
+    /// Where a clip saved now goes: the folder of the game active longest
     /// in it (Desktop without one), or the library itself with folders
     /// turned off.
-    fn clip_folder(&self) -> PathBuf {
-        games::folder_for(&self.settings.output_dir, self.settings.folder_per_game, &self.settings.game_folders, self.games.clip_game().as_deref())
+    fn clip_folder(&self, secs: Option<u32>) -> PathBuf {
+        games::folder_for(&self.settings.output_dir, self.settings.folder_per_game, &self.settings.game_folders, self.games.clip_game(secs).as_deref())
     }
 
-    /// Where the recording stopped now goes: as a clip, by the game in focus
+    /// Where the recording stopped now goes: as a clip, by the game active
     /// longest while it ran.
     fn recording_folder(&self) -> PathBuf {
         games::folder_for(&self.settings.output_dir, self.settings.folder_per_game, &self.settings.game_folders, self.games.recording_game().as_deref())
@@ -2596,7 +2563,7 @@ impl App {
     /// Discord shows the game being clipped while capture runs (when turned
     /// on), and nothing without a game (see `discord.rs`).
     fn update_presence(&mut self) {
-        let game = self.clipped_game.as_ref().map(|(_, g, _)| g.clone()).filter(|_| self.settings.discord_presence && !self.rec_state.idle());
+        let game = self.clipped_game.clone().filter(|_| self.settings.discord_presence && !self.rec_state.idle());
         let Some(game) = game else {
             self.presence_since = None;
             self.presence.set(None);
@@ -2613,19 +2580,15 @@ impl App {
     /// "Update ready", once a new version is downloaded: what it brings
     /// (What's new), and a way to restart into it. It installs on quit
     /// anyway, so restarting is only for the impatient, and never cuts a
-    /// recording short. Laid out right to left, before the recorder.
-    /// `compact`: a narrow window, just its arrow.
-    pub(crate) fn update_button(&mut self, ui: &mut egui::Ui, compact: bool) {
+    /// recording short. `compact`: a narrow window, just its arrow.
+    pub(crate) fn update_button(&self, compact: bool) -> Option<ui_kit::Btn<'static>> {
         let update::Status::Ready(version) = self.updater.status() else {
-            return;
+            return None;
         };
-        ui.add_space(4.0);
-        let tip = format!("HasteClip {version} is ready: see what's new, and restart into it now, or it installs when you quit.");
+        let tip = format!("Requiem {version} is ready: see what's new, and restart into it now, or it installs when you quit.");
         let arrow = egui_phosphor::regular::ARROW_CIRCLE_UP;
         let button = if compact { ui_kit::Btn::icon(ui_kit::Kind::Ghost, arrow) } else { ui_kit::Btn::ghost("Update ready").with_icon(arrow) };
-        if button.tip(tip).show(ui).clicked() {
-            self.open_whats_new(ui.ctx());
-        }
+        Some(button.tip(tip))
     }
 
     /// Whether [`App::permission_banner`] has something to say.
@@ -2634,7 +2597,7 @@ impl App {
         matches!(self.ffmpeg_problem.get(), Some(Some(_))) || screen
     }
 
-    /// Above the library: what stops HasteClip from clipping, if anything
+    /// Above the library: what stops Requiem from clipping, if anything
     /// (ffmpeg missing; on macOS, Screen Recording not allowed).
     fn permission_banner(&mut self, ui: &mut egui::Ui) {
         if let Some(Some(problem)) = self.ffmpeg_problem.get() {
@@ -2671,16 +2634,7 @@ impl App {
             return;
         }
         self.listen_as_set();
-        // Only in the cloud: the editor opens at once and says how its
-        // download is coming along; the clip opens once it's here. (What the
-        // player handed over plays the cloud's copy: it goes.)
-        if let Some(id) = self.clips.iter().find(|c| c.path == clip && c.cloud_only()).and_then(|c| c.cloud.clone()) {
-            drop(handoff);
-            self.download_to_edit(&clip, &id);
-            self.editor = Some(editor::Editor::downloading(&clip, &id, self.settings.editor_picture_share, self.settings.editor_snap, from, self.settings.export));
-        } else {
-            self.editor = Some(editor::Editor::open(&self.ctx(), &clip, self.settings.editor_picture_share, self.settings.editor_snap, from, handoff, self.settings.export));
-        }
+        self.editor = Some(editor::Editor::open(&self.ctx(), &clip, self.settings.editor_picture_share, self.settings.editor_snap, from, handoff, self.settings.export));
         self.page = Page::Edit;
     }
 
@@ -2709,14 +2663,8 @@ impl App {
 
     /// A viewer for this clip: its "Saving your edit" screen while an edit
     /// of it is still being written (what was handed over goes: the clip's
-    /// file is about to be replaced), from the cloud when it's only there,
-    /// the clip otherwise.
+    /// file is about to be replaced), the clip otherwise.
     fn viewer_for(&mut self, clip: &std::path::Path, resume: Option<viewer::Resume>, handoff: Handoff) -> viewer::Viewer {
-        // Opened: Keep on this computer counts from now.
-        self.cloud.index.used(clip);
-        if let Some(id) = self.clips.iter().find(|c| c.path == clip).and_then(|c| c.cloud.clone()) {
-            return self.cloud_viewer(clip, &id, resume, handoff);
-        }
         if self.renders.iter().any(|j| !j.as_new && j.source == clip) {
             viewer::Viewer::saving(clip, resume)
         } else {
@@ -2726,18 +2674,7 @@ impl App {
 
     fn viewer_page(&mut self, ui: &mut egui::Ui, frame: &eframe::Frame) {
         let delete_label = self.viewer.as_ref().map(|v| self.delete_word(&[v.clip().to_path_buf()])).unwrap_or_default();
-        let delete_from_cloud = self.viewer.as_ref().and_then(|v| self.clips.iter().find(|c| c.path == v.clip())).is_some_and(|c| self.can_delete_from_cloud(c));
         let saving = self.viewer.as_ref().and_then(|v| self.renders.iter().find(|j| !j.as_new && j.source == v.clip())).map(|j| j.progress());
-        let link = self.viewer.as_ref().and_then(|v| self.link_state(v.clip())).map(|s| {
-            use egui_phosphor::regular as icon;
-            let pct = |f: f32| ((f * 100.0) as u32).min(99);
-            match s {
-                links::LinkState::Uploading(f) => (icon::CLOUD_ARROW_UP, format!("Uploading {}%", pct(f)), "Uploading for a link"),
-                links::LinkState::Updating(f) => (icon::CLOUD_ARROW_UP, format!("Updating {}%", pct(f)), "Updating its link to this version"),
-                links::LinkState::Behind => (icon::ARROWS_CLOCKWISE, "Shared".to_owned(), "Shared with a link, which still shows an older version of it: it's brought up to date once HasteClip's server can be reached"),
-                links::LinkState::Shared => (icon::LINK, "Shared".to_owned(), "Shared with a link: its link, and who's watched it"),
-            }
-        });
         // Neighbours among the clips shown in the library (a game's, a
         // collection's; clips, screenshots or both; found by its search), in
         // the order picked there, to step through; all clips in that order
@@ -2754,25 +2691,16 @@ impl App {
         let mut collections: Vec<(String, String, bool)> =
             self.collections.list().iter().map(|c| (c.id.clone(), c.name.clone(), self.collections.contains(&c.id, v.clip()))).collect();
         collections.sort_by_key(|(_, name, _)| name.to_lowercase());
-        // Played from Recently deleted.
-        let deleted = v.cloud_id().is_some_and(|id| self.cloud.remote_of(id).is_some_and(|r| r.deleted_at.is_some()));
         let nav = viewer::Nav {
             previous: at.and_then(|i| i.checked_sub(1)).map(path),
             next: at.map(|i| i + 1).filter(|&i| i < list.len()).map(path),
             position: at.map(|i| (i + 1, list.len())),
             collections,
             delete_label,
-            delete_from_cloud,
             saving,
-            linked: self.links.get(v.clip()).is_some(),
-            link,
-            cloud_only: deleted || self.clips.iter().any(|c| c.path == v.clip() && c.cloud_only()),
-            deleted,
         };
         let from = v.at();
         let outcome = v.ui(ui, &nav);
-        // A marker added or taken away: the clip's cloud copy has it too.
-        let marked = v.take_marked().then(|| v.clip().to_path_buf());
         if let Some((volume, muted)) = viewer::volume(ui.ctx()) {
             (self.settings.player_volume, self.settings.player_muted) = (volume, muted);
         }
@@ -2786,8 +2714,6 @@ impl App {
                 self.reveal_clip = Some(v.clip().to_path_buf());
                 self.viewer = None; // drops the player: stops audio and decoders
                 self.page = Page::Clips;
-                // When the clips watched were opened: now, not as each opened.
-                self.cloud.index.save_used();
             }
             viewer::ViewerOutcome::SaveSound(sound) => {
                 let clip = v.clip().to_path_buf();
@@ -2811,25 +2737,6 @@ impl App {
                 self.viewer = Some(next);
                 player::slow("closing the last clip", t0);
             }
-            viewer::ViewerOutcome::Restore => {
-                if let Some(id) = v.cloud_id().map(str::to_owned) {
-                    let ctx = ui.ctx().clone();
-                    self.restore(&ctx, id);
-                }
-            }
-            viewer::ViewerOutcome::DeleteNow => {
-                // Back in Recently deleted, asked first ("Delete for good?").
-                if let Some(id) = v.cloud_id().map(str::to_owned) {
-                    self.viewer = None;
-                    self.page = Page::Clips;
-                    self.library_filter = library::Filter::Deleted;
-                    self.cloud.confirm_purge = Some(vec![id]);
-                }
-            }
-            viewer::ViewerOutcome::Download => {
-                let clip = v.clip().to_path_buf();
-                self.download_clips(&[clip]);
-            }
             viewer::ViewerOutcome::InCollection(id, add) => {
                 let clip = v.clip().to_path_buf();
                 self.put_in_collection(&[clip], &id, add);
@@ -2846,10 +2753,6 @@ impl App {
                 let clip = v.clip().to_path_buf();
                 self.delete_clips(&[clip]);
             }
-            viewer::ViewerOutcome::DeleteFromCloud => {
-                let clip = v.clip().to_path_buf();
-                self.delete_from_cloud(&[clip]);
-            }
             viewer::ViewerOutcome::FreeUp => {
                 let clip = v.clip().to_path_buf();
                 self.ask_free_up(&[clip]);
@@ -2865,18 +2768,11 @@ impl App {
                 }
             }
             viewer::ViewerOutcome::Keys => self.show_keys = Some(shell::Keys::Player),
-            viewer::ViewerOutcome::DragOut if v.cloud_id().is_some() => {
-                let clip = v.clip().to_path_buf();
-                self.only_in_cloud_toast(vec![clip]);
-            }
             viewer::ViewerOutcome::DragOut => {
                 let clip = v.clip().to_path_buf();
                 let preview = self.clips.iter().find(|c| c.path == clip).and_then(thumbs::cached_jpeg);
                 self.drag_out(ui.ctx(), frame, vec![clip], preview);
             }
-        }
-        if let Some(clip) = marked {
-            self.push_details(&clip);
         }
     }
 
@@ -2885,19 +2781,23 @@ impl App {
     }
 
     fn editor_page(&mut self, ui: &mut egui::Ui) {
-        let coming = self.edit_coming();
         let Some(ed) = &mut self.editor else {
             self.page = Page::Clips;
             return;
         };
-        let outcome = ed.ui(ui, self.settings.delete_permanently, coming);
+        let outcome = ed.ui(ui, self.settings.delete_permanently);
         self.settings.editor_picture_share = ed.preview_share();
         self.settings.editor_snap = ed.snap();
         if let Some((volume, muted)) = viewer::volume(ui.ctx()) {
             (self.settings.player_volume, self.settings.player_muted) = (volume, muted);
         }
         match outcome {
-            editor::EditorOutcome::Stay => {}
+            // Kept editing: no longer on the way anywhere.
+            editor::EditorOutcome::Stay => {
+                if !ed.is_asking_to_leave() {
+                    self.leaving = None;
+                }
+            }
             editor::EditorOutcome::Keys => self.show_keys = Some(shell::Keys::Editor),
             editor::EditorOutcome::Close => self.close_editor(true),
             editor::EditorOutcome::Reverted(target) => {
@@ -2936,18 +2836,22 @@ impl App {
         }
     }
 
-    /// Close the editor. Opened from the player: back to it, which takes over
-    /// what the editor had (`hand_on`; not when the clip's files are about to
-    /// change).
+    /// Close the editor, and go where it was left for (`leave_for`). Opened
+    /// from the player: back to it, which takes over what the editor had
+    /// (`hand_on`; not when the clip's files are about to change).
     fn close_editor(&mut self, hand_on: bool) {
+        if let Some(exit) = self.leaving.take() {
+            self.editor = None; // stops its audio and decoders
+            self.edit_return = None;
+            self.page = Page::Clips;
+            self.refresh_clips();
+            self.take_exit(exit);
+            return;
+        }
         let Some(ed) = self.editor.take() else {
             self.page = Page::Clips;
             return;
         };
-        // Left while its clip was still coming down for it.
-        if let Some(id) = ed.downloading_id() {
-            self.stop_download_to_edit(id);
-        }
         let clip = ed.clip().to_path_buf();
         // Where its playhead is, to put the player there too.
         let resume = ed.resume();
@@ -3124,6 +3028,7 @@ impl App {
                 }
                 Err(e) => {
                     self.toast_error(format!("Couldn't save the edit: {e}"));
+                    self.restart_after_saves = false;
                     // The player waiting for it shows the clip as it was.
                     if self.viewer.as_ref().is_some_and(|v| v.is_saving() && v.clip() == job.source) {
                         let resume = self.viewer.as_ref().and_then(|v| v.resume());
@@ -3132,6 +3037,11 @@ impl App {
                 }
             }
             self.refresh_clips();
+        }
+        // A recording or stream started meanwhile isn't cut short: the update
+        // goes in on quit.
+        if self.renders.is_empty() && std::mem::take(&mut self.restart_after_saves) && !self.rec_state.recording && !self.rec_state.streaming {
+            self.take_exit(nav::Exit::Restart);
         }
     }
 }
@@ -3334,10 +3244,12 @@ impl App {
         }
         // Its moment is taken at once; the Saved event lands it in the library.
         // Another can be saved while it's still being written.
-        let dir = self.clip_folder();
-        self.service.save_clip(dir, self.games.clip_details(), secs);
+        let dir = self.clip_folder(secs);
+        self.service.save_clip(dir, self.games.clip_details(secs), secs);
         sound::play_saved(&self.settings.save_sound);
-        self.voice.saved_by_hand();
+        if let Some(voice) = &self.voice {
+            voice.saved_by_hand();
+        }
         self.clip_saving();
     }
 
@@ -3355,13 +3267,13 @@ impl App {
     }
 
     /// Take a screenshot (when the shortcut's own event couldn't): into the
-    /// folder of the game in focus.
+    /// active game's folder.
     fn take_screenshot(&mut self) {
         if !capture::SCREENSHOTS {
             return;
         }
         let a = self.shot_armed();
-        let game = self.games.focused().map(|(_, g)| g.name);
+        let game = self.games.active().map(|g| g.game.name);
         let dir = games::folder_for(&a.library, a.folder_per_game, &a.game_folders, game.as_deref());
         self.service.screenshot(dir, a.video, a.options);
         sound::play_saved(&a.sound);
@@ -3432,7 +3344,7 @@ impl App {
         self.settings.pause_for_steam && self.persist_settings && self.demo.is_none()
     }
 
-    /// Start clipping as "Start clipping when HasteClip opens" does: now,
+    /// Start clipping as "Start clipping when Requiem opens" does: now,
     /// unless Steam is recording a game and Pause while Steam records is
     /// on, then once Steam is done.
     pub(crate) fn start_clipping_at_launch(&mut self) {
@@ -3445,7 +3357,7 @@ impl App {
                 return;
             }
         }
-        log::info!("clipping starts as HasteClip opens (Start clipping when HasteClip opens)");
+        log::info!("clipping starts as Requiem opens (Start clipping when Requiem opens)");
         self.start_replay_buffer();
     }
 
@@ -3634,7 +3546,7 @@ impl App {
                     self.toast_action(egui_phosphor::regular::CHECK_CIRCLE, format!("Saved {title}"), "Play", shell::ToastAction::Show(path.clone()));
                     self.settings.star.saved_one();
                     // Showing another game's clips: show this one too.
-                    self.library_filter.reveal(&self.clips, &self.collections, &self.links, &path);
+                    self.library_filter.reveal(&self.clips, &self.collections, &path);
                 }
                 Evt::Shot(path, copied) => {
                     self.folded.set(chrono::Local::now().date_naive(), false);
@@ -3643,7 +3555,7 @@ impl App {
                     let copied = if copied { " and copied" } else { "" };
                     self.toast_action(egui_phosphor::regular::CAMERA, format!("Screenshot saved{copied}"), "View", shell::ToastAction::Show(path.clone()));
                     self.settings.star.saved_one();
-                    self.library_filter.reveal(&self.clips, &self.collections, &self.links, &path);
+                    self.library_filter.reveal(&self.clips, &self.collections, &path);
                     if self.library_kind == library::ShowKind::Clips {
                         self.library_kind = library::ShowKind::All;
                     }
@@ -3686,8 +3598,8 @@ impl Laps {
 
     fn report(self) {
         let total = self.start.elapsed();
-        // `HASTECLIP_DEV_LAPS=<ms>`: log every update at least that slow.
-        let slow = std::env::var("HASTECLIP_DEV_LAPS").ok().and_then(|s| s.parse::<u64>().ok()).map_or(Self::SLOW, Duration::from_millis);
+        // `REQUIEM_DEV_LAPS=<ms>`: log every update at least that slow.
+        let slow = std::env::var("REQUIEM_DEV_LAPS").ok().and_then(|s| s.parse::<u64>().ok()).map_or(Self::SLOW, Duration::from_millis);
         if total < slow {
             return;
         }

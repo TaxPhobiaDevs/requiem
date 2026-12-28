@@ -123,25 +123,23 @@ pub fn ui(ui: &mut egui::Ui, info: &ClipInfo, edit: &mut Edit, (clip, original):
             });
         });
         ui.add_space(8.0);
-        let making = video_form::Making { info, edit, cap: None };
+        let making = video_form::Making { info, edit };
         let (about, words) = making.comes_to();
         // Nothing changed: the recording as it is.
         let as_it_is = edit.is_identity(info);
         let trouble = making.over_the_limit().map(|mb| format!("It's too long to fit in {mb} MB. Trim it, or raise the size limit."));
         let sizes = video_form::Sizes {
-            names: ["Now", "After"],
             now: clip,
             after: if as_it_is { Some(original) } else { about },
             about: !as_it_is,
             words: trouble.as_deref().unwrap_or(&words),
             trouble: trouble.is_some(),
-            why: None,
             pad: ui_kit::WELL_ROW_PAD,
         };
         video_form::size_card(ui, "export", &sizes);
         ui.add_space(10.0);
         ui_kit::list(ui, "export_rows", |l| {
-            video_form::rows(l, info, edit, video_form::Form { id: "export", crop: Some(crop_on_picture), file: true, cap: None });
+            video_form::rows(l, info, edit, crop_on_picture);
         });
     });
 }

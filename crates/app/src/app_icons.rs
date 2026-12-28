@@ -17,7 +17,7 @@ const SIZE: u32 = 64;
 
 /// Smooth however small it's drawn: plain linear filtering only blends the
 /// four nearest pixels, so shrinking 64 to 26 made edges jagged.
-const MIPMAPPED: egui::TextureOptions = egui::TextureOptions::LINEAR.with_mipmap_mode(Some(egui::TextureFilter::Linear));
+pub const MIPMAPPED: egui::TextureOptions = egui::TextureOptions::LINEAR.with_mipmap_mode(Some(egui::TextureFilter::Linear));
 
 /// How long before asking again for an app that had no icon.
 const RETRY: Duration = Duration::from_secs(10);
@@ -45,6 +45,8 @@ pub struct AppIcons {
     slots: HashMap<String, Slot>,
     /// Pixels read on a thread, waiting to become textures.
     done: Arc<Mutex<Vec<(String, Found)>>>,
+    /// The colour each is known by (`topbar::colour`).
+    colours: HashMap<String, Option<egui::Color32>>,
 }
 
 impl AppIcons {
@@ -56,7 +58,11 @@ impl AppIcons {
         }
         let finished: Vec<_> = std::mem::take(&mut *self.done.lock().unwrap());
         for (app, found) in finished {
-            let texture = |px: &[u8]| ctx.load_texture(format!("app icon {app}"), egui::ColorImage::from_rgba_unmultiplied([SIZE as usize, SIZE as usize], px), MIPMAPPED);
+            let mut texture = |px: &[u8]| {
+                let image = egui::ColorImage::from_rgba_unmultiplied([SIZE as usize, SIZE as usize], px);
+                self.colours.insert(app.clone(), crate::topbar::colour(&image));
+                ctx.load_texture(format!("app icon {app}"), image, MIPMAPPED)
+            };
             let slot = match found {
                 Found::Live(px) => Slot::Ready(texture(&px)),
                 Found::Saved(px) => Slot::Saved(texture(&px), Instant::now()),
@@ -96,6 +102,11 @@ impl AppIcons {
         });
         shown
     }
+
+    /// The colour of app `id`'s icon, once it's been read.
+    pub fn colour(&self, id: &str) -> Option<egui::Color32> {
+        self.colours.get(id).copied().flatten()
+    }
 }
 
 /// Where app `id`'s icon is saved.
@@ -104,7 +115,7 @@ fn saved_path(id: &str) -> Option<std::path::PathBuf> {
     let name: String = id.to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') { c } else { '_' }).collect();
     // (`app-icons-2`: macOS icons cropped to their plate since; the ones
     // saved before have the margin.)
-    dirs::cache_dir().map(|d| d.join("hasteclip").join("app-icons-2").join(format!("{name}.png")))
+    dirs::cache_dir().map(|d| d.join("requiem").join("app-icons-2").join(format!("{name}.png")))
 }
 
 fn save(id: &str, px: &[u8]) {

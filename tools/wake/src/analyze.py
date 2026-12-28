@@ -1,7 +1,7 @@
 """Which held-out near misses fire, which takes are missed: each test take
 run clean (no mic/noise) through the model as the app would, grouped by
 what was said and by who. usage: python analyze.py <models/x.pt> [thr] [need]"""
-import collections, json, os, re, sys
+import collections, json, os, sys
 import numpy as np
 import torch
 
@@ -25,15 +25,6 @@ def core(segs):
     return " | ".join(s for _, s in segs)
 
 def kind_of(segs):
-    s = " ".join(x for _, x in segs)
-    for name, pat in [("HasteClip + other word", r"hˈ?eɪs[td]?kl.?ɪ?p ?(ðˈɪs|ˈɪt|ðə|bˈæk|hˈæt|ðˈɛm|ðˈɛɹ|ˈæt|kˈæt|ðˈoʊz|ðˈiːz|ˈʌp|nˈaʊ)"),
-                      ("HasteClip alone", r"^(hˈ?eɪs[td]?|hˌeɪst|ˈeɪst|xˈeɪst|hˈeːst|hˈɛɪst|hˈeist|hˈejst)kl"),
-                      ("other start + clip that", r"^(pˈeɪst|tˈeɪst|wˈeɪst|bˈeɪs|fˈeɪs|kˈeɪs|tʃˈeɪs|ɹˈeɪs|plˈeɪs|hˈeɪ |hˈeɪt|ˈeɪt|sˈeɪ|stˈeɪ|hˈeɪsti|dʒˈʌst|lˈæst|fˈæst|mˈeɪk|tˈeɪk|bˈɛst|nˈɛkst|lˈɛts|hˈɛlθ|hˈoʊst|dʒˈɛst) "),
-                      ("haste + other clip-word", r"(flˈɪp|klˈɪk|tʃˈɪp|ʃˈɪp|zˈɪp|klˈæp|kˈʌp|klˈiːn|klˈɪps|lˈɪp|ɡɹˈɪp|kˈɪt)"),
-                      ("x + clip that", r"^(hˈeɪ|dʒˈʌst|ˈoʊ|jˈoʊ|plˈiːz|sˈʌmwʌn|pɹˈɑːbli|kˈæn juː) kl"),
-                      ("wrong order", r"^kl.*(eɪst|eːst)|^ð.*eɪst")]:
-        if re.search(pat, s):
-            return name
     if any(k == "text" for k, _ in segs):
         return "text: " + [x for k, x in segs if k == "text"][-1].strip(" ,.!?").lower()[:28]
     return "other"

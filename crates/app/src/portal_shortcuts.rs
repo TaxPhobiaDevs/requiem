@@ -38,7 +38,7 @@ use crate::settings::{ShortcutAction, Shortcuts};
 
 /// The app's id with the desktop: the portal keeps our shortcuts under it,
 /// and it names the `.desktop` file that says what we're called.
-pub const APP_ID: &str = "io.github.kaillr.HasteClip";
+pub const APP_ID: &str = "io.github.taxphobiadevs.Requiem";
 
 /// Tell the desktop portal who we are, before anything else talks to it (it
 /// can't tell for an app that isn't sandboxed). Best effort: older portals
@@ -362,7 +362,7 @@ mod kde {
     /// Its id there: our app, the shortcut's id, and their names (`name`,
     /// as the desktop shows it).
     fn action_id(action: ShortcutAction, name: &str) -> Vec<String> {
-        vec![APP_ID.to_owned(), id(action), "HasteClip".to_owned(), name.to_owned()]
+        vec![APP_ID.to_owned(), id(action), "Requiem".to_owned(), name.to_owned()]
     }
 
     /// The first keys a shortcut has there, if any.
