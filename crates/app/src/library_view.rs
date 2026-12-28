@@ -35,6 +35,8 @@ use crate::library_grid::{DAY_H, GridItem};
 /// The window is too narrow for the panel below this page width: its list
 /// moves into a menu on the title (Settings' too).
 pub(crate) const PANEL_FROM: f32 = 700.0;
+/// Room for the day row's chevron before its label.
+const DAY_LABEL_INSET: f32 = 18.0;
 /// What Free up space does, on its button and menu items.
 pub(crate) const FREE_UP_TIP: &str = "Trim or delete original recordings kept for edits, or make clips smaller by encoding them again";
 /// How long a freshly saved clip has its dot.
@@ -383,9 +385,12 @@ impl App {
         }
         let right = rui.min_rect().left() - 12.0;
 
-        let mut lui = ui.new_child(egui::UiBuilder::new().id_salt("lib_head_left").max_rect(Rect::from_min_max(rect.min, Pos2::new(right.max(rect.left()), rect.bottom()))).layout(egui::Layout::left_to_right(egui::Align::Center)));
+        let label_inset = if wide { DAY_LABEL_INSET } else { 0.0 };
+        let label_at = rect.min + vec2(label_inset, 0.0);
+        let left = Rect::from_min_max(label_at, Pos2::new(right.max(label_at.x), rect.bottom()));
+        let mut lui = ui.new_child(egui::UiBuilder::new().id_salt("lib_head_left").max_rect(left).layout(egui::Layout::left_to_right(egui::Align::Center)));
         // Folded, a long name is cut short before the count is.
-        let room = if tight { (right - rect.left() - 110.0).max(80.0) } else { f32::INFINITY };
+        let room = if tight { (right - label_at.x - 110.0).max(80.0) } else { f32::INFINITY };
         if wide {
             let name = lui.painter().layout_job(ui_kit::single_line_job(title, theme::font(T_TITLE, W::Semibold), p.text, room));
             let (at, r) = lui.allocate_exact_size(name.size(), Sense::click());
@@ -408,7 +413,7 @@ impl App {
             action = Some(a);
         }
         if !tight {
-            let full = lui.min_rect().width() + 12.0 + (rect.right() - rui.min_rect().left());
+            let full = label_inset + lui.min_rect().width() + 12.0 + (rect.right() - rui.min_rect().left());
             ui.data_mut(|d| d.insert_temp(key, full));
             if full > rect.width() {
                 ui.ctx().request_discard("the library's heading doesn't fit in full");
@@ -1662,7 +1667,7 @@ fn day_header(ui: &mut egui::Ui, label: &str, clips: usize, shots: usize, folded
     let lg = ui.painter().layout_no_wrap(label.to_owned(), theme::font(T_BODY, W::Semibold), p.text);
     let count = count_words(clips - shots, shots);
     let cg = ui.painter().layout_no_wrap(count, theme::font(T_SMALL, W::Regular), p.text3);
-    let w = 18.0 + lg.size().x + 8.0 + cg.size().x;
+    let w = DAY_LABEL_INSET + lg.size().x + 8.0 + cg.size().x;
     let (rect, resp) = ui.allocate_exact_size(vec2(w, DAY_H), Sense::click());
     let turn = theme::toggle(ui.ctx(), id.with("turn"), folded, theme::NORMAL);
     let hv = theme::toggle(ui.ctx(), id.with("hv"), resp.hovered(), theme::FAST);
@@ -1673,8 +1678,9 @@ fn day_header(ui: &mut egui::Ui, label: &str, clips: usize, shots: usize, folded
     let rot = |v: Vec2| vec2(v.x * a.cos() - v.y * a.sin(), v.x * a.sin() + v.y * a.cos());
     let pts = vec![c + rot(vec2(-4.0, -2.0)), c + rot(vec2(0.0, 2.0)), c + rot(vec2(4.0, -2.0))];
     ui.painter().add(egui::Shape::line(pts, Stroke::new(1.6, theme::mix(p.text3, p.text, hv))));
-    ui.painter().galley(Pos2::new(rect.left() + 18.0, rect.center().y - lg.size().y / 2.0), lg.clone(), p.text);
-    ui.painter().galley(Pos2::new(rect.left() + 18.0 + lg.size().x + 8.0, rect.center().y - cg.size().y / 2.0 + 0.5), cg, p.text3);
+    let label_x = rect.left() + DAY_LABEL_INSET;
+    ui.painter().galley(Pos2::new(label_x, rect.center().y - lg.size().y / 2.0), lg.clone(), p.text);
+    ui.painter().galley(Pos2::new(label_x + lg.size().x + 8.0, rect.center().y - cg.size().y / 2.0 + 0.5), cg, p.text3);
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
