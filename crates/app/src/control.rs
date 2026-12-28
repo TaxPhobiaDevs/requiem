@@ -537,6 +537,11 @@ impl App {
     pub(crate) fn pump_control(&mut self, ctx: &egui::Context) {
         for asked in self.control.take() {
             self.do_asked(ctx, asked);
+            // It may have changed a setting: saved by the next poll.
+            #[cfg(windows)]
+            {
+                self.poll_after_input = true;
+            }
         }
     }
 

@@ -2041,6 +2041,9 @@ impl App {
         if !active && !self.poll_after_input {
             static DEV_TICKS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
             if !*DEV_TICKS.get_or_init(|| ["PAGES", "SCREENSHOT", "SCENES", "SWITCH", "CAMERA_PANEL", "BUFFER_QUIT"].iter().any(|name| std::env::var_os(format!("REQUIEM_DEV_{name}")).is_some())) {
+                if let Some(left) = self.next_limit_check() {
+                    ui_kit::repaint_after(ctx, left);
+                }
                 return;
             }
         }
