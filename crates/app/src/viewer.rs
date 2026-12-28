@@ -21,7 +21,9 @@
 //! A screenshot opens here too, as a picture to look at (`picture.rs`): the
 //! arrow keys step through as well, and Ctrl+C copies it.
 
+use std::fs::File;
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
@@ -127,8 +129,7 @@ fn load(source: &Path, kept: &mut Kept) -> Result<Loaded, String> {
 }
 
 enum State {
-    /// The clip's edit is being saved: it opens once it's done (its file
-    /// is about to be replaced, which an open file would block).
+    /// The clip's edit is being saved. Playback starts after replacement.
     Saving(Poster),
     /// Being read (what's kept comes back with it).
     Loading(Receiver<(Result<Loaded, String>, Kept)>),
@@ -184,8 +185,10 @@ impl Poster {
 }
 
 fn saving_poster(path: PathBuf) -> Option<(egui::ColorImage, egui::ColorImage)> {
-    // Read the cached thumbnail without holding the video open during replacement.
-    let m = std::fs::metadata(&path).ok()?;
+    // Rust shares this handle for deletion on Windows. The same file stays
+    // readable even if the finished render takes its path during the decode.
+    let file = File::open(&path).ok()?;
+    let m = file.metadata().ok()?;
     let clip = crate::clips::Clip {
         path,
         name: String::new(),
@@ -197,10 +200,28 @@ fn saving_poster(path: PathBuf) -> Option<(egui::ColorImage, egui::ColorImage)> 
         folder: None,
         kept_bytes: 0,
     };
-    let img = image::open(crate::thumbs::cached_jpeg(&clip)?).ok()?.to_rgba8();
+    let img = crate::thumbs::cached_jpeg(&clip)
+        .and_then(|jpeg| image::open(jpeg).ok())
+        .or_else(|| decode_poster(file))?
+        .to_rgba8();
     let picture = egui::ColorImage::from_rgba_unmultiplied([img.width() as usize, img.height() as usize], img.as_raw());
     let glow = crate::transport::glow_image(&picture);
     Some((picture, glow))
+}
+
+fn decode_poster(file: File) -> Option<image::DynamicImage> {
+    // A seekable fd reads MP4 indexes at either end without reopening the path.
+    let frame = media::ffmpeg_background()
+        .args(["-hide_banner", "-loglevel", "error", "-i", "fd:"])
+        .args(["-map", "0:v:0", "-frames:v", "1", "-vf", "scale=480:-2", "-c:v", "png", "-f", "image2pipe", "pipe:1"])
+        .stdin(Stdio::from(file))
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    if !frame.status.success() {
+        return None;
+    }
+    image::load_from_memory_with_format(&frame.stdout, image::ImageFormat::Png).ok()
 }
 
 fn wait_status(ui: &mut egui::Ui, rect: Rect, saving: Option<f32>) {
