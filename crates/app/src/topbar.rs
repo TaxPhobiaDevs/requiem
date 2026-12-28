@@ -329,11 +329,13 @@ struct Pill {
     clip: f32,
 }
 
-/// One thing that's happening: its colour, and it in words and in a word.
+/// One thing that's happening: its colour, and it in words, in a word, and
+/// as short as it goes beside its dot.
 struct Doing {
     color: Option<Color32>,
     words: String,
     word: &'static str,
+    brief: String,
 }
 
 impl App {
@@ -403,20 +405,22 @@ impl App {
         let since = |t: Option<Instant>| thumbs::format_duration(t.map_or(Duration::ZERO, |t| t.elapsed()));
         let mut out = Vec::new();
         if state.streaming {
-            out.push(Doing { color: Some(p.stream), words: format!("Live {}", since(self.stream_started)), word: "Live" });
+            let time = since(self.stream_started);
+            out.push(Doing { color: Some(p.stream), words: format!("Live {time}"), word: "Live", brief: time });
         }
         if state.recording {
-            out.push(Doing { color: Some(p.rec), words: format!("Recording {}", since(self.rec_started)), word: "Recording" });
+            let time = since(self.rec_started);
+            out.push(Doing { color: Some(p.rec), words: format!("Recording {time}"), word: "Recording", brief: time });
         }
         if state.clipping {
             let words = if out.is_empty() { format!("Clipping {}", reach(self.settings.replay_seconds)) } else { "Clipping".to_owned() };
-            out.push(Doing { color: Some(p.live), words, word: "Clipping" });
+            out.push(Doing { color: Some(p.live), words, word: "Clipping", brief: "Clipping".to_owned() });
         }
         if out.is_empty() {
             // Clipping stopped while Steam records (Pause while Steam records).
             let paused = self.steam_pause.paused();
             let (words, word) = if paused { ("Paused, Steam is recording", "Paused") } else { ("Not clipping", "Not clipping") };
-            out.push(Doing { color: None, words: words.to_owned(), word });
+            out.push(Doing { color: None, words: words.to_owned(), word, brief: word.to_owned() });
         }
         out
     }
@@ -594,7 +598,7 @@ impl App {
                 chosen = Some(this);
                 // Said here too: the keyboard doesn't show the tip.
                 if !seen {
-                    self.toast("This game's window can't be captured: the picture is the Sources page's");
+                    self.toast_icon(icon::INFO, "Clips go under this game, but its window can't be captured. The picture comes from Sources");
                 }
             }
         }
@@ -1011,8 +1015,8 @@ fn state_lines(ui: &egui::Ui, p: &theme::Pal, doing: &[Doing]) -> [StateLine; 3]
     [
         line(doing.iter().map(|d| (d.color, d.words.clone())).collect()),
         line(doing.iter().map(|d| (d.color, d.word.to_owned())).collect()),
-        // The first last, for its word to follow its dot.
-        line(doing.iter().enumerate().rev().map(|(i, d)| (d.color, if i == 0 { d.word.to_owned() } else { String::new() })).collect()),
+        // The first last, for its words to follow its dot.
+        line(doing.iter().enumerate().rev().map(|(i, d)| (d.color, if i == 0 { d.brief.clone() } else { String::new() })).collect()),
     ]
 }
 

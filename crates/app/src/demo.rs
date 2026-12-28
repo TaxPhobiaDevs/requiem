@@ -943,10 +943,11 @@ impl Recorder {
                 let size = image.size;
                 let (child, want) = ffmpeg.get_or_insert_with(|| {
                     log::info!("demo: recording {}×{} at {fps} fps", size[0], size[1]);
+                    // H.264 takes even sizes only; the window can be any.
                     let child = media::ffmpeg()
                         .args(["-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgba", "-s"])
                         .arg(format!("{}x{}", size[0], size[1]))
-                        .args(["-r", &fps.to_string(), "-i", "-", "-c:v", "libx264", "-preset", "fast", "-crf", "16", "-pix_fmt", "yuv420p", "-movflags", "+faststart"])
+                        .args(["-r", &fps.to_string(), "-i", "-", "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2", "-c:v", "libx264", "-preset", "fast", "-crf", "16", "-pix_fmt", "yuv420p", "-movflags", "+faststart"])
                         .arg(&out)
                         .stdin(std::process::Stdio::piped())
                         .spawn()
