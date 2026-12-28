@@ -1789,24 +1789,37 @@ fn overlay_rects(p: crate::webcam::Placement, (cw, ch): (u32, u32), width: u32, 
 }
 
 /// Makes the preview picture of what's captured (see `crate::preview`), at the
-/// recording's own size. The GPU scales and converts into a texture and copies
-/// it to a CPU-readable one; a reader thread copies that out and publishes it,
-/// so whoever calls [`Previewer::submit`] (the pacer) never waits. Two frames
-/// can be on their way at once, and only while the UI keeps taking them, so
-/// nothing is copied for nothing.
+/// recording's own size. The GPU scales and converts it into a texture. Where
+/// the view draws on the same graphics card, that's copied into one it shares
+/// with it, and the picture never leaves the card: read back, copied and
+/// uploaded again, a 1080p one was 8 MB four times over, 60 times a second.
+/// Elsewhere it goes through memory ([`Readback`]). Whoever calls
+/// [`Previewer::submit`] (the pacer) never waits, and frames are only made
+/// while the UI keeps taking them.
 pub(crate) struct Previewer {
     converter: Converter,
     target: ID3D11Texture2D,
-    slots: Vec<(ID3D11Texture2D, Arc<AtomicBool>)>,
     gpu: Gpu,
-    tx: Option<std::sync::mpsc::Sender<usize>>,
-    reader: Option<std::thread::JoinHandle<()>>,
+    latest: Arc<Latest>,
+    size: (u32, u32),
+    recorded: (u32, u32),
+    /// `target` is RGBA (else BGRA, swapped as it's read back).
+    rgba: bool,
+    generation: u64,
+    /// The graphics card it's on (0: not known).
+    luid: u64,
+    /// Textures shared with the view, used in turn; none where they can't be.
+    shared: Vec<Arc<super::decode::Surfaces>>,
+    next: std::cell::Cell<usize>,
+    /// Started with the first frame that goes through memory.
+    readback: std::cell::RefCell<Option<Readback>>,
 }
 unsafe impl Send for Previewer {}
 
 impl Previewer {
-    /// Frames on their way to the UI at once.
-    const SLOTS: usize = 2;
+    /// Shared textures: one drawn, then written again only after the four
+    /// frames following it, more than the view's GPU work ever runs behind.
+    const SHARED: usize = 5;
 
     /// `width`×`height`: the recording's size (the picture is made smaller,
     /// see [`preview_size`]). `generation` from `crate::preview::new_producer`,
@@ -1822,29 +1835,118 @@ impl Previewer {
         screen: crate::SharedScreen,
         generation: u64,
     ) -> Result<Self> {
-        let recorded = (recorded_width, recorded_height);
         let (width, height) = preview_size(recorded_width, recorded_height);
         // RGBA straight from the GPU is what the UI takes; drivers that can't
         // write it get BGRA, swapped on the reader thread.
-        let make = |format| -> Result<(ID3D11Texture2D, Vec<ID3D11Texture2D>, Converter)> {
+        let make = |format| -> Result<(ID3D11Texture2D, Converter)> {
             let target = gpu.texture(width, height, format, D3D11_BIND_RENDER_TARGET.0 as u32, D3D11_USAGE_DEFAULT, 0)?;
-            let staging = (0..Self::SLOTS)
-                .map(|_| gpu.texture(width, height, format, 0, D3D11_USAGE_STAGING, D3D11_CPU_ACCESS_READ.0 as u32))
-                .collect::<Result<Vec<_>>>()?;
             // Each picture's newest, as the recording's own capture's.
             let converter = Converter::new(gpu, latest, feeds.clone(), false, std::slice::from_ref(&target), false, width, height, fps, screen.clone())?;
-            Ok((target, staging, converter))
+            Ok((target, converter))
         };
-        let (rgba, (target, staging, converter)) = match make(DXGI_FORMAT_R8G8B8A8_UNORM) {
+        let (rgba, (target, converter)) = match make(DXGI_FORMAT_R8G8B8A8_UNORM) {
             Ok(t) => (true, t),
             Err(_) => (false, make(DXGI_FORMAT_B8G8R8A8_UNORM)?),
         };
-        let slots: Vec<(ID3D11Texture2D, Arc<AtomicBool>)> = staging.into_iter().map(|t| (t, Arc::new(AtomicBool::new(false)))).collect();
+        Ok(Self {
+            converter,
+            target,
+            gpu: gpu.clone(),
+            latest: latest.clone(),
+            size: (width, height),
+            recorded: (recorded_width, recorded_height),
+            rgba,
+            generation,
+            luid: gpu.adapter_luid().unwrap_or(0),
+            shared: Vec::new(),
+            next: std::cell::Cell::new(0),
+            readback: std::cell::RefCell::new(None),
+        }
+        .with_shared())
+    }
+
+    fn with_shared(mut self) -> Self {
+        if self.rgba && crate::preview::shares_frames_on(self.luid) {
+            let (width, height) = self.size;
+            // All of them, or none.
+            self.shared = (0..Self::SHARED).map(|_| super::decode::Surfaces::for_preview(&self.gpu, width, height)).collect::<Option<Vec<_>>>().unwrap_or_default();
+        }
+        self
+    }
+
+    /// Start a preview frame from the latest picture, if the preview wants one
+    /// and a texture is free. Never waits.
+    pub(crate) fn submit(&self) -> Result<()> {
+        if !crate::preview::wants_frame() {
+            return Ok(());
+        }
+        // Asked each time: the view may turn out not to open them.
+        if !self.shared.is_empty() && crate::preview::shares_frames_on(self.luid) {
+            return self.share();
+        }
+        let mut readback = self.readback.borrow_mut();
+        if readback.is_none() {
+            *readback = Some(Readback::new(self)?);
+        }
+        readback.as_ref().expect("just made").submit(self)
+    }
+
+    fn share(&self) -> Result<()> {
+        let i = self.next.get();
+        self.next.set((i + 1) % self.shared.len());
+        self.converter.convert(0)?;
+        // Still held only if the view has kept an old frame: the next look
+        // tries the texture after it.
+        let Some(surface) = super::decode::Surfaces::share_copy(&self.shared[i], &self.gpu, &self.target)? else { return Ok(()) };
+        crate::preview::publish_frame(
+            self.generation,
+            crate::preview::PreviewFrame {
+                width: self.size.0,
+                height: self.size.1,
+                recorded: self.recorded,
+                rgba: Vec::new(),
+                surface: Some(surface),
+                seq: 0,
+                waiting: self.latest.waiting(),
+                app: self.latest.app(),
+            },
+        );
+        Ok(())
+    }
+}
+
+impl Drop for Previewer {
+    fn drop(&mut self) {
+        // Its reader first: it may still publish one.
+        drop(self.readback.get_mut().take());
+        crate::preview::clear(self.generation);
+    }
+}
+
+/// Preview pictures through memory: copied to a CPU-readable texture; a
+/// reader thread copies that out and publishes it. Two frames can be on their
+/// way at once.
+struct Readback {
+    slots: Vec<(ID3D11Texture2D, Arc<AtomicBool>)>,
+    tx: Option<std::sync::mpsc::Sender<usize>>,
+    reader: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Readback {
+    /// Frames on their way to the UI at once.
+    const SLOTS: usize = 2;
+
+    fn new(of: &Previewer) -> Result<Self> {
+        let ((width, height), recorded, rgba, generation) = (of.size, of.recorded, of.rgba, of.generation);
+        let format = if rgba { DXGI_FORMAT_R8G8B8A8_UNORM } else { DXGI_FORMAT_B8G8R8A8_UNORM };
+        let slots = (0..Self::SLOTS)
+            .map(|_| Ok((of.gpu.texture(width, height, format, 0, D3D11_USAGE_STAGING, D3D11_CPU_ACCESS_READ.0 as u32)?, Arc::new(AtomicBool::new(false)))))
+            .collect::<Result<Vec<(ID3D11Texture2D, Arc<AtomicBool>)>>>()?;
 
         let (tx, rx) = std::sync::mpsc::channel::<usize>();
         let reader = {
-            let gpu = gpu.clone();
-            let latest = latest.clone();
+            let gpu = of.gpu.clone();
+            let latest = of.latest.clone();
             let slots = Shared(slots.clone());
             std::thread::spawn(move || {
                 let slots = slots;
@@ -1905,26 +2007,20 @@ impl Previewer {
                         recent.pop_front();
                     }
                 }
-                crate::preview::clear(generation);
             })
         };
-        Ok(Self { converter, target, slots, gpu: gpu.clone(), tx: Some(tx), reader: Some(reader) })
+        Ok(Self { slots, tx: Some(tx), reader: Some(reader) })
     }
 
-    /// Start a preview frame from the latest picture, if the preview wants one
-    /// and a slot is free. Never waits.
-    pub(crate) fn submit(&self) -> Result<()> {
-        if !crate::preview::wants_frame() {
-            return Ok(());
-        }
+    fn submit(&self, of: &Previewer) -> Result<()> {
         let Some(slot) = self.slots.iter().position(|(_, busy)| !busy.swap(true, Ordering::AcqRel)) else {
             return Ok(()); // both still on their way
         };
         // Flushed, so the GPU starts the copy now: the reader only asks
         // whether it's done (a Map that doesn't wait), it doesn't push it on.
-        let started = self.converter.convert(0).map(|()| unsafe {
-            self.gpu.context.CopyResource(&self.slots[slot].0, &self.target);
-            self.gpu.context.Flush();
+        let started = of.converter.convert(0).map(|()| unsafe {
+            of.gpu.context.CopyResource(&self.slots[slot].0, &of.target);
+            of.gpu.context.Flush();
         });
         if started.is_err() || self.tx.as_ref().is_none_or(|tx| tx.send(slot).is_err()) {
             self.slots[slot].1.store(false, Ordering::Release);
@@ -1933,7 +2029,7 @@ impl Previewer {
     }
 }
 
-impl Drop for Previewer {
+impl Drop for Readback {
     fn drop(&mut self) {
         drop(self.tx.take());
         if let Some(r) = self.reader.take() {
@@ -1946,8 +2042,8 @@ impl Drop for Previewer {
 /// [`PREVIEW_MAX_WIDTH`] wide. It's full size up to 1440p: the Sources page
 /// shows it big, and things are lined up on it to the pixel (shrunk to
 /// 1280, a 1080p picture was drawn soft, its pixels guessed back). A 4K
-/// one is halved: every frame is read back from the graphics card, copied
-/// and uploaded, 60 times a second.
+/// one is halved: where it goes through memory, every frame is read back from
+/// the graphics card, copied and uploaded, 60 times a second.
 fn preview_size(width: u32, height: u32) -> (u32, u32) {
     if width <= PREVIEW_MAX_WIDTH {
         return (width, height);

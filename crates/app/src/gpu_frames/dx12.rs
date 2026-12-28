@@ -136,6 +136,64 @@ impl Drop for Frames {
     }
 }
 
+/// The live preview's shared frames as egui textures, drawn by egui with the
+/// filter an uploaded picture has.
+#[derive(Default)]
+pub struct PreviewTextures {
+    frames: Frames,
+    ids: HashMap<(usize, usize), egui::TextureId>,
+}
+
+impl PreviewTextures {
+    /// `s` as an egui texture; the next draw waits until it's written. Call it
+    /// for each new frame. `None` if it can't be opened.
+    pub fn show(&mut self, s: &Surface, width: u32, height: u32) -> Option<egui::TextureId> {
+        let shown = self.frames.show(s, width, height)?;
+        if let Some(&id) = self.ids.get(&shown.key) {
+            return Some(id);
+        }
+        let Planes::Rgba(view) = &shown.planes else { return None };
+        let rs = RENDER.get()?;
+        // Those of a capture before it that `Frames` has let go of.
+        let opened = &self.frames.opened;
+        free(rs, &mut self.ids, |key| opened.contains_key(key));
+        let id = rs.renderer.write().register_native_texture(&rs.device, view, wgpu::FilterMode::Linear);
+        self.ids.insert(shown.key, id);
+        Some(id)
+    }
+
+    /// Let go of every texture but the one on screen: the page is closed, and
+    /// shows it at once when it opens again.
+    pub fn keep_only(&mut self, id: egui::TextureId) {
+        if self.ids.len() <= 1 {
+            return;
+        }
+        let Some(rs) = RENDER.get() else { return };
+        let gone: Vec<usize> = self.ids.iter().filter(|(_, kept)| **kept != id).map(|(key, _)| key.0).collect();
+        free(rs, &mut self.ids, |key| !gone.contains(&key.0));
+        self.frames.forget(&gone);
+    }
+}
+
+impl Drop for PreviewTextures {
+    fn drop(&mut self) {
+        if let Some(rs) = RENDER.get() {
+            free(rs, &mut self.ids, |_| false);
+        }
+    }
+}
+
+/// Take the egui textures `keep` doesn't want off the renderer.
+fn free(rs: &RenderState, ids: &mut HashMap<(usize, usize), egui::TextureId>, keep: impl Fn(&(usize, usize)) -> bool) {
+    ids.retain(|key, id| {
+        let kept = keep(key);
+        if !kept {
+            rs.renderer.write().free_texture(id);
+        }
+        kept
+    });
+}
+
 /// Open a shared D3D11 texture (NT handle) as a wgpu texture on D3D12: the
 /// whole of it, or one plane (`plane`: 0 luma, 1 chroma) of an NV12 one,
 /// with that plane's `format` and `width`×`height`.
