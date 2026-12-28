@@ -561,7 +561,7 @@ impl App {
             }
             if f.shows(ENCODER_WORDS) {
                 let (_, c) = l.row(Row::new("Encoder").tip("Encoder", "Hardware encoding barely affects your game's frame rate. Software is slower and uses the CPU.").locked(lock.clone()), |ui| {
-                    let r = ui_kit::select(ui, self.settings.encoder.label(), FIELD_W);
+                    let r = settings_select(ui, self.settings.encoder.label(), FIELD_W);
                     ui_kit::menu_popup(&r, false, 260.0, |ui| {
                         for e in [Encoder::Auto, Encoder::Hardware, Encoder::Software] {
                             if Item::new(e.label()).check(self.settings.encoder == e).show(ui).clicked() {
@@ -602,7 +602,7 @@ impl App {
                 let apps = matches!(self.settings.capture, settings::CaptureTarget::Apps { .. });
                 let (note, warn) = screen_capture_note(self.settings.screen_capture, apps, capture::screen_capture_in_use(), capture::screen_capture_auto_duplicates());
                 let (_, c) = l.row(Row::new("Screen capture").tip("Screen capture", SCREEN_CAPTURE_TIP).note(note).warn(warn).locked(lock.clone()), |ui| {
-                    let r = ui_kit::select(ui, self.settings.screen_capture.label(), FIELD_W);
+                    let r = settings_select(ui, self.settings.screen_capture.label(), FIELD_W);
                     ui_kit::menu_popup(&r, false, 260.0, |ui| {
                         for m in settings::ScreenCapture::ALL {
                             if Item::new(m.label()).check(self.settings.screen_capture == m).show(ui).clicked() {
@@ -868,7 +868,7 @@ impl App {
                 let cfg = &mut self.settings.save_sound;
                 l.row(Row::new("Sound").kid(), |ui| {
                     let name = crate::sound::BUILTIN.iter().find(|(id, _)| *id == cfg.sound).map(|(_, n)| n.to_string()).or_else(|| cfg.custom.iter().find(|c| crate::sound::id_of(c) == cfg.sound).map(|c| c.name.clone())).unwrap_or_else(|| cfg.sound.clone());
-                    let r = ui_kit::select(ui, &name, FIELD_W);
+                    let r = settings_select(ui, &name, FIELD_W);
                     let mut remove = None;
                     ui_kit::menu_popup(&r, false, 240.0, |ui| {
                         for (id, n) in crate::sound::BUILTIN {
@@ -1014,8 +1014,12 @@ impl App {
     fn clip_length_field(&mut self, ui: &mut egui::Ui, action: ShortcutAction) {
         let secs = self.settings.shortcuts.clip_secs(action);
         let kept = self.settings.replay_seconds;
-        let length = if kept < 3600 { format!("{}:{:02}", kept / 60, kept % 60) } else { format!("{}:{:02}:{:02}", kept / 3600, kept / 60 % 60, kept % 60) };
-        let mut choices = vec![Choice::new(format!("Clip length ({length})"))];
+        let all = if kept < 3600 {
+            format!("Clip length ({}:{:02})", kept / 60, kept % 60)
+        } else {
+            format!("Clip length ({}:{:02}:{:02})", kept / 3600, kept / 60 % 60, kept % 60)
+        };
+        let mut choices = vec![Choice::new(all)];
         choices.extend(CLIP_LENGTHS.iter().map(|&s| Choice::new(length_words(s)).note(if s > kept { "longer than kept" } else { "" })));
         let now = match secs {
             None => Some(0),
@@ -1108,7 +1112,7 @@ impl App {
                     let name = mics.iter().find(|m| heard.as_ref() == Some(&m.0)).map(|m| m.1.clone()).unwrap_or_default();
                     let tip = "The microphone the command is heard through: the one you speak into. One that also hears what the computer plays (an audio interface's playback, or speakers without headphones) hears clips and games say it too.";
                     l.row(Row::new("Listen to").kid().tip("Listen to", tip), |ui| {
-                        let r = ui_kit::select(ui, &name, FIELD_W);
+                        let r = settings_select(ui, &name, FIELD_W);
                         ui_kit::menu_popup(&r, false, 260.0, |ui| {
                             for (id, name, device) in &mics {
                                 if Item::new(name.clone()).value(device.clone()).check(heard.as_ref() == Some(id)).show(ui).clicked() {
@@ -1356,7 +1360,7 @@ impl App {
     fn shape_field(&mut self, ui: &mut egui::Ui, screen: Option<(u32, u32)>) {
         // A custom size is its own shape: shown, not picked.
         if let Some((w, h)) = self.settings.resolution.exact() {
-            ui.add_enabled_ui(false, |ui| ui_kit::select(ui, &ratio_label(w, h), FIELD_W)).inner.on_disabled_hover_text("Your custom size sets it. Pick a resolution in p to choose one.");
+            ui.add_enabled_ui(false, |ui| settings_select(ui, &ratio_label(w, h), FIELD_W)).inner.on_disabled_hover_text("Your custom size sets it. Pick a resolution in p to choose one.");
             return;
         }
         // Custom starts from the screen's own shape: nothing changes till it's typed.
@@ -1377,7 +1381,7 @@ impl App {
         let aspect = capture::VideoSize { shape: self.settings.aspect_shape(), ..Default::default() };
         let native = capture::frame_size(&self.video_source(), aspect);
         let shown = if exact.is_some() { "Custom".to_owned() } else { r.label() };
-        let menu = ui_kit::select(ui, &shown, if exact.is_some() { 110.0 } else { FIELD_W });
+        let menu = settings_select(ui, &shown, if exact.is_some() { 110.0 } else { FIELD_W });
         let mut picked = None;
         ui_kit::menu_popup(&menu, false, 260.0, |ui| {
             for p in OutputResolution::PRESETS {
@@ -1904,6 +1908,13 @@ fn osu_parts_editor(ui: &mut egui::Ui, t: &mut crate::settings::GameTitles) {
         }
         None => d.remove::<(OsuPart, f32)>(drag_id),
     });
+}
+
+/// A long sound or device name fits the same column as the other fields.
+fn settings_select(ui: &mut egui::Ui, value: &str, width: f32) -> egui::Response {
+    ui.allocate_ui_with_layout(vec2(width, ui_kit::CONTROL_H), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+        ui_kit::select(ui, value, width)
+    }).inner
 }
 
 /// Resolution's tip.

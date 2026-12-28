@@ -241,6 +241,7 @@ impl App {
         let g = ui.painter().layout_job(job);
         ui.painter().galley(Pos2::new(rect.left() + 30.0, rect.center().y - g.size().y / 2.0), g, p.text);
         ui_kit::chevron(ui.painter(), Pos2::new(rect.right() - 14.0, rect.center().y), 3.5, 0.0, p.text2);
+        ui_kit::focus_ring(ui, &resp, ui_kit::RADIUS);
         let resp = resp.on_hover_text("The preset in use: a setup of its own, with its scenes, sources and sound").on_hover_cursor(egui::CursorIcon::PointingHand);
         ui_kit::menu_popup(&resp, true, width.max(230.0), |ui| self.preset_menu(ui));
     }
