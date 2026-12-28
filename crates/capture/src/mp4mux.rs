@@ -33,7 +33,7 @@ pub(crate) type Data = Arc<[u8]>;
 const MOVIE_TS: u32 = 1000;
 /// Audio is always 48 kHz; one AAC packet is 1024 frames.
 const AUDIO_RATE: u32 = 48_000;
-pub(crate) const AAC_FRAMES: u32 = 1024;
+const AAC_FRAMES: u32 = 1024;
 /// A fragment is written once this much video is pending.
 const FRAGMENT_SECS: u32 = 1;
 

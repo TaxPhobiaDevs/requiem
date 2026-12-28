@@ -715,14 +715,15 @@ impl Asked {
         if self.0.is_empty() {
             return Vec::new();
         }
+        let latest_video = ring.newest_video();
         let (latest_audio, tracks_found) = ring.latest_audio(audio_tracks);
-        let packet_secs = f64::from(crate::mp4mux::AAC_FRAMES) / f64::from(RATE);
         // Include a packet starting exactly at the cut, as snapshot_to does.
         // A later packet beyond that boundary can't change the output.
         let covered = |end: f64| {
-            audio_tracks == 0 || latest_audio.is_some_and(|start| {
-                start >= end || (tracks_found == audio_tracks && start + packet_secs > end + 1e-6)
-            })
+            latest_video.is_some_and(|video| video >= end)
+                && (audio_tracks == 0 || latest_audio.is_some_and(|start| {
+                    start >= end || (tracks_found == audio_tracks && start + PACKET_SECS > end + 1e-6)
+                }))
         };
         let (ready, waiting) = std::mem::take(&mut self.0).into_iter().partition(|a| covered(a.end) || now >= a.until);
         self.0 = waiting;
@@ -981,7 +982,7 @@ mod tests {
         let ready = asked.ready(&ring, 1, now);
         assert_eq!(ends(&ready[0].1), (0.01, [0.0, f64::MIN]));
 
-        let boundary = f64::from(crate::mp4mux::AAC_FRAMES) / f64::from(RATE);
+        let boundary = PACKET_SECS;
         ring.push(video(boundary, false));
         let mut asked = Asked(vec![ask(boundary)]);
         assert!(asked.ready(&ring, 1, now).is_empty());
