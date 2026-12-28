@@ -219,7 +219,7 @@ jobs:
 
       # Tags the commit the builds used and publishes Releases/*. Checks the
       # version is still the one built (verifyReleaseCmd); semantic-release
-      # also refuses if the branch moved on meanwhile — run the workflow again then.
+      # also refuses if the branch moved on meanwhile: run the workflow again then.
       - run: git checkout -B "$GITHUB_REF_NAME" && npx semantic-release
         if: inputs.tag == ''
         env:
