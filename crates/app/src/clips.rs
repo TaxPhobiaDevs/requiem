@@ -233,6 +233,7 @@ pub struct LibraryWatch {
     path: PathBuf,
     root_time: Option<SystemTime>,
     notification: Option<DirNotification>,
+    last_check: Option<std::time::Instant>,
 }
 
 #[cfg(windows)]
@@ -242,16 +243,23 @@ impl LibraryWatch {
         if self.path != lib || self.root_time != root_time {
             self.path = lib.to_owned();
             self.root_time = root_time;
-            self.notification = DirNotification::open(lib);
+            self.notification = root_time.and_then(|_| DirNotification::open(lib));
+            self.last_check = Some(std::time::Instant::now());
             return true;
         }
-        match self.notification.as_ref().and_then(DirNotification::changed) {
+        let changed = match self.notification.as_ref().and_then(DirNotification::changed) {
             Some(changed) => changed,
             None => {
                 self.notification = None;
                 true
             }
+        };
+        let now = std::time::Instant::now();
+        let due = self.last_check.is_none_or(|last| now.duration_since(last) >= std::time::Duration::from_secs(30));
+        if changed || due {
+            self.last_check = Some(now);
         }
+        changed || due
     }
 }
 
@@ -266,9 +274,46 @@ impl DirNotification {
             FILE_NOTIFY_CHANGE_ATTRIBUTES, FILE_NOTIFY_CHANGE_DIR_NAME, FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE, FindFirstChangeNotificationW,
         };
         let path: Vec<u16> = std::path::absolute(lib).ok()?.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+        let path = windows::core::PCWSTR(path.as_ptr());
+        Self::fixed_volume(path)?;
         let flags = FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_ATTRIBUTES;
         // The UTF-16 buffer is NUL-terminated and lives through the call.
-        unsafe { FindFirstChangeNotificationW(windows::core::PCWSTR(path.as_ptr()), true, flags) }.ok().map(Self)
+        unsafe { FindFirstChangeNotificationW(path, true, flags) }.ok().map(Self)
+    }
+
+    fn fixed_volume(path: windows::core::PCWSTR) -> Option<()> {
+        use std::os::windows::ffi::OsStringExt;
+        use std::os::windows::io::AsRawHandle;
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows::Win32::Foundation::HANDLE;
+        use windows::Win32::Storage::FileSystem::{GetDriveTypeW, GetVolumeNameForVolumeMountPointW, GetVolumePathNameW};
+        use windows::Win32::System::IO::DeviceIoControl;
+        use windows::Win32::System::Ioctl::{IOCTL_STORAGE_GET_HOTPLUG_INFO, STORAGE_HOTPLUG_INFO};
+        use windows::Win32::System::WindowsProgramming::DRIVE_FIXED;
+        use windows::core::PCWSTR;
+
+        let mut root = [0; 260];
+        let mut volume = [0; 50];
+        // The volume API resolves mounted folders as well as drive roots.
+        unsafe {
+            GetVolumePathNameW(path, &mut root).ok()?;
+            let root = PCWSTR(root.as_ptr());
+            if GetDriveTypeW(root) != DRIVE_FIXED {
+                return None;
+            }
+            GetVolumeNameForVolumeMountPointW(root, &mut volume).ok()?;
+        }
+        // Some external SSDs report fixed media even though the device can be removed.
+        let len = volume.iter().position(|&c| c == 0)?;
+        let name = std::ffi::OsString::from_wide(volume.get(..len)?.strip_suffix(&[u16::from(b'\\')])?);
+        let handle = std::fs::OpenOptions::new().access_mode(0).open(name).ok()?;
+        let mut info = STORAGE_HOTPLUG_INFO::default();
+        let mut written = 0;
+        let size = size_of::<STORAGE_HOTPLUG_INFO>() as u32;
+        unsafe {
+            DeviceIoControl(HANDLE(handle.as_raw_handle()), IOCTL_STORAGE_GET_HOTPLUG_INFO, None, 0, Some((&mut info as *mut STORAGE_HOTPLUG_INFO).cast()), size, Some(&mut written), None).ok()?;
+        }
+        (written == size && !info.MediaRemovable && !info.MediaHotplug && !info.DeviceHotplug).then_some(())
     }
 
     fn changed(&self) -> Option<bool> {
