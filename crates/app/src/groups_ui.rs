@@ -106,7 +106,7 @@ impl App {
         if eye.hovered() {
             painter.rect_filled(eye_rect, 5, pal.control_h);
         }
-        painter.text(eye_rect.center(), Align2::CENTER_CENTER, if on { icon::EYE } else { icon::EYE_SLASH }, FontId::proportional(15.0), if on { pal.text2 } else { pal.text3 });
+        painter.text(eye_rect.center(), Align2::CENTER_CENTER, if on { icon::EYE } else { icon::EYE_SLASH }, FontId::proportional(15.0), if on { pal.text2 } else { theme::fade(pal.text2, 0.55) });
         if eye.on_hover_text(if on { "Hide its sources  (H)" } else { "Show its sources  (H)" }).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
             let was = self.arrangement();
             self.set_group_enabled(id, !on);
@@ -119,7 +119,7 @@ impl App {
             if lock.hovered() {
                 painter.rect_filled(lock_rect, 5, pal.control_h);
             }
-            painter.text(lock_rect.center(), Align2::CENTER_CENTER, if locked { icon::LOCK_SIMPLE } else { icon::LOCK_SIMPLE_OPEN }, FontId::proportional(14.0), if locked { pal.text2 } else { pal.text3 });
+            painter.text(lock_rect.center(), Align2::CENTER_CENTER, if locked { icon::LOCK_SIMPLE } else { icon::LOCK_SIMPLE_OPEN }, FontId::proportional(14.0), if locked { pal.text2 } else { theme::fade(pal.text2, 0.55) });
             let ctrl = crate::shortcuts::cmd_name();
             let tip = if locked { format!("Unlock its sources  ({ctrl}+Shift+L)") } else { format!("Lock its sources: they can't be moved on the preview  ({ctrl}+Shift+L)") };
             if lock.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {

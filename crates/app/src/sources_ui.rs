@@ -100,7 +100,7 @@ impl Sections {
     /// what's under the preview is: as dragged, or, `fitted`, what's in it
     /// with all of it showing (then only up to a share of the page). None is
     /// ever too small to use, however small the window.
-    fn of(page: egui::Rect, kept: &crate::settings::SourcesLayout, under: f32, fitted: bool) -> Self {
+    fn of(page: egui::Rect, kept: &crate::settings::SourcesLayout, under: f32, fitted: bool, aspect: f32) -> Self {
         use egui::{Rect, pos2};
         let wide = page.width() - 2.0 * PAD >= crate::library_view::PANEL_FROM;
         // The scenes never push the sound under the layers.
@@ -116,7 +116,12 @@ impl Sections {
             (true, true) => under.min(h * UNDER_SHARE),
             (true, false) => under.min(h * 0.55),
         };
-        let line = page.bottom() - Self::under_within(h, under).round();
+        let mut line = page.bottom() - Self::under_within(h, under).round();
+        if fitted && !beside {
+            let picture_h = (w - 2.0 * OUTSIDE) / aspect;
+            let stage_h = (picture_h + 2.0 * OUTSIDE).max(PREVIEW_LEAST);
+            line = line.min(head.bottom() + stage_h);
+        }
         let preview = Rect::from_min_max(head.left_bottom(), pos2(page.right(), line));
         let docks = Rect::from_min_max(pos2(left, line), page.max);
         if !beside {
@@ -256,7 +261,7 @@ const GEAR_ROOM: f32 = 36.0;
 const SOUND_GAP: f32 = 6.0;
 const SOUND_BUTTON_W: f32 = 26.0;
 const DB_W: f32 = 66.0;
-const SOUND_TAIL: f32 = DB_W + 2.0 * SOUND_BUTTON_W + 3.0 * SOUND_GAP;
+const SOUND_TAIL: f32 = DB_W + SOUND_BUTTON_W + 2.0 * SOUND_GAP;
 
 /// A row's settings button, in `rect` (drawn while `shown`): whether it was
 /// clicked. Hidden, it takes no clicks (the row has them).
@@ -403,7 +408,8 @@ impl App {
         let inner = ui.max_rect();
         let top = 4.0;
         let page = egui::Rect::from_min_max(inner.min - egui::vec2(PAD, top), inner.max + egui::vec2(PAD, 0.0));
-        let places = self.sections(ui.ctx(), page);
+        let preview_aspect = self.preview_size().map_or(aspect, |(w, h)| w as f32 / h.max(1) as f32);
+        let places = self.sections(ui.ctx(), page, preview_aspect);
         // A click anywhere nothing else takes it (the heading, the panel,
         // round the preview and the lists; under them all, so only there)
         // lets go of what's selected. Not one that only closes a menu.
@@ -429,14 +435,14 @@ impl App {
 
     /// Where `page`'s sections are this frame, the lines between them
     /// dragged and double-clicked as they are now.
-    fn sections(&mut self, ctx: &egui::Context, page: egui::Rect) -> Sections {
+    fn sections(&mut self, ctx: &egui::Context, page: egui::Rect, aspect: f32) -> Sections {
         use crate::ui_kit::{Split, split_moved};
         let layers = self.layers_height();
         let sound = self.sound_height();
         let kept = &mut self.settings.sources_layout;
         // As the last frame's lines have them, to keep what's dragged within
         // what the window has room for now.
-        let was = Sections::of(page, kept, kept.under.unwrap_or(layers.max(sound)), kept.under.is_none());
+        let was = Sections::of(page, kept, kept.under.unwrap_or(layers.max(sound)), kept.under.is_none(), aspect);
         let fit = if was.sound.is_some() { layers.max(sound) } else { layers + sound };
         match split_moved(ctx, scenes_line()) {
             Split::To(x) => kept.scenes = Some((x - page.left()).round().clamp(*SCENES_W.start(), *SCENES_W.end())),
@@ -463,7 +469,7 @@ impl App {
         // not at once; dragged, it's where the pointer is.
         let secs = if dragged { 0.0 } else { crate::theme::NORMAL };
         let under = crate::theme::value(ctx, egui::Id::new("scene_docks_h"), kept.under.unwrap_or(fit), secs);
-        Sections::of(page, kept, under, kept.under.is_none())
+        Sections::of(page, kept, under, kept.under.is_none(), aspect)
     }
 
     /// Nothing selected: no source or group, none picked, not cropping.
@@ -1176,7 +1182,8 @@ impl App {
         let view = &self.sources_view;
         let readout = format!("{} dB", view.master.readout().replace('-', "−"));
         let track_end = rect.right() - SOUND_TAIL;
-        ui.painter().text(pos2(track_end + DB_W, cy), Align2::RIGHT_CENTER, readout, theme::font(theme::T_SMALL, W::Medium), view.master.readout_color(ui.visuals()));
+        let value_right = rect.right() - SOUND_BUTTON_W - 2.0 * SOUND_GAP;
+        ui.painter().text(pos2(value_right, cy), Align2::RIGHT_CENTER, readout, theme::font(theme::T_SMALL, W::Medium), view.master.readout_color(ui.visuals()));
         // The stereo meter uses 7 px for the clip lights and 6 px before them.
         let meter_rect = egui::Rect::from_min_max(pos2(rect.left() + 36.0 + name_width(rect.width()), cy - 6.0), pos2(track_end + 13.0, cy + 6.0));
         if meter_rect.width() > 20.0 {
@@ -1343,14 +1350,18 @@ impl App {
         let cy = rect.center().y;
         let glyph = sound_icon(s);
         let lead = egui::Rect::from_center_size(pos2(rect.left() + 18.0, cy), vec2(17.0, 17.0));
-        let own = match &s.kind {
-            SourceKind::App { bundle_id, .. } => crate::app_icons::paint(ui, &mut self.app_icons, &bundle_id.clone(), lead),
-            _ => false,
-        };
-        let s = &self.settings.audio_sources[i];
-        if !own {
-            ui.painter().text(lead.center(), Align2::CENTER_CENTER, glyph, FontId::proportional(16.0), dim(pal.text2));
+        let gear_id = resp.id.with("gear");
+        let show_gear = ui.rect_contains_pointer(rect) || resp.has_focus() || ui.memory(|m| m.has_focus(gear_id));
+        if !show_gear {
+            let own = match &s.kind {
+                SourceKind::App { bundle_id, .. } => crate::app_icons::paint(ui, &mut self.app_icons, &bundle_id.clone(), lead),
+                _ => false,
+            };
+            if !own {
+                ui.painter().text(lead.center(), Align2::CENTER_CENTER, glyph, FontId::proportional(16.0), dim(pal.text2));
+            }
         }
+        let s = &self.settings.audio_sources[i];
         let name_w = name_width(rect.width());
         // Being renamed (Rename in its menu): a box for its name, over its
         // controls too, till Enter or a click away. Not while its settings
@@ -1388,13 +1399,11 @@ impl App {
             ui.painter().text(r.center(), Align2::CENTER_CENTER, egui_phosphor::regular::WARNING, FontId::proportional(14.0), color(pal));
             ui.interact(r, resp.id.with("problem"), Sense::hover()).on_hover_text(text);
         }
-        // The fader, its value and mute, in what's left of the row (but its
-        // settings button's room).
+        // The fader, its value and mute, in what's left of the row.
         let track_start = rect.left() + 36.0 + name_w;
         let track_end = rect.right() - SOUND_TAIL;
         let mute_left = rect.right() - SOUND_BUTTON_W;
-        let gear_right = mute_left - SOUND_GAP;
-        let controls = egui::Rect::from_min_max(pos2(track_start, rect.top()), pos2(gear_right - SOUND_BUTTON_W - SOUND_GAP, rect.bottom()));
+        let controls = egui::Rect::from_min_max(pos2(track_start, rect.top()), pos2(mute_left - SOUND_GAP, rect.bottom()));
         if on {
             let mut cui = ui.new_child(egui::UiBuilder::new().max_rect(controls).layout(egui::Layout::left_to_right(egui::Align::Center)));
             cui.spacing_mut().item_spacing.x = SOUND_GAP;
@@ -1414,10 +1423,10 @@ impl App {
         channel.set_volume(from_db(s.volume_db), s.muted);
         channel.set_denoise(s.noise_reduction.into());
         channel.set_mono(s.mono);
-        // Its settings: its button (while the pointer's on the row), or
+        // Its settings: in the source icon's place on hover, or
         // twice on the row.
-        let gear_rect = egui::Rect::from_center_size(pos2(gear_right - SOUND_BUTTON_W / 2.0, cy), vec2(SOUND_BUTTON_W, 26.0));
-        if settings_button(ui, resp.id.with("gear"), gear_rect, ui.rect_contains_pointer(rect) || resp.has_focus(), "Its settings  (double-click it)") || crate::ui_kit::double_clicked(&resp) {
+        let gear_rect = egui::Rect::from_center_size(lead.center(), vec2(SOUND_BUTTON_W, 26.0));
+        if settings_button(ui, gear_id, gear_rect, show_gear, "Its settings  (double-click it)") || crate::ui_kit::double_clicked(&resp) {
             action = Some(CardAction::Settings);
         }
         crate::ui_kit::context_menu(&resp, 220.0, |ui| {
@@ -3306,7 +3315,7 @@ mod tests {
                 for under in left {
                     for layers in left {
                         let (page, kept) = (window(w, h), SourcesLayout { scenes, under, layers });
-                        let s = Sections::of(page, &kept, under.unwrap_or(300.0), under.is_none());
+                        let s = Sections::of(page, &kept, under.unwrap_or(300.0), under.is_none(), 16.0 / 9.0);
                         let what = format!("{w}×{h}, {kept:?}: {s:?}");
                         let edge = s.scenes.map_or(page.left(), |r| r.right());
                         assert_eq!((s.head.left(), s.head.right()), (edge, page.right()), "{what}");
@@ -3331,17 +3340,17 @@ mod tests {
     #[test]
     fn sections_start_fitted() {
         let page = window(1100.0, 700.0);
-        let of = |under: f32| Sections::of(page, &SourcesLayout::default(), under, true);
+        let of = |under: f32| Sections::of(page, &SourcesLayout::default(), under, true, 16.0 / 9.0);
         assert_eq!(of(200.0).scenes.unwrap().width(), crate::library_view::PANEL_W);
         assert_eq!(of(200.0).layers.height(), 200.0);
         // 700 less the heading's 48.
         assert_eq!(of(900.0).layers.height(), (652.0 * UNDER_SHARE).round(), "a long list scrolls");
         // Dragged, it's as tall as asked for.
-        let dragged = Sections::of(page, &SourcesLayout { under: Some(400.0), ..Default::default() }, 400.0, false);
+        let dragged = Sections::of(page, &SourcesLayout { under: Some(400.0), ..Default::default() }, 400.0, false, 16.0 / 9.0);
         assert_eq!(dragged.layers.height(), 400.0);
-        let narrow = Sections::of(window(504.0, 840.0), &SourcesLayout::default(), 250.0, true);
+        let narrow = Sections::of(window(504.0, 840.0), &SourcesLayout::default(), 250.0, true, 16.0 / 9.0);
         assert!(narrow.sound.is_none());
-        assert_eq!(narrow.layers.height(), 250.0);
+        assert_eq!(narrow.preview.height(), 297.5);
     }
 
     /// The line between two sections goes where it's dragged to, kept as

@@ -284,11 +284,10 @@ pub fn stereo_vertical(ui: &mut egui::Ui, rect: Rect, id: egui::Id, state: &Mete
     }
     // Leave room for the floor label even when the scale is short.
     let font = crate::theme::font(10.0, crate::theme::W::Regular);
-    let mut last_y = f32::INFINITY;
-    for db in TICKS.iter().rev() {
-        let y = y_of(*db).round();
-        if *db == FLOOR_DB || (last_y - y >= 12.0 && y <= bars.bottom() - 12.0) {
-            let label = if *db == 0.0 { "0".to_owned() } else { format!("{db:.0}").replace('-', "−") };
+    let mut last_y = f32::NEG_INFINITY;
+    for (db, label) in [(0.0, "0"), (-3.0, "−3"), (-6.0, "−6"), (-12.0, "−12"), (-18.0, "−18"), (-24.0, "−24"), (-36.0, "−36"), (-48.0, "−48"), (FLOOR_DB, "−60")] {
+        let y = y_of(db).round();
+        if db == FLOOR_DB || (y - last_y >= 12.0 && y <= bars.bottom().round() - 12.0) {
             p.text(pos2(bars.left() - 5.0, y), Align2::RIGHT_CENTER, label, font.clone(), pal.text3);
             last_y = y;
         }

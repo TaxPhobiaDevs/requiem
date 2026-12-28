@@ -151,7 +151,7 @@ pub const LIGHT: Pal = Pal {
     stage: rgb(0x0A0A0B),
     pop: rgb(0xFFFFFF),
     dim: rgba(0xF1F2F4, 0.7),
-    meter_bg: rgba(0x101218, 0.07),
+    meter_bg: rgba(0x101218, 0.11),
     meter_g: rgb(0x12A467),
     meter_y: rgb(0xE0A82E),
     meter_r: rgb(0xE0362F),

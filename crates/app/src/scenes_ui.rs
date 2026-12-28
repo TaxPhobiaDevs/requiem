@@ -74,7 +74,7 @@ impl App {
         ui.painter().rect_filled(card, ui_kit::CARD_RADIUS, p.raise);
         ui_kit::group_edge(ui.painter(), card);
         let list = card.shrink(6.0);
-        let picker = Rect::from_min_size(list.min + vec2(4.0, 0.0), vec2(list.width() - 8.0, ui_kit::CONTROL_H));
+        let picker = Rect::from_min_size(list.min, vec2(list.width(), ui_kit::CONTROL_H));
         let mut pui = ui.new_child(egui::UiBuilder::new().max_rect(picker).layout(egui::Layout::left_to_right(egui::Align::Center)));
         self.preset_picker(&mut pui, picker.width());
         let list = Rect::from_min_max(Pos2::new(list.left(), picker.bottom() + 8.0), list.max);
@@ -243,7 +243,7 @@ impl App {
         ui_kit::chevron(ui.painter(), Pos2::new(rect.right() - 14.0, rect.center().y), 3.5, 0.0, p.text2);
         ui_kit::focus_ring(ui, &resp, ui_kit::RADIUS);
         let resp = resp.on_hover_text("The preset in use: a setup of its own, with its scenes, sources and sound").on_hover_cursor(egui::CursorIcon::PointingHand);
-        ui_kit::menu_popup(&resp, true, width.max(230.0), |ui| self.preset_menu(ui));
+        ui_kit::menu_popup(&resp, true, width - 12.0, |ui| self.preset_menu(ui));
     }
 
     /// The presets (a click uses one), then new, duplicate, rename, delete.
@@ -257,19 +257,19 @@ impl App {
                 Some(why) if id != using => item.enabled(false).tip(why.clone()),
                 _ => item,
             };
-            if item.show(ui).clicked() {
+            if item.show_fitted(ui).clicked() {
                 self.pick_preset(id);
             }
         }
         ui_kit::menu_sep(ui);
         let current = self.settings.preset().map(|x| x.name.clone()).unwrap_or_default();
-        if Item::new("New preset…").icon(icon::PLUS).show(ui).clicked() {
+        if Item::new("New preset…").icon(icon::PLUS).show_fitted(ui).clicked() {
             self.sources_view.dialog = Some(Dialog::NewPreset { name: String::new(), copy: true });
         }
-        if Item::new(format!("Duplicate “{current}”")).icon(icon::COPY).show(ui).clicked() {
+        if Item::new(format!("Duplicate “{current}”")).icon(icon::COPY).show_fitted(ui).clicked() {
             self.settings.add_preset(&format!("{current} copy"), true);
         }
-        if Item::new("Rename…").icon(icon::PENCIL_SIMPLE).show(ui).clicked() {
+        if Item::new("Rename…").icon(icon::PENCIL_SIMPLE).show_fitted(ui).clicked() {
             self.sources_view.dialog = Some(Dialog::RenamePreset { id: using, name: current });
         }
         let idle = self.rec_state.idle();
@@ -281,7 +281,7 @@ impl App {
         } else {
             delete
         };
-        if delete.show(ui).clicked() {
+        if delete.show_fitted(ui).clicked() {
             self.sources_view.dialog = Some(Dialog::DeletePreset(using));
         }
     }

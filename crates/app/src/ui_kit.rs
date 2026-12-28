@@ -991,44 +991,69 @@ pub fn key_hint(painter: &egui::Painter, left: Pos2, keys: &[String], size: f32,
 
 /// Keys as keycaps, one per key (Settings' shortcuts): [⌥] [F10].
 pub fn keycaps(ui: &mut egui::Ui, keys: &[String], listening: bool) -> Response {
-    let p = theme::pal(ui);
-    let font = theme::font(theme::T_SMALL, W::Semibold);
-    // No keys: "Off", as words, not on a key (it isn't one).
-    let off = !listening && keys.is_empty();
-    let plain = listening || off;
-    let caps: Vec<String> = if listening {
-        vec!["Press keys…".into()]
-    } else if off {
-        vec!["Off".into()]
-    } else {
-        keys.iter().map(|k| key_text(std::slice::from_ref(k))).collect()
-    };
-    let galleys: Vec<_> = caps.iter().map(|k| ui.painter().layout_no_wrap(k.clone(), font.clone(), p.text)).collect();
-    let cap_w = |g: &std::sync::Arc<egui::Galley>| (g.size().x + 10.0).max(22.0);
-    let inner: f32 = galleys.iter().map(cap_w).sum::<f32>() + 4.0 * galleys.len().saturating_sub(1) as f32;
-    let target = inner + 12.0;
-    let id = ui.next_auto_id();
-    let w = theme::value(ui.ctx(), id.with("w"), target, theme::NORMAL);
-    let (rect, resp) = ui.allocate_exact_size(vec2(w, 28.0), Sense::click());
-    let hv = theme::toggle(ui.ctx(), resp.id.with("hv"), resp.hovered(), theme::FAST);
-    let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, RADIUS, theme::mix(p.control, p.control_h, hv));
-    if listening {
-        painter.rect_stroke(rect, RADIUS, Stroke::new(1.5, p.text), StrokeKind::Inside);
+    let caps = Keycaps::new(ui, keys, listening);
+    caps.show(ui, true)
+}
+
+pub(crate) struct Keycaps {
+    galleys: Vec<std::sync::Arc<egui::Galley>>,
+    listening: bool,
+    plain: bool,
+}
+
+impl Keycaps {
+    pub(crate) fn new(ui: &egui::Ui, keys: &[String], listening: bool) -> Self {
+        let p = theme::pal(ui);
+        let font = theme::font(theme::T_SMALL, W::Semibold);
+        // No keys: "Off", as words, not on a key (it isn't one).
+        let off = !listening && keys.is_empty();
+        let layout = |label| ui.painter().layout_no_wrap(label, font.clone(), p.text);
+        let galleys = if listening {
+            vec![layout("Press keys…".into())]
+        } else if off {
+            vec![layout("Off".into())]
+        } else {
+            keys.iter().map(|k| layout(key_text(std::slice::from_ref(k)))).collect()
+        };
+        Self { galleys, listening, plain: listening || off }
     }
-    focus_ring(ui, &resp, RADIUS);
-    let mut x = rect.left() + 6.0;
-    for g in galleys {
-        let cw = cap_w(&g);
-        let cap = Rect::from_min_size(Pos2::new(x, rect.center().y - 10.0), vec2(cw, 20.0));
-        if !plain {
-            painter.rect_filled(cap.translate(vec2(0.0, 1.0)), 4, p.line2);
-            painter.rect_filled(cap, 4, if p.dark { p.raise } else { Color32::WHITE });
+
+    fn cap_width(g: &egui::Galley) -> f32 {
+        (g.size().x + 10.0).max(22.0)
+    }
+
+    pub(crate) fn width(&self) -> f32 {
+        self.galleys.iter().map(|g| Self::cap_width(g)).sum::<f32>() + 4.0 * self.galleys.len().saturating_sub(1) as f32 + 12.0
+    }
+
+    pub(crate) fn show(self, ui: &mut egui::Ui, interactive: bool) -> Response {
+        let p = theme::pal(ui);
+        let target = self.width();
+        let id = ui.next_auto_id();
+        let w = if interactive { theme::value(ui.ctx(), id.with("w"), target, theme::NORMAL) } else { target };
+        let (rect, resp) = ui.allocate_exact_size(vec2(w, 28.0), if interactive { Sense::click() } else { Sense::hover() });
+        let hv = if interactive { theme::toggle(ui.ctx(), resp.id.with("hv"), resp.hovered(), theme::FAST) } else { 0.0 };
+        let painter = ui.painter_at(rect);
+        painter.rect_filled(rect, RADIUS, theme::mix(p.control, p.control_h, hv));
+        if self.listening {
+            painter.rect_stroke(rect, RADIUS, Stroke::new(1.5, p.text), StrokeKind::Inside);
         }
-        painter.galley(cap.center() - g.size() / 2.0, g, if plain { p.text2 } else { p.text });
-        x += cw + 4.0;
+        if interactive {
+            focus_ring(ui, &resp, RADIUS);
+        }
+        let mut x = rect.left() + 6.0;
+        for g in self.galleys {
+            let cw = Self::cap_width(&g);
+            let cap = Rect::from_min_size(Pos2::new(x, rect.center().y - 10.0), vec2(cw, 20.0));
+            if !self.plain {
+                painter.rect_filled(cap.translate(vec2(0.0, 1.0)), 4, p.line2);
+                painter.rect_filled(cap, 4, if p.dark { p.raise } else { Color32::WHITE });
+            }
+            painter.galley(cap.center() - g.size() / 2.0, g, if self.plain { p.text2 } else { p.text });
+            x += cw + 4.0;
+        }
+        if interactive { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp }
     }
-    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 /// A thin bar `width` wide: how far something's got, or (`None`) that it's
@@ -1374,6 +1399,11 @@ impl<'a> Item<'a> {
         self.paint(ui, w, false)
     }
 
+    pub(crate) fn show_fitted(self, ui: &mut egui::Ui) -> Response {
+        let w = menu_min_width(ui);
+        self.paint(ui, w, false)
+    }
+
     fn paint(self, ui: &mut egui::Ui, w: f32, sub: bool) -> Response {
         let p = theme::pal(ui);
         let (rect, resp) = ui.allocate_exact_size(vec2(w, 30.0), if self.enabled { Sense::click() } else { Sense::hover() });
@@ -1434,10 +1464,13 @@ impl<'a> Item<'a> {
             right_x -= 12.0;
         }
         let g = painter.layout_job(single_line_job(&self.label, theme::font(theme::T_BODY, W::Regular), color, (right_x - x).max(10.0)));
+        let elided = g.elided;
         painter.galley(Pos2::new(x, rect.center().y - g.size().y / 2.0), g, color);
         let mut resp = resp;
         if let Some(t) = &self.tip {
             resp = resp.on_hover_text(t);
+        } else if elided {
+            resp = resp.on_hover_text(&self.label);
         }
         if !sub && resp.clicked() {
             ui.close();
@@ -2392,7 +2425,7 @@ fn dialog_scroll_style() -> egui::style::ScrollStyle {
 pub fn popover_body<R>(ui: &mut egui::Ui, id: &str, width: f32, room: f32, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     ui.set_width(width);
     let fill = theme::pal(ui).pop;
-    in_the_room(ui, egui::Id::new(("popover", id)), room.max(DIALOG_MIN_ROOM), false, fill, add)
+    in_the_room(ui, egui::Id::new(("popover", id)), room.max(1.0), false, fill, add)
 }
 
 /// What's in a dialog (or a popover), as tall as it is up to `room`: past
