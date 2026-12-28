@@ -92,7 +92,7 @@ impl Meter {
         Levels { peak, rms: e.last_rms }
     }
 
-    fn record(&self, block: &[[f32; 2]]) {
+    fn record(&self, block: &[[f32; 2]]) -> bool {
         let mut peak = [0f32; 2];
         let mut sum = [0f64; 2];
         for f in block {
@@ -108,6 +108,7 @@ impl Meter {
         e.sum[0] += sum[0];
         e.sum[1] += sum[1];
         e.frames += block.len();
+        peak != [0.0; 2]
     }
 
     fn clear(&self) {
@@ -1179,6 +1180,7 @@ struct Mixing {
     mixed: Option<i64>,
     /// The meters' own position and limiter, ahead of the mix.
     metered: Option<i64>,
+    meter_had_sound: bool,
     meter_limiter: Limiter,
     /// When the meters last moved, and whether that's been said: they
     /// stood still now and then, until clipping was restarted; this says
@@ -1213,6 +1215,7 @@ impl Mixing {
             limiter: Limiter::new(),
             mixed: None,
             metered: None,
+            meter_had_sound: false,
             meter_limiter: Limiter::new(),
             moved: Instant::now(),
             said_stuck: false,
@@ -1263,12 +1266,14 @@ impl Mixing {
         let from = self.metered.get_or_insert(target.max(0));
         // Never meter what's already been written (and so is gone).
         *from = (*from).max(self.mixed.unwrap_or(0));
+        let mut has_sound = false;
+        let mut metered = false;
         while *from < target {
             let n = ((target - *from) as usize).min(RATE as usize / 50);
             let mut mix = vec![[0f32; 2]; n];
             for input in self.inputs.iter().filter(|i| !i.leaving).map(|i| &i.mix) {
                 let mut block = input.feed.peek(*from, n);
-                input.channel.input.record(&block);
+                has_sound |= input.channel.input.record(&block);
                 input.channel.send_tap(&block);
                 let g = input.channel.effective_gain();
                 for f in block.iter_mut() {
@@ -1284,9 +1289,13 @@ impl Mixing {
                 let reduction = self.meter_limiter.process(&mut mix);
                 self.live.reduction_db.fetch_max(reduction);
             }
-            self.live.master.record(&mix);
+            has_sound |= self.live.master.record(&mix);
+            metered = true;
             *from += n as i64;
             self.moved = Instant::now();
+        }
+        if metered && (has_sound | std::mem::replace(&mut self.meter_had_sound, has_sound)) {
+            crate::preview::wake_meters();
         }
         if !stopping && self.moved.elapsed() > Duration::from_secs(2) {
             if !self.said_stuck {

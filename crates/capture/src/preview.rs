@@ -49,7 +49,9 @@ pub struct PreviewFrame {
 /// newest one's frames are shown.
 static SHOWN: Mutex<Shown> = Mutex::new(Shown { frame: None, producers: Vec::new() });
 static SEQ: AtomicU64 = AtomicU64::new(0);
-static REQUESTED: Mutex<Option<Instant>> = Mutex::new(None);
+pub type Wake = Arc<dyn Fn() + Send + Sync>;
+static REQUESTED: Mutex<Request> = Mutex::new(Request { at: None, wake: None, last_wake: None });
+static WAKE_ENABLED: AtomicBool = AtomicBool::new(false);
 /// The newest frame has been taken by the UI: time for another.
 static TAKEN: AtomicBool = AtomicBool::new(true);
 /// The last generation handed out.
@@ -60,10 +62,52 @@ struct Shown {
     producers: Vec<u64>,
 }
 
+struct Request {
+    at: Option<Instant>,
+    wake: Option<Wake>,
+    last_wake: Option<Instant>,
+}
+
 /// Ask for preview frames. Call every UI frame while the preview is on screen;
 /// producers stop shortly after the calls stop.
 pub fn request() {
-    *REQUESTED.lock().unwrap() = Some(Instant::now());
+    let mut req = REQUESTED.lock().unwrap();
+    req.at = Some(Instant::now());
+    req.wake = None;
+    WAKE_ENABLED.store(false, Ordering::Relaxed);
+}
+
+/// Ask the producer to wake the view when there is a new image.
+pub fn request_with_wake(wake: &Wake) {
+    let mut req = REQUESTED.lock().unwrap();
+    req.at = Some(Instant::now());
+    req.wake = Some(wake.clone());
+    WAKE_ENABLED.store(true, Ordering::Relaxed);
+}
+
+fn wake_view(audio: bool) {
+    let wake = {
+        let mut req = REQUESTED.lock().unwrap();
+        let now = Instant::now();
+        if req.at.is_none_or(|t| now.duration_since(t) >= Duration::from_secs(1)) {
+            req.wake = None;
+            WAKE_ENABLED.store(false, Ordering::Relaxed);
+            return;
+        }
+        if audio && req.last_wake.is_some_and(|t| now.duration_since(t) < Duration::from_millis(20)) {
+            return;
+        }
+        let Some(wake) = req.wake.clone() else { return };
+        req.last_wake = Some(now);
+        wake
+    };
+    wake();
+}
+
+pub(crate) fn wake_meters() {
+    if WAKE_ENABLED.load(Ordering::Relaxed) {
+        wake_view(true);
+    }
 }
 
 /// The newest preview frame, if there is one. Taking it lets the next one be
@@ -77,7 +121,7 @@ pub fn latest() -> Option<Arc<PreviewFrame>> {
 /// has taken the last frame.
 #[cfg_attr(not(any(target_os = "windows", target_os = "macos", target_os = "linux")), allow(dead_code))]
 pub(crate) fn wants_frame() -> bool {
-    TAKEN.load(Ordering::Acquire) && REQUESTED.lock().unwrap().is_some_and(|t| t.elapsed() < Duration::from_secs(1))
+    TAKEN.load(Ordering::Acquire) && REQUESTED.lock().unwrap().at.is_some_and(|t| t.elapsed() < Duration::from_secs(1))
 }
 
 #[cfg_attr(not(any(target_os = "windows", target_os = "macos", target_os = "linux")), allow(dead_code))]
@@ -128,6 +172,8 @@ pub(crate) fn publish_frame(generation: u64, mut frame: PreviewFrame) -> Arc<Pre
     if shown.producers.last() == Some(&generation) {
         TAKEN.store(false, Ordering::Release);
         shown.frame = Some(frame.clone());
+        drop(shown);
+        wake_view(false);
     }
     frame
 }
