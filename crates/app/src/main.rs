@@ -404,8 +404,13 @@ fn wgpu_options() -> eframe::egui_wgpu::WgpuConfiguration {
         // errors, which are always kept), the checks just cost 170-190 MB
         // of memory. (`WGPU_VALIDATION=1` still turns them on.)
         if std::env::var_os("REQUIEM_DEBUG_GPU").is_none() {
-            let checks = eframe::wgpu::InstanceFlags::VALIDATION | eframe::wgpu::InstanceFlags::GPU_BASED_VALIDATION;
-            new.instance_descriptor.flags = eframe::wgpu::InstanceFlags::from_build_config().difference(checks).with_env();
+            // The check on indirect draws, on in a release build too, compiles
+            // compute shaders as the device is made: nothing here (egui, its
+            // renderer, our passes) draws indirectly. Names on every resource
+            // and pass are for a GPU debugger.
+            use eframe::wgpu::InstanceFlags;
+            let checks = InstanceFlags::VALIDATION | InstanceFlags::GPU_BASED_VALIDATION | InstanceFlags::VALIDATION_INDIRECT_CALL;
+            new.instance_descriptor.flags = (InstanceFlags::from_build_config().difference(checks) | InstanceFlags::DISCARD_HAL_LABELS).with_env();
         }
         // wgpu's default ("Performance") reserves memory in big blocks: for data
         // on its way to the GPU (pictures, thumbnails), 64 MB and then 128 MB of
