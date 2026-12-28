@@ -26,16 +26,17 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
-use egui::{Align2, Color32, FontId, Key, Pos2, Rect, Sense, Stroke, Vec2};
+use egui::{Align2, Color32, FontId, Key, Pos2, Rect, Sense, Vec2};
 use media::pcm::Pcm;
 use media::ClipInfo;
 
 use crate::filmstrip::Filmstrip;
 use crate::handoff::{Handoff, Kept};
 use crate::player::Player;
+use crate::theme::{self, T_SMALL, T_TITLE, T_TINY, W};
 
 /// The timeline: ruler, filmstrip and sound, and the space under it.
-const TIMELINE_H: f32 = 26.0 + 56.0 + 4.0 + 48.0 + 14.0;
+const TIMELINE_H: f32 = crate::transport::RULER_H + 56.0 + 4.0 + 48.0 + 14.0;
 /// Scrolling counts as scrubbing until it's been still this long.
 const SCROLL_SETTLE: Duration = Duration::from_millis(200);
 /// Arrow keys jump this far.
@@ -128,7 +129,7 @@ fn load(source: &Path, kept: &mut Kept) -> Result<Loaded, String> {
 enum State {
     /// The clip's edit is being saved: it opens once it's done (its file
     /// is about to be replaced, which an open file would block).
-    Saving,
+    Saving(Poster),
     /// Being read (what's kept comes back with it).
     Loading(Receiver<(Result<Loaded, String>, Kept)>),
     Failed(String),
@@ -136,6 +137,106 @@ enum State {
     /// A screenshot, being read, and shown.
     LoadingPicture(Receiver<Result<crate::picture::Loaded, String>>),
     Picture(Box<crate::picture::Picture>),
+}
+
+enum Poster {
+    Pending,
+    Reading(Receiver<Option<(egui::ColorImage, egui::ColorImage)>>),
+    Loaded(Option<(egui::TextureHandle, egui::TextureHandle)>),
+}
+
+impl Poster {
+    fn show(&mut self, ui: &egui::Ui, rect: Rect, clip: &Path) {
+        let ctx = ui.ctx();
+        if matches!(self, Self::Pending) {
+            let (tx, rx) = mpsc::channel();
+            let (clip, ctx) = (clip.to_path_buf(), ctx.clone());
+            std::thread::spawn(move || {
+                let _ = tx.send(saving_poster(clip));
+                ctx.request_repaint();
+            });
+            *self = Self::Reading(rx);
+        }
+        if let Self::Reading(rx) = self
+            && let Ok(poster) = rx.try_recv()
+        {
+            *self = Self::Loaded(poster.map(|(picture, glow)| {
+                let opts = egui::TextureOptions::LINEAR;
+                (ctx.load_texture("saving_poster", picture, opts), ctx.load_texture("saving_glow", glow, opts))
+            }));
+        }
+        let loaded = match self {
+            Self::Loaded(poster) => poster.as_ref(),
+            _ => None,
+        };
+        let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+        crate::transport::stage(ui, rect, loaded.map(|(picture, _)| picture.size_vec2()), |p, cover| {
+            if let Some((_, glow)) = loaded {
+                p.image(glow.id(), cover, uv, Color32::WHITE);
+            }
+            loaded.is_some()
+        }, |r| {
+            if let Some((picture, _)) = loaded {
+                ui.painter().image(picture.id(), r, uv, Color32::WHITE);
+            }
+        });
+    }
+}
+
+fn saving_poster(path: PathBuf) -> Option<(egui::ColorImage, egui::ColorImage)> {
+    // Read the cached thumbnail without holding the video open during replacement.
+    let m = std::fs::metadata(&path).ok()?;
+    let clip = crate::clips::Clip {
+        path,
+        name: String::new(),
+        modified: m.modified().unwrap_or(std::time::SystemTime::UNIX_EPOCH),
+        created: m.created().ok(),
+        size_bytes: m.len(),
+        id: None,
+        original: None,
+        folder: None,
+        kept_bytes: 0,
+    };
+    let img = image::open(crate::thumbs::cached_jpeg(&clip)?).ok()?.to_rgba8();
+    let picture = egui::ColorImage::from_rgba_unmultiplied([img.width() as usize, img.height() as usize], img.as_raw());
+    let glow = crate::transport::glow_image(&picture);
+    Some((picture, glow))
+}
+
+fn wait_status(ui: &mut egui::Ui, rect: Rect, saving: Option<f32>) {
+    use std::fmt::Write as _;
+
+    let pal = &theme::DARK;
+    let at = rect.center();
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, 0, Color32::from_black_alpha(140));
+    let card = Rect::from_center_size(at, Vec2::new(320.0_f32.min(rect.width()), 76.0));
+    painter.rect_filled(card, 8, theme::fade(pal.base, 0.94));
+    let mut text = egui::text::LayoutJob::default();
+    let title = if saving.is_some() { "Saving your edit" } else { "Opening…" };
+    text.append(title, 0.0, egui::TextFormat::simple(theme::font(T_TITLE, W::Semibold), pal.text));
+    if let Some(f) = saving {
+        let start = text.text.len();
+        let _ = write!(text.text, "{:.0}%", f * 100.0);
+        text.sections.push(egui::text::LayoutSection {
+            leading_space: 8.0,
+            byte_range: start..text.text.len(),
+            format: egui::TextFormat::simple(theme::font(T_SMALL, W::Medium), pal.text2),
+        });
+    }
+    let title = painter.layout_job(text);
+    painter.galley(at - title.size() / 2.0 - Vec2::new(0.0, 10.0), title, pal.text);
+    let bar_at = at + Vec2::new(0.0, 16.0);
+    if let Some(f) = saving {
+        let bar = Rect::from_center_size(bar_at, Vec2::new((card.width() - 40.0).clamp(0.0, 280.0), 4.0));
+        painter.rect_filled(bar, 2, pal.line2);
+        let w = theme::value(ui.ctx(), egui::Id::new("viewer_saving"), f, theme::NORMAL);
+        if w > 0.0 {
+            painter.rect_filled(bar.with_max_x(bar.left() + bar.width() * w), 2, pal.text);
+        }
+    } else {
+        ui.put(Rect::from_center_size(bar_at, Vec2::splat(18.0)), egui::Spinner::new().size(16.0).color(pal.text2));
+    }
 }
 
 pub struct Viewer {
@@ -286,11 +387,11 @@ impl Viewer {
     /// The clip, while its edit is being saved: the app opens it with
     /// [`Viewer::open`] when that's done.
     pub fn saving(clip: &Path, resume: Option<Resume>) -> Self {
-        Self { clip: clip.to_path_buf(), state: State::Saving, resume, handoff: Handoff::default() }
+        Self { clip: clip.to_path_buf(), state: State::Saving(Poster::Pending), resume, handoff: Handoff::default() }
     }
 
     pub fn is_saving(&self) -> bool {
-        matches!(self.state, State::Saving)
+        matches!(self.state, State::Saving(_))
     }
 
     /// The clip was renamed from `from` to `to`: opened again under its new
@@ -356,34 +457,33 @@ impl Viewer {
         let image = crate::clips::is_image(&self.clip);
         let mut out = if is_fullscreen(&ctx) { ViewerOutcome::Stay } else { self.header(ui, nav) };
         match &mut self.state {
-            State::Saving => {
+            State::Saving(poster) => {
                 let rect = ui.available_rect_before_wrap();
-                ui.painter().rect_filled(rect, 0, crate::theme::pal(ui).stage);
-                let f = nav.saving.unwrap_or(0.0);
-                ui.scope_builder(egui::UiBuilder::new().max_rect(Rect::from_center_size(rect.center(), Vec2::new(280.0, 60.0))), |ui| {
-                    ui.vertical_centered(|ui| {
-                        ui.label(crate::theme::text(format!("Saving your edit  {:.0}%", f * 100.0), 14.0, crate::theme::W::Medium).color(Color32::WHITE));
-                        ui.add_space(10.0);
-                        let (bar, _) = ui.allocate_exact_size(Vec2::new(220.0, 3.0), Sense::hover());
-                        ui.painter().rect_filled(bar, 2, Color32::from_white_alpha(40));
-                        let w = crate::theme::value(ui.ctx(), egui::Id::new("viewer_saving"), f, crate::theme::NORMAL);
-                        ui.painter().rect_filled(Rect::from_min_max(bar.min, Pos2::new(bar.left() + bar.width() * w, bar.bottom())), 2, Color32::WHITE);
-                    });
-                });
-                ctx.request_repaint_after(Duration::from_millis(100));
+                poster.show(ui, rect, &self.clip);
+                wait_status(ui, rect, Some(nav.saving.unwrap_or(0.0)));
+                if nav.saving.is_some() {
+                    crate::ui_kit::repaint_after(&ctx, Duration::from_millis(100));
+                }
             }
             State::Loading(_) | State::LoadingPicture(_) => {
                 let rect = ui.available_rect_before_wrap();
-                ui.painter().rect_filled(rect, 0, crate::theme::pal(ui).stage);
-                ui.put(Rect::from_center_size(rect.center(), Vec2::splat(24.0)), egui::Spinner::new().size(22.0).color(Color32::from_white_alpha(170)));
+                let curtain = self.handoff.player.as_ref();
+                crate::transport::stage(ui, rect, curtain.and_then(Player::size), |p, cover| {
+                    curtain.is_some_and(|c| c.paint_glow(p, cover, egui::Id::new("viewer_opening")))
+                }, |r| {
+                    if let Some(c) = curtain {
+                        c.paint(ui.painter(), r);
+                    }
+                });
+                wait_status(ui, rect, None);
             }
             State::Failed(e) => {
                 let p = crate::theme::pal(ui);
                 ui.vertical_centered(|ui| {
                     ui.add_space(80.0);
-                    ui.label(crate::theme::text(if image { "Couldn't open this screenshot" } else { "Couldn't play this clip" }, 15.0, crate::theme::W::Semibold).color(p.text));
+                    ui.label(theme::text(if image { "Couldn't open this screenshot" } else { "Couldn't play this clip" }, T_TITLE, W::Semibold).color(p.text));
                     ui.add_space(4.0);
-                    ui.label(crate::theme::text(e.as_str(), 13.0, crate::theme::W::Regular).color(p.text3));
+                    ui.label(theme::text(e.as_str(), T_SMALL, W::Regular).color(p.text3));
                 });
             }
             State::Ready(r) => {
@@ -423,7 +523,7 @@ impl Viewer {
             if f2 {
                 out = ViewerOutcome::Rename;
             }
-            if delete && !matches!(self.state, State::Saving) {
+            if delete && !self.is_saving() {
                 out = ViewerOutcome::Delete;
             }
             if esc {
@@ -472,8 +572,7 @@ impl Viewer {
         out
     }
 
-    /// Back and the clip's name on the left, previous and next clip in the
-    /// middle, Edit, Share and ⋯ on the right.
+    /// Clip navigation is centred at full width and joins the actions in a narrow window.
     fn header(&mut self, ui: &mut egui::Ui, nav: &Nav) -> ViewerOutcome {
         use crate::ui_kit::{Btn, Item, Kind};
         use egui_phosphor::regular as icon;
@@ -481,32 +580,25 @@ impl Viewer {
         let stem = self.clip.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         let title = crate::clips::title_for_stem(&stem);
         let image = crate::clips::is_image(&self.clip);
-        let (prev_tip, next_tip) = if image { ("Previous  (←)", "Next  (→)") } else { ("Previous clip  (Q)", "Next clip  (E)") };
         // While its edit saves, the clip's file is about to change.
-        let ready = !matches!(self.state, State::Saving);
+        let ready = !self.is_saving();
         let wait = "Wait for the edit to finish saving";
+        let narrow = ui.available_width() < 700.0;
+        let p = theme::pal(ui);
+        let count = nav.position.map(|(i, n)| ui.painter().layout_no_wrap(format!("{i} of {n}"), theme::font(T_SMALL, W::Regular), p.text3));
+        let steps_w = count.as_ref().map_or(0.0, |g| 56.0 + (g.size().x + 8.0).max(if narrow { 44.0 } else { 64.0 }));
         let mut mark = false;
         let (back, rename) = crate::transport::header(
             ui,
             &title,
             false,
-            // Narrow: no "n of m" between the arrows.
-            if nav.position.is_some() { if ui.ctx().content_rect().width() < 560.0 { 60.0 } else { 120.0 } } else { 0.0 },
+            if narrow { 0.0 } else { steps_w },
             |ui, part| match part {
             crate::transport::Part::Centre => {
-                let p = crate::theme::pal(ui);
-                ui.spacing_mut().item_spacing.x = 2.0;
-                if Btn::icon(Kind::Ghost, icon::CARET_LEFT).small().enabled(nav.previous.is_some()).tip(prev_tip).show(ui).clicked() {
-                    out = nav.previous.clone().map_or(ViewerOutcome::Stay, ViewerOutcome::Open);
-                }
-                if let Some((i, n)) = nav.position.filter(|_| ui.ctx().content_rect().width() >= 560.0) {
-                    let text = format!("{i} of {n}");
-                    let g = ui.painter().layout_no_wrap(text, crate::theme::font(13.0, crate::theme::W::Regular), p.text3);
-                    let (r, _) = ui.allocate_exact_size(egui::vec2(120.0 - 2.0 * 26.0 - 4.0, 26.0), Sense::hover());
-                    ui.painter().galley(r.center() - g.size() / 2.0, g, p.text3);
-                }
-                if Btn::icon(Kind::Ghost, icon::CARET_RIGHT).small().enabled(nav.next.is_some()).tip(next_tip).show(ui).clicked() {
-                    out = nav.next.clone().map_or(ViewerOutcome::Stay, ViewerOutcome::Open);
+                if let Some(g) = &count
+                    && let Some(path) = clip_steps(ui, nav, image, steps_w, g)
+                {
+                    out = ViewerOutcome::Open(path);
                 }
             }
             crate::transport::Part::Right => {
@@ -556,8 +648,6 @@ impl Viewer {
                 } else {
                     "Copy it or send it"
                 };
-                // Narrow: Share and Edit as their icons.
-                let narrow = ui.ctx().content_rect().width() < 700.0;
                 let share = if narrow { Btn::icon(Kind::Primary, icon::EXPORT).tip("Share") } else { Btn::primary("Share").with_icon(icon::EXPORT) };
                 let share = share.enabled(ready).tip(if ready { share_tip } else { wait }).show(ui);
                 if let Some(c) = crate::ui_kit::menu_popup(&share, false, 250.0, |ui| crate::library::share_menu(ui, share.rect.left_bottom(), image)).flatten() {
@@ -566,6 +656,16 @@ impl Viewer {
                 let edit = if narrow { Btn::icon(Kind::Normal, icon::SCISSORS) } else { Btn::normal("Edit").with_icon(icon::SCISSORS) };
                 if !image && edit.enabled(ready).tip(if ready { "Trim it, adjust its sound, or save it smaller" } else { wait }).show(ui).clicked() {
                     out = ViewerOutcome::Edit;
+                }
+                if narrow
+                    && let Some(g) = &count
+                {
+                    let group = ui.allocate_ui_with_layout(Vec2::new(steps_w, crate::ui_kit::SMALL_H), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        clip_steps(ui, nav, image, steps_w, g)
+                    });
+                    if let Some(path) = group.inner {
+                        out = ViewerOutcome::Open(path);
+                    }
                 }
             }
             crate::transport::Part::Left => {}
@@ -1040,13 +1140,13 @@ impl Ready {
         crate::player::slow("filmstrip", t0);
         painter.rect_filled(audio, 5, p.raise);
         if self.wave.is_silent_file() {
-            painter.text(audio.center(), Align2::CENTER_CENTER, "No sound", crate::theme::font(12.0, crate::theme::W::Regular), p.text3);
+            painter.text(audio.center(), Align2::CENTER_CENTER, "No sound", theme::font(T_SMALL, W::Regular), p.text3);
         } else {
             // The sound as the app hears it: the loudest peaks as a lighter
             // outline, how loud it sounds as the solid shape inside.
             let wave_hi = p.wave_hi;
             let t0 = Instant::now();
-            self.wave.paint(&ui.painter_at(audio.shrink2(Vec2::new(0.0, 2.0))), audio.shrink2(Vec2::new(0.0, 2.0)), (0.0, dur), u64::from(p.dark), |_| 1.0, |_, _| wave_hi);
+            self.wave.paint(&ui.painter_at(audio), audio, (0.0, dur), u64::from(p.dark), |_| 1.0, |_, _| wave_hi);
             crate::player::slow("waveform", t0);
         }
         // What's left to play, dimmed: where you are reads at a glance.
@@ -1055,7 +1155,7 @@ impl Ready {
         let dim = if p.dark { dim } else { Color32::from_rgba_unmultiplied(248, 248, 249, 128) };
         let rest = Rect::from_min_max(Pos2::new(xp, video.top()), Pos2::new(outer.right(), audio.bottom()));
         painter.rect_filled(rest.intersect(video), egui::CornerRadius { nw: 0, sw: 0, ne: 5, se: 5 }, dim);
-        painter.rect_filled(rest.intersect(audio), egui::CornerRadius { nw: 0, sw: 0, ne: 5, se: 5 }, dim);
+        painter.rect_filled(rest.intersect(audio), egui::CornerRadius { nw: 0, sw: 0, ne: 5, se: 5 }, theme::fade(p.raise, 0.6));
 
         // Hover: a line, and that moment's picture and time.
         let hover = resp.and_then(egui::Response::hover_pos);
@@ -1068,7 +1168,7 @@ impl Ready {
         }
 
         // Playhead.
-        crate::transport::playhead(&painter, xp, ruler.bottom() - 4.0, audio.bottom(), p.text);
+        crate::transport::playhead(&painter, xp, ruler, audio.bottom(), p.text);
     }
 
     /// The picture at `t` in a small frame over the bottom of the preview, above
@@ -1103,8 +1203,8 @@ impl Ready {
         if let Some(tex) = tex {
             p.add(egui::Shape::Rect(egui::epaint::RectShape::filled(frame, 5, Color32::WHITE).with_texture(tex.id(), Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)))));
         }
-        p.rect_stroke(frame, 5, Stroke::new(1.5, Color32::WHITE), egui::StrokeKind::Inside);
-        let g = p.layout_no_wrap(if self.show_frames { format!("{}", self.info.frame_index(t)) } else { crate::transport::clock(t) }, crate::theme::font(11.5, crate::theme::W::Semibold), Color32::WHITE);
+        crate::ui_kit::picture_edge(&p, frame, 5);
+        let g = p.layout_no_wrap(if self.show_frames { format!("{}", self.info.frame_index(t)) } else { crate::transport::clock(t) }, theme::font(T_TINY, W::Semibold), Color32::WHITE);
         let label = Rect::from_center_size(Pos2::new(frame.center().x, frame.bottom() + 14.0), g.size() + Vec2::new(12.0, 4.0));
         p.rect_filled(label, 4, Color32::from_black_alpha(184));
         p.galley(label.min + Vec2::new(6.0, 2.0), g, Color32::WHITE);
@@ -1215,6 +1315,18 @@ impl Ready {
         }
         self.play();
     }
+}
+
+fn clip_steps(ui: &mut egui::Ui, nav: &Nav, image: bool, width: f32, count: &Arc<egui::Galley>) -> Option<PathBuf> {
+    use crate::ui_kit::{Btn, Kind, SMALL_H};
+    use egui_phosphor::regular as icon;
+    let (prev_tip, next_tip) = if image { ("Previous  (←)", "Next  (→)") } else { ("Previous clip  (Q)", "Next clip  (E)") };
+    ui.spacing_mut().item_spacing.x = 2.0;
+    let prev = Btn::icon(Kind::Ghost, icon::CARET_LEFT).small().enabled(nav.previous.is_some()).tip(prev_tip).show(ui);
+    let (r, _) = ui.allocate_exact_size(Vec2::new(width - 2.0 * SMALL_H - 4.0, SMALL_H), Sense::hover());
+    ui.painter().galley(r.center() - count.size() / 2.0, count.clone(), theme::pal(ui).text3);
+    let next = Btn::icon(Kind::Ghost, icon::CARET_RIGHT).small().enabled(nav.next.is_some()).tip(next_tip).show(ui);
+    if prev.clicked() { nav.previous.clone() } else if next.clicked() { nav.next.clone() } else { None }
 }
 
 fn pos_in(rect: Rect, pos: Option<Pos2>) -> bool {

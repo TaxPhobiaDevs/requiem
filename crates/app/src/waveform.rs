@@ -190,7 +190,7 @@ impl Waveform {
             return Vec::new();
         }
         let mid = lane.center().y;
-        let half = lane.height() / 2.0 - 2.0;
+        let half = lane.height() * 0.4;
         // One column per physical pixel.
         let step = 1.0 / pixels_per_point;
         let cols = (lane.width() / step).ceil() as usize;
@@ -218,7 +218,7 @@ impl Waveform {
             let y = |v: f32| mid - scale(v) * half;
             let (top, bottom) = (y(hi.max(0.0)).min(mid - 0.5), y(lo.min(0.0)).max(mid + 0.5));
             let r = (scale(rms) * half).min(mid - top).min(bottom - mid);
-            push_column(&mut peaks, x, top, bottom, col.gamma_multiply(0.55), step);
+            push_column(&mut peaks, x, top, bottom, col.gamma_multiply(0.45), step);
             push_column(&mut body, x, mid - r, mid + r, col, step);
         }
         let mut shapes = vec![Shape::mesh(peaks), Shape::mesh(body)];
