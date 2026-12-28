@@ -196,12 +196,17 @@ fn main() -> eframe::Result<()> {
     // task that runs it so, and leaves it to that one (if it can't, it
     // runs as it is). Not when one's running already: that one's shown.
     let from_task = std::env::args().any(|a| a == elevate::FROM_TASK);
-    if elevate::OFFERED && !test_instance && !from_task && !elevate::is_elevated() && !tray::another_running() && RecordSettings::load().run_as_admin {
-        let background = std::env::args().any(|a| a == autostart::BACKGROUND);
-        if elevate::start_elevated(background) {
-            capture::logging::flush();
-            return Ok(());
+    let mut launch_settings = None;
+    if elevate::OFFERED && !test_instance && !from_task && !elevate::is_elevated() && !tray::another_running() {
+        let settings = RecordSettings::load();
+        if settings.run_as_admin {
+            let background = std::env::args().any(|a| a == autostart::BACKGROUND);
+            if elevate::start_elevated(background) {
+                capture::logging::flush();
+                return Ok(());
+            }
         }
+        launch_settings = Some(settings);
     }
     // Started by that task: the copy that started it (or the one restarted
     // for it) may not have quite gone yet.
@@ -237,7 +242,7 @@ fn main() -> eframe::Result<()> {
     // Started with the computer: straight to the tray, unless it's set to
     // open its window then (Settings' Start in the tray), so the settings
     // are read before the window opens.
-    let settings = RecordSettings::load();
+    let settings = launch_settings.unwrap_or_else(RecordSettings::load);
     let background = (std::env::args().any(|a| a == autostart::BACKGROUND) || from_task && elevate::take_background()) && settings.start_in_tray && tray::available();
     logfile::header(background, &settings.output_dir);
     // Before anything talks to the desktop portal (screen capture, shortcuts),
@@ -295,6 +300,7 @@ fn main() -> eframe::Result<()> {
         ..Default::default()
     };
 
+    log::debug!(target: "requiem::perf::launch", "entering eframe window and renderer setup");
     let result = eframe::run_native(
         "Requiem",
         options,
@@ -706,7 +712,7 @@ struct App {
     /// A scene or preset to show next (see `apply_switch`).
     pending_switch: Option<Switch>,
     /// System audio inputs/outputs (+ current OS defaults).
-    audio: capture::audio::AudioDevices,
+    audio: std::sync::LazyLock<capture::audio::AudioDevices>,
     /// Live per-source volume and meters, shared with the capture thread.
     live_audio: std::sync::Arc<capture::mixer::LiveAudio>,
     /// Meters-only capture while the Sources page is open and nothing records,
@@ -915,6 +921,7 @@ impl App {
         collections.reconnect(&clips);
         // Assets of clips deleted in Finder go to the Bin.
         store::sweep_orphans(&settings.output_dir, &clips);
+        log::debug!(target: "requiem::perf::launch", "finished reading the library and its collections ({} clips)", clips.len());
         let live_audio = capture::mixer::LiveAudio::new();
         let service = CaptureService::new(live_audio.clone(), ctx.clone());
         let games = games::Tracker::new(ctx.clone());
@@ -1017,7 +1024,7 @@ impl App {
             canvas: Default::default(),
             kept_cameras: Vec::new(),
             pending_switch: None,
-            audio: capture::audio::list_audio_devices(),
+            audio: std::sync::LazyLock::new(capture::audio::list_audio_devices),
             live_audio,
             level_monitor: None,
             sources_warm: None,
@@ -3242,7 +3249,8 @@ impl App {
     /// Re-read audio devices right before capture so "Default" follows whatever the
     /// OS default is *now* (e.g. headphones plugged in since launch).
     fn refresh_audio_devices(&mut self) {
-        self.audio = capture::audio::list_audio_devices();
+        self.audio = std::sync::LazyLock::new(capture::audio::list_audio_devices);
+        let _ = std::sync::LazyLock::force(&self.audio);
     }
 
     /// A demo step that's more than input (see `demo.rs`).
