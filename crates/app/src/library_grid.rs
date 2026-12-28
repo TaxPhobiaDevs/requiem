@@ -32,7 +32,7 @@ const MIN_CARD_W: f32 = 190.0;
 /// A day's heading's height, and the space around it.
 pub const DAY_H: f32 = 22.0;
 const DAY_ABOVE_FIRST: f32 = 6.0;
-const DAY_ABOVE: f32 = 14.0;
+const DAY_ABOVE: f32 = 28.0;
 const DAY_BELOW: f32 = 12.0;
 /// Above the cards when they aren't grouped by day.
 const NO_DAY_ABOVE: f32 = 6.0;
@@ -98,6 +98,7 @@ struct ShownKey {
     filter: Filter,
     kind: ShowKind,
     query: String,
+    twelve: bool,
     sort: LibrarySort,
     lengths: u64,
     folded_today: bool,
@@ -131,12 +132,14 @@ impl Shown {
     pub fn update(&mut self, inp: Inputs, folded_today: bool, length: impl FnMut(&Clip) -> Option<std::time::Duration>) -> bool {
         let today = chrono::Local::now().date_naive();
         let query = inp.query.trim().to_lowercase();
+        let twelve = crate::clock::is_twelve();
         let key = ShownKey {
             library: inp.library_version,
             collections: inp.collections.version(),
             filter: inp.filter.clone(),
             kind: inp.kind,
             query: query.clone(),
+            twelve,
             sort: inp.sort,
             lengths: if inp.sort == LibrarySort::Longest { inp.lengths_version } else { 0 },
             folded_today,
@@ -153,7 +156,7 @@ impl Shown {
             f => f.matches(c, inp.collections),
         };
         let in_filter = |c: &Clip| inp.kind.matches(c) && in_place(c);
-        let matches = |c: &Clip| query.is_empty() || c.title().to_lowercase().contains(&query) || c.folder.as_ref().is_some_and(|f| f.to_lowercase().contains(&query));
+        let matches = |c: &Clip| matches_query(c, &query, twelve);
         // Here and found by the search, of each kind, whichever kind is shown.
         let (mut found_clips, mut found_shots) = (0, 0);
         for c in clips.iter().filter(|c| in_place(c) && matches(c)) {
@@ -627,6 +630,21 @@ impl Before {
     }
 }
 
+fn matches_query(clip: &Clip, query: &str, twelve: bool) -> bool {
+    if query.is_empty() {
+        return true;
+    }
+    let stem = clip.path.file_stem().unwrap_or_default().to_string_lossy();
+    if crate::clips::title_for_clock(&stem, twelve).to_lowercase().contains(query)
+        || clip.folder.as_ref().is_some_and(|folder| folder.to_lowercase().contains(query))
+    {
+        return true;
+    }
+    let card = crate::clips::card_name_for_clock(&stem, twelve);
+    card.text.to_lowercase().contains(query)
+        || (card.named && crate::clock::hm_for_clock(&card.time.unwrap_or_else(|| clip.captured_at().time()), twelve).to_lowercase().contains(query))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -644,6 +662,16 @@ mod tests {
             folder: Some(folder.into()),
             kept_bytes: 0,
         }
+    }
+
+    #[test]
+    fn search_matches_displayed_time() {
+        let mut clip = clip(0, "Duskfall");
+        clip.path.set_file_name("clip_2026-01-01_16-17-23.mp4");
+        assert!(matches_query(&clip, "4:17 pm", true));
+        assert!(matches_query(&clip, "4:17:23 pm", true));
+        assert!(matches_query(&clip, "duskfall", true));
+        assert!(!matches_query(&clip, "4:17 am", true));
     }
 
     fn layout_of(clips: &[Clip], filter: &Filter, width: f32) -> (Shown, Layout) {

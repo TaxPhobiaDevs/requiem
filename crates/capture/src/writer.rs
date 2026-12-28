@@ -220,6 +220,7 @@ pub(crate) fn request_clip(tx: &Sender<Command>, dir: &Path, ext: &str, seconds:
     let out = crate::output::new_clip_path(dir, ext);
     let partial = crate::output::in_progress(&out);
     let (done_tx, done_rx) = mpsc::channel();
+    log::debug!(target: "capture::perf", "clip request queued");
     tx.send(Command::SaveClip { out: partial.clone(), seconds, done: done_tx })
         .map_err(|_| anyhow!("the capture stopped unexpectedly"))?;
     Ok(crate::PendingClip::new(move || {
@@ -230,7 +231,9 @@ pub(crate) fn request_clip(tx: &Sender<Command>, dir: &Path, ext: &str, seconds:
             let _ = std::fs::remove_file(&partial);
             return Err(e);
         }
+        log::debug!(target: "capture::perf", "clip final rename started");
         crate::output::finish_rename(&partial, &out).context("couldn't finish saving the clip")?;
+        log::debug!(target: "capture::perf", "clip final rename finished");
         Ok(out)
     }))
 }
@@ -248,7 +251,12 @@ impl Writer {
     /// gave is what [`Self::join`] says. `roles`: what each of `layout`'s
     /// audio tracks is.
     pub(crate) fn new(layout: Layout, roles: Vec<Role>, fps: u32) -> Self {
-        Self::spawn(move |rx| writer_loop(rx, layout, roles, fps))
+        Self::spawn(move |rx| writer_loop(rx, layout, roles, fps, None))
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn with_clip_clock(layout: Layout, roles: Vec<Role>, fps: u32, clock: std::sync::Arc<crate::mixer::Clock>) -> Self {
+        Self::spawn(move |rx| writer_loop(rx, layout, roles, fps, Some(clock)))
     }
 
     /// Record straight to `file` (hidden partial path; the caller renames
@@ -276,7 +284,9 @@ impl Writer {
     }
 }
 
-fn writer_loop(rx: Receiver<Command>, mut layout: Layout, mut roles: Vec<Role>, fps: u32) -> Result<()> {
+fn writer_loop(rx: Receiver<Command>, mut layout: Layout, mut roles: Vec<Role>, fps: u32, clip_clock: Option<std::sync::Arc<crate::mixer::Clock>>) -> Result<()> {
+    #[cfg(not(windows))]
+    let _ = clip_clock;
     let mut ring: Option<Ring> = None;
     let mut asked = Asked::default();
     let mut recording: Option<Recording> = None;
@@ -347,7 +357,17 @@ fn writer_loop(rx: Receiver<Command>, mut layout: Layout, mut roles: Vec<Role>, 
                     let _ = done.send(Err(anyhow!("clipping isn't running")));
                 }
                 Some(ring) => match ring.newest_video() {
-                    Some(end) => asked.0.push(Ask { out, seconds, done, end, until: Instant::now() + Asked::WAIT }),
+                    Some(end) => {
+                        #[cfg(windows)]
+                        if let Some(clock) = &clip_clock {
+                            let frame = ((end + 1e-6) * f64::from(RATE)).floor() as i64;
+                            // PCM for the packet covering the cut plus the two
+                            // packets held by Windows' AAC encoder.
+                            let through = (frame.div_euclid(PACKET_FRAMES) + 3) * PACKET_FRAMES;
+                            clock.clip_audio_through.fetch_max(through, std::sync::atomic::Ordering::Release);
+                        }
+                        asked.0.push(Ask { out, seconds, done, end, until: Instant::now() + Asked::WAIT });
+                    }
                     // No picture yet: nothing to wait for (`write_clip` says so).
                     None => save(Ask { out, seconds, done, end: 0.0, until: Instant::now() }, Vec::new(), &layout, &roles),
                 },
@@ -614,6 +634,14 @@ impl Ring {
         if audio_tracks == 0 {
             return Some(newest_video.min(until));
         }
+        let newest_audio = self.latest_audio(audio_tracks).0?;
+        Some(newest_video.min(newest_audio).min(until))
+    }
+
+    fn latest_audio(&self, audio_tracks: usize) -> (Option<f64>, usize) {
+        if audio_tracks == 0 {
+            return (None, 0);
+        }
         let mut newest: Vec<Option<f64>> = vec![None; audio_tracks];
         let mut found = 0;
         for (t, m) in self.items.iter().rev() {
@@ -628,8 +656,7 @@ impl Ring {
                 }
             }
         }
-        let newest_audio = newest.into_iter().flatten().reduce(f64::min)?;
-        Some(newest_video.min(newest_audio).min(until))
+        (newest.into_iter().flatten().reduce(f64::min), found)
     }
 
     /// Everything from the keyframe nearest `end - seconds` up to `end`,
@@ -705,13 +732,30 @@ impl Asked {
         if self.0.is_empty() {
             return Vec::new();
         }
-        let reached = ring.reached(audio_tracks, f64::INFINITY);
-        let (ready, waiting) = std::mem::take(&mut self.0).into_iter().partition(|a| reached.is_some_and(|r| r >= a.end) || now >= a.until);
+        let latest_video = ring.newest_video();
+        let (latest_audio, tracks_found) = ring.latest_audio(audio_tracks);
+        // Include a packet starting exactly at the cut, as snapshot_to does.
+        // A later packet beyond that boundary can't change the output.
+        let covered = |end: f64| {
+            latest_video.is_some_and(|video| video >= end)
+                && (audio_tracks == 0 || latest_audio.is_some_and(|start| {
+                    start >= end || (tracks_found == audio_tracks && start + PACKET_SECS > end + 1e-6)
+                }))
+        };
+        let (ready, waiting) = std::mem::take(&mut self.0).into_iter().partition(|a| covered(a.end) || now >= a.until);
         self.0 = waiting;
         ready
             .into_iter()
             .map(|a: Ask| {
-                let items = ring.reached(audio_tracks, a.end).map_or_else(Vec::new, |end| ring.snapshot_to(a.seconds, end));
+                log::debug!(
+                    target: "capture::perf",
+                    "clip audio wait finished after {} ms (end reached: {}); snapshot started",
+                    Instant::now().saturating_duration_since(a.until - Self::WAIT).as_millis(),
+                    covered(a.end)
+                );
+                let end = if covered(a.end) { Some(a.end) } else { ring.reached(audio_tracks, a.end) };
+                let items = end.map_or_else(Vec::new, |end| ring.snapshot_to(a.seconds, end));
+                log::debug!(target: "capture::perf", "clip snapshot finished ({} packets)", items.len());
                 (a, items)
             })
             .collect()
@@ -941,6 +985,26 @@ mod tests {
             assert!(s <= end && s + packet > end, "sound to {s}, for a clip to {end}");
         }
         assert!(asked.0.is_empty());
+    }
+
+    #[test]
+    fn clip_uses_the_packet_covering_its_end() {
+        let mut ring = Ring::new(12.0);
+        ring.push(video(0.0, true));
+        ring.push(video(0.01, false));
+        ring.push(audio(0.0));
+        let now = Instant::now();
+        let ask = |end| Ask { out: PathBuf::new(), seconds: 1.0, done: mpsc::channel().0, end, until: now + Asked::WAIT };
+        let mut asked = Asked(vec![ask(0.01)]);
+        let ready = asked.ready(&ring, 1, now);
+        assert_eq!(ends(&ready[0].1), (0.01, [0.0, f64::MIN]));
+
+        let boundary = PACKET_SECS;
+        ring.push(video(boundary, false));
+        let mut asked = Asked(vec![ask(boundary)]);
+        assert!(asked.ready(&ring, 1, now).is_empty());
+        ring.push(audio(boundary));
+        assert_eq!(ends(&asked.ready(&ring, 1, now)[0].1), (boundary, [boundary, f64::MIN]));
     }
 
     /// When the sound doesn't come (the mix held up), a clip waits a second

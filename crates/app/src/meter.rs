@@ -37,6 +37,7 @@ pub const YELLOW: Color32 = crate::theme::DARK.meter_y;
 pub const RED: Color32 = crate::theme::DARK.meter_r;
 /// Scale labels, chosen so they never crowd: denser at the top where it matters.
 const TICKS: [f32; 9] = [-60.0, -48.0, -36.0, -24.0, -18.0, -12.0, -6.0, -3.0, 0.0];
+const BAR_TICKS: [f32; 2] = [-12.0, -3.0];
 
 /// Per-channel smoothed meter state, kept between frames.
 #[derive(Clone, Copy)]
@@ -45,11 +46,12 @@ struct Ballistics {
     rms_db: f32,
     hold_db: f32,
     hold_at: Option<Instant>,
+    falling: bool,
 }
 
 impl Default for Ballistics {
     fn default() -> Self {
-        Self { level_db: SILENCE_DB, rms_db: SILENCE_DB, hold_db: SILENCE_DB, hold_at: None }
+        Self { level_db: SILENCE_DB, rms_db: SILENCE_DB, hold_db: SILENCE_DB, hold_at: None, falling: false }
     }
 }
 
@@ -60,6 +62,7 @@ impl Ballistics {
         // RMS already averages over the frame; a light smoothing keeps it steady.
         let r = to_db(rms);
         self.rms_db = if r > self.rms_db { r } else { (self.rms_db - FALL_DB_PER_S * dt).max(r) };
+        self.falling = self.level_db > FLOOR_DB.max(db) || self.rms_db > FLOOR_DB.max(r);
         if db >= self.hold_db || self.hold_at.is_none_or(|t| now - t > PEAK_HOLD) {
             self.hold_db = db;
             self.hold_at = Some(now);
@@ -169,33 +172,26 @@ pub fn stereo(ui: &mut egui::Ui, id: egui::Id, state: &MeterState, style: &Style
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), bars_h + scale_h), Sense::hover());
     let bars = Rect::from_min_size(rect.min, vec2(rect.width() - clip_w - 6.0, bars_h));
     let p = ui.painter_at(rect.expand(2.0));
-    let v = ui.visuals();
+    let pal = crate::theme::pal(ui);
     let x_of = |db: f32| bars.left() + bars.width() * scale_pos(db);
 
-    // Faint zone backgrounds and tick lines, so the scale reads even when silent.
     for c in 0..2 {
         let bar = Rect::from_min_size(pos2(bars.left(), bars.top() + c as f32 * (style.bar_h + style.gap)), vec2(bars.width(), style.bar_h));
-        p.rect_filled(bar, 2.0, crate::theme::of(v).meter_bg);
-        for (from, to, color) in zones() {
-            let zone = Rect::from_x_y_ranges(x_of(from)..=x_of(to), bar.y_range());
-            p.rect_filled(zone, 0.0, color.gamma_multiply(0.10));
-        }
+        p.rect_filled(bar, 2.0, pal.meter_bg);
         let ch = &state.ch[c];
         let alpha = if style.dimmed { 0.35 } else { 1.0 };
         // Peak (bright), then RMS (solid) on top, both clipped to the zones with
         // square edges.
         fill_zones(&p, bar, x_of, ch.level_db, 0.55 * alpha);
         fill_zones(&p, bar, x_of, ch.rms_db, alpha);
+        for db in BAR_TICKS {
+            p.vline(x_of(db), bar.y_range(), Stroke::new(1.0, crate::theme::fade(pal.text3, 0.45)));
+        }
         if ch.hold_db > FLOOR_DB {
             let x = x_of(ch.hold_db).min(bar.right() - 1.0);
             let color = zone_color(ch.hold_db).gamma_multiply(alpha.max(0.6));
             p.rect_filled(Rect::from_x_y_ranges(x..=x + 2.0, bar.y_range()), 0.0, color);
         }
-    }
-    // Tick marks across both bars at the labelled points.
-    for db in TICKS {
-        let x = x_of(db).round();
-        p.line_segment([pos2(x, bars.top()), pos2(x, bars.bottom())], Stroke::new(1.0, v.panel_fill.gamma_multiply(0.55)));
     }
     if style.scale {
         let font = crate::theme::font(10.5, crate::theme::W::Regular);
@@ -203,7 +199,7 @@ pub fn stereo(ui: &mut egui::Ui, id: egui::Id, state: &MeterState, style: &Style
             let x = x_of(db);
             let label = if db == 0.0 { "0".to_owned() } else { format!("{db:.0}") };
             let align = if db == FLOOR_DB { Align2::LEFT_TOP } else if db == 0.0 { Align2::RIGHT_TOP } else { Align2::CENTER_TOP };
-            p.text(pos2(x, bars.bottom() + 3.0), align, label.replace('-', "−"), font.clone(), v.weak_text_color());
+            p.text(pos2(x, bars.bottom() + 3.0), align, label.replace('-', "−"), font.clone(), pal.text3);
         }
     }
 
@@ -211,7 +207,7 @@ pub fn stereo(ui: &mut egui::Ui, id: egui::Id, state: &MeterState, style: &Style
     let lights = Rect::from_min_size(pos2(bars.right() + 6.0, bars.top()), vec2(clip_w, bars_h));
     for c in 0..2 {
         let light = Rect::from_min_size(pos2(lights.left(), bars.top() + c as f32 * (style.bar_h + style.gap)), vec2(clip_w, style.bar_h));
-        clip_light(&p, light, state.clip_light(c), crate::theme::of(v).meter_bg);
+        clip_light(&p, light, state.clip_light(c), pal.text3);
     }
     ui.interact(lights.expand(3.0), id.with("clip"), Sense::hover()).on_hover_text(clip_tip(state));
     redraw_lights(ui.ctx(), state);
@@ -223,16 +219,21 @@ pub fn stereo(ui: &mut egui::Ui, id: egui::Id, state: &MeterState, style: &Style
 /// at once, and the page was drawn on every display refresh (up to 540
 /// times a second) for the light's 3.6 s.
 fn redraw_lights(ctx: &egui::Context, state: &MeterState) {
+    if state.ch.iter().any(|channel| channel.falling) {
+        crate::ui_kit::repaint_after(ctx, Duration::from_millis(16));
+    }
     if let Some(next) = state.light_changes_in() {
         crate::ui_kit::repaint_after(ctx, next);
     }
 }
 
-/// A clip light, lit by `lit` (0 to 1): red, or a faint red outline when out.
-fn clip_light(p: &egui::Painter, light: Rect, lit: f32, bg: Color32) {
-    p.rect_filled(light, 2.0, crate::theme::mix(bg, RED, lit));
+/// A clip light, lit by `lit` (0 to 1): red, with a neutral outline at rest.
+fn clip_light(p: &egui::Painter, light: Rect, lit: f32, outline: Color32) {
+    if lit > 0.0 {
+        p.rect_filled(light, 2.0, crate::theme::fade(RED, lit));
+    }
     if lit < 1.0 {
-        p.rect_stroke(light, 2.0, Stroke::new(1.0, RED.gamma_multiply(0.35 * (1.0 - lit))), egui::StrokeKind::Inside);
+        p.rect_stroke(light, 2.0, Stroke::new(1.0, crate::theme::fade(outline, 0.45 * (1.0 - lit))), egui::StrokeKind::Inside);
     }
 }
 
@@ -244,16 +245,15 @@ fn clip_tip(state: &MeterState) -> &'static str {
 /// clip light over each of its bars (left, right), the dB scale on their
 /// left; peak, average and held peak as on [`stereo`].
 pub fn stereo_vertical(ui: &mut egui::Ui, rect: Rect, id: egui::Id, state: &MeterState) {
-    let v = ui.visuals().clone();
-    let pal = crate::theme::of(&v);
+    let pal = crate::theme::pal(ui);
     let p = ui.painter_at(rect.expand(2.0));
     let (bar_w, gap, light_h) = (7.0, 3.0, 6.0);
-    let across = egui::Rangef::point(rect.center().x).expand(bar_w + gap / 2.0);
+    let across = egui::Rangef::point(rect.center().x + 5.0).expand(bar_w + gap / 2.0);
     let lights = Rect::from_x_y_ranges(across, rect.top()..=rect.top() + light_h);
-    let bars = Rect::from_x_y_ranges(across, lights.bottom() + 3.0..=rect.bottom());
+    let bars = Rect::from_x_y_ranges(across, lights.bottom() + 3.0..=rect.bottom() - 7.0);
     for c in 0..2 {
         let light = Rect::from_min_size(pos2(bars.left() + c as f32 * (bar_w + gap), lights.top()), vec2(bar_w, light_h));
-        clip_light(&p, light, state.clip_light(c), pal.meter_bg);
+        clip_light(&p, light, state.clip_light(c), pal.text3);
     }
     ui.interact(lights.expand(3.0), id.with("clip"), Sense::hover()).on_hover_text(clip_tip(state));
     redraw_lights(ui.ctx(), state);
@@ -264,9 +264,6 @@ pub fn stereo_vertical(ui: &mut egui::Ui, rect: Rect, id: egui::Id, state: &Mete
     for c in 0..2 {
         let bar = Rect::from_min_size(pos2(bars.left() + c as f32 * (bar_w + gap), bars.top()), vec2(bar_w, bars.height()));
         p.rect_filled(bar, 2.0, pal.meter_bg);
-        for (from, to, color) in zones() {
-            p.rect_filled(Rect::from_x_y_ranges(bar.x_range(), y_of(to)..=y_of(from)), 0.0, color.gamma_multiply(0.10));
-        }
         let ch = &state.ch[c];
         let fill = |db: f32, alpha: f32| {
             if db <= FLOOR_DB {
@@ -282,20 +279,21 @@ pub fn stereo_vertical(ui: &mut egui::Ui, rect: Rect, id: egui::Id, state: &Mete
         };
         fill(ch.level_db, 0.55);
         fill(ch.rms_db, 1.0);
+        for db in BAR_TICKS {
+            p.hline(bar.x_range(), y_of(db), Stroke::new(1.0, crate::theme::fade(pal.text3, 0.45)));
+        }
         if ch.hold_db > FLOOR_DB {
             let y = y_of(ch.hold_db).max(bar.top() + 1.0);
             p.rect_filled(Rect::from_x_y_ranges(bar.x_range(), y - 2.0..=y), 0.0, zone_color(ch.hold_db));
         }
     }
-    // The scale: ticks across both bars, labels to the left where they fit.
+    // Leave room for the floor label even when the scale is short.
     let font = crate::theme::font(10.0, crate::theme::W::Regular);
-    let mut last_y = f32::INFINITY;
-    for db in TICKS.iter().rev() {
-        let y = y_of(*db).round();
-        p.line_segment([pos2(bars.left(), y), pos2(bars.right(), y)], Stroke::new(1.0, v.panel_fill.gamma_multiply(0.55)));
-        if (last_y - y).abs() >= 12.0 || last_y.is_infinite() {
-            let label = if *db == 0.0 { "0".to_owned() } else { format!("{db:.0}").replace('-', "−") };
-            p.text(pos2(bars.left() - 5.0, y), Align2::RIGHT_CENTER, label, font.clone(), v.weak_text_color());
+    let mut last_y = f32::NEG_INFINITY;
+    for (db, label) in [(0.0, "0"), (-3.0, "−3"), (-6.0, "−6"), (-12.0, "−12"), (-18.0, "−18"), (-24.0, "−24"), (-36.0, "−36"), (-48.0, "−48"), (FLOOR_DB, "−60")] {
+        let y = y_of(db).round();
+        if db == FLOOR_DB || (y - last_y >= 12.0 && y <= bars.bottom().round() - 12.0) {
+            p.text(pos2(bars.left() - 5.0, y), Align2::RIGHT_CENTER, label, font.clone(), pal.text3);
             last_y = y;
         }
     }
@@ -358,9 +356,6 @@ pub fn fader_meter(p: &egui::Painter, track: Rect, state: &MeterState, dimmed: b
     let level = state.ch[0].level_db.max(state.ch[1].level_db);
     let rms = state.ch[0].rms_db.max(state.ch[1].rms_db);
     let hold = state.ch[0].hold_db.max(state.ch[1].hold_db);
-    for (from, to, color) in zones {
-        painter.rect_filled(Rect::from_x_y_ranges(x_of(from)..=x_of(to), track.y_range()), 0, color.gamma_multiply(0.14));
-    }
     for (db, a) in [(level, 0.5 * alpha), (rms, alpha)] {
         if db <= FLOOR_DB {
             continue;
@@ -372,6 +367,9 @@ pub fn fader_meter(p: &egui::Painter, track: Rect, state: &MeterState, dimmed: b
                 painter.rect_filled(Rect::from_x_y_ranges(x0..=x1, track.y_range()), 0, color.gamma_multiply(a));
             }
         }
+    }
+    for db in BAR_TICKS {
+        painter.vline(x_of(db), track.y_range(), Stroke::new(1.0, crate::theme::fade(pal.text3, 0.45)));
     }
     if hold > FLOOR_DB {
         let x = x_of(hold);
@@ -390,9 +388,6 @@ pub fn fader_meter_vertical(p: &egui::Painter, track: Rect, state: &MeterState, 
     let level = state.ch[0].level_db.max(state.ch[1].level_db);
     let rms = state.ch[0].rms_db.max(state.ch[1].rms_db);
     let hold = state.ch[0].hold_db.max(state.ch[1].hold_db);
-    for (from, to, color) in zones {
-        painter.rect_filled(Rect::from_x_y_ranges(track.x_range(), y_of(to)..=y_of(from)), 0, color.gamma_multiply(0.14));
-    }
     for (db, a) in [(level, 0.5 * alpha), (rms, alpha)] {
         if db <= FLOOR_DB {
             continue;
@@ -404,6 +399,9 @@ pub fn fader_meter_vertical(p: &egui::Painter, track: Rect, state: &MeterState, 
                 painter.rect_filled(Rect::from_x_y_ranges(track.x_range(), y0..=y1), 0, color.gamma_multiply(a));
             }
         }
+    }
+    for db in BAR_TICKS {
+        painter.hline(track.x_range(), y_of(db), Stroke::new(1.0, crate::theme::fade(pal.text3, 0.45)));
     }
     if hold > FLOOR_DB {
         let y = y_of(hold);

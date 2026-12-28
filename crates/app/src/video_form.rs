@@ -19,8 +19,8 @@ use egui::{Align2, Pos2, Rect, Sense, vec2};
 use media::{BlendShape, ClipInfo, Crop, Edit, Output, OutputCodec, VideoCodec};
 
 use crate::export_ui::{self, LEVELS, human_bytes, mbps};
-use crate::theme::{self, W};
-use crate::ui_kit::{self, Btn, Choice, ChoiceField, Chosen, Custom, FIELD_W, Item, List, RATIOS, Row, Seg, common_ratio};
+use crate::theme::{self, T_BODY, T_SMALL, W};
+use crate::ui_kit::{self, Btn, Choice, ChoiceField, Chosen, Custom, FIELD_W, Item, RATIOS, Row, Seg, common_ratio};
 
 /// Common heights, offered when smaller than the picture.
 const HEIGHTS: [u32; 6] = [2160, 1440, 1080, 720, 480, 360];
@@ -475,7 +475,7 @@ fn followed(info: &ClipInfo, was: Output, now: Output) -> Output {
 }
 
 /// The settings of a clip made as `edit` says, a row each.
-pub(crate) fn rows(l: &mut List, info: &ClipInfo, edit: &mut Edit, on_picture: &mut bool) {
+pub(crate) fn rows(ui: &mut egui::Ui, info: &ClipInfo, edit: &mut Edit, on_picture: &mut bool) {
     let av1 = media::can_export_av1();
     // AV1 where it can't be made (an edit saved on another computer, an AV1
     // clip here) is H.264, as the export makes it.
@@ -486,35 +486,36 @@ pub(crate) fn rows(l: &mut List, info: &ClipInfo, edit: &mut Edit, on_picture: &
     let mut o = was;
     let id = |what: &str| format!("export_{what}");
     let r = Making { info, edit }.rows();
-    l.row(Row::new("Crop").kid(), |ui| crop_menu(ui, info, &mut o.crop, on_picture));
-    if let (Some(h), _) = l.row(Row::new("Resolution").kid(), |ui| r.resolution.show(ui, &id("height"))) {
+    ui.spacing_mut().item_spacing.y = 0.0;
+    export_row(ui, Row::new("Crop"), |ui| crop_menu(ui, info, &mut o.crop, on_picture));
+    if let Some(h) = export_row(ui, Row::new("Resolution"), |ui| r.resolution.show(ui, &id("height"))) {
         o.height = h;
     }
-    if let (Some(f), _) = l.row(Row::new("Frame rate").kid(), |ui| r.frame_rate.show(ui, &id("fps"))) {
+    if let Some(f) = export_row(ui, Row::new("Frame rate"), |ui| r.frame_rate.show(ui, &id("fps"))) {
         o.fps = f;
     }
     let soft = o.blend_shape == BlendShape::Soft;
-    if let (Some((from, soft)), _) = l.row(blend_row(), |ui| r.blending.show(ui, soft)) {
+    if let Some((from, soft)) = export_row(ui, blend_row(), |ui| r.blending.show(ui, soft)) {
         o.blend_fps = from;
         o.blend_shape = shape(soft);
     }
-    if let (Some(q), _) = l.row(Row::new("Quality").kid(), |ui| r.quality.show(ui, &id("kbps"))) {
+    if let Some(q) = export_row(ui, Row::new("Quality"), |ui| r.quality.show(ui, &id("kbps"))) {
         o.video_kbps = match q {
             Quality::Original => None,
             Quality::Level(i) => Some(export_ui::levels(info, &o)[i]),
             Quality::Kbps(k) => Some(k),
         };
     }
-    if let (Some(mb), _) = l.row(Row::new("Size limit").tip("Size limit", LIMIT_ABOUT).kid(), |ui| r.size_limit.show(ui, &id("size"))) {
+    if let Some(mb) = export_row(ui, Row::new("Size limit").tip("Size limit", LIMIT_ABOUT), |ui| r.size_limit.show(ui, &id("size"))) {
         o.max_mb = mb;
     }
     if let Some(codecs) = Codecs::of(info.codec, av1)
-        && let (Some(c), _) = l.row(Row::new("Codec").kid(), |ui| codecs.show(ui, &id("codec"), o.codec))
+        && let Some(c) = export_row(ui, Row::new("Codec"), |ui| codecs.show(ui, &id("codec"), o.codec))
     {
         o.codec = c;
     }
     if edit.tracks.len() > 1 {
-        l.row(Row::new("Sound").kid(), |ui| {
+        export_row(ui, Row::new("Sound"), |ui| {
             let opts = [
                 Seg { icon: None, label: "All tracks", tip: Some("The mix, then each source on its own track, to rebalance later") },
                 Seg { icon: None, label: "Mix only", tip: Some("Just what you hear: smaller, and some apps only play one track anyway") },
@@ -527,8 +528,50 @@ pub(crate) fn rows(l: &mut List, info: &ClipInfo, edit: &mut Edit, on_picture: &
     if o != was {
         edit.output = followed(info, was, o);
         // What was drawn before the change (the size above) shows it too.
-        l.ui.ctx().request_repaint();
+        ui.ctx().request_repaint();
     }
+}
+
+fn export_row<R>(ui: &mut egui::Ui, row: Row<'_>, control: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let pad = ui_kit::WELL_ROW_PAD;
+    ui_kit::divider(ui, pad);
+    let size = vec2(ui.available_width(), 39.0);
+    let pal = theme::pal(ui);
+    let label = |ui: &mut egui::Ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        ui.add_space(pad);
+        ui.label(theme::text(row.label, T_BODY, W::Regular).color(pal.text));
+        if let Some((title, body)) = row.tip {
+            ui.add_space(5.0);
+            ui_kit::info(ui, title, body);
+        }
+    };
+    let control = |ui: &mut egui::Ui| {
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.add_space(pad);
+            ui.spacing_mut().item_spacing.x = 8.0;
+            control(ui)
+        }).inner
+    };
+    let stacked = size.x < 330.0 && ui.fonts_mut(|fonts| {
+        let font = theme::font(T_BODY, W::Regular);
+        let text_w: f32 = row.label.chars().map(|c| fonts.glyph_width(&font, c)).sum();
+        let tip_w = if row.tip.is_some() { 23.0 } else { 0.0 };
+        size.x < 2.0 * pad + text_w + tip_w + FIELD_W + 8.0
+    });
+    if stacked {
+        ui.add_space(6.0);
+        ui.horizontal(label);
+        ui.add_space(4.0);
+        let out = ui.allocate_ui_with_layout(vec2(size.x, ui_kit::CONTROL_H), egui::Layout::top_down(egui::Align::Min), control);
+        ui.add_space(6.0);
+        return out.inner;
+    }
+    ui.allocate_ui_with_layout(size, egui::Layout::left_to_right(egui::Align::Center), |ui| {
+        ui.set_min_height(size.y);
+        label(ui);
+        control(ui)
+    }).inner
 }
 
 /// Frame blending's row, the same everywhere.
@@ -681,44 +724,50 @@ pub(crate) fn size_card(ui: &mut egui::Ui, id: &str, s: &Sizes) {
     let frame = egui::Frame::new().fill(fill).corner_radius(ui_kit::CARD_RADIUS).inner_margin(egui::Margin::symmetric(s.pad as i8, 11));
     ui_kit::eased_frame(ui, id, frame, |ui| {
         ui.set_width(ui.available_width());
-        ui.spacing_mut().item_spacing.y = 0.0;
-        let name_font = theme::font(13.0, W::Regular);
-        let amount_font = theme::font(13.0, W::Semibold);
-        let painter = ui.painter().clone();
-        let measure = |t: &str, f: &egui::FontId| painter.layout_no_wrap(t.to_owned(), f.clone(), p.text).size().x;
-        let amounts = [s.now.map(human_bytes), s.after.map(if s.about { about } else { human_bytes })].map(|a| a.unwrap_or("…".to_owned()));
-        let names = ["Now", "After"];
-        let name_w = names.iter().map(|n| measure(n, &name_font)).fold(0.0, f32::max) + 14.0;
-        // Room for any size, so the bars keep their length as it changes.
-        let amount_w = amounts.iter().map(|a| measure(a, &amount_font)).fold(measure("~888 MB", &amount_font), f32::max) + 14.0;
-        let most = s.now.max(s.after).unwrap_or(0).max(1) as f32;
-        for (i, (bytes, color)) in [(s.now, p.text3), (s.after, p.text)].into_iter().enumerate() {
-            let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::hover());
-            let y = r.center().y;
-            ui.painter().text(Pos2::new(r.left(), y), Align2::LEFT_CENTER, names[i], name_font.clone(), p.text2);
-            ui.painter().text(Pos2::new(r.right(), y), Align2::RIGHT_CENTER, &amounts[i], amount_font.clone(), if i == 0 { p.text2 } else { p.text });
-            let track = Rect::from_min_max(Pos2::new(r.left() + name_w, y - 3.0), Pos2::new(r.right() - amount_w, y + 3.0));
-            ui.painter().rect_filled(track, 3, p.meter_bg);
-            let share = theme::value(ui.ctx(), id.with(i), bytes.map_or(0.0, |b| b as f32 / most), theme::NORMAL);
-            if share > 0.0 {
-                // Never thinner than it's round.
-                let w = (track.width() * share).clamp(6.0_f32.min(track.width()), track.width());
-                ui.painter().rect_filled(Rect::from_min_size(track.min, vec2(w, track.height())), 3, color);
-            }
-        }
-        ui.add_space(6.0);
-        let small = theme::font(12.5, W::Regular);
-        let words = |ui: &mut egui::Ui, text: &str, color| ui.add(egui::Label::new(egui::RichText::new(text).font(small.clone()).color(color)).wrap());
-        // How much smaller, at the end of the first line of words: drawn
-        // beside them, so nothing under them moves when it comes and goes.
-        let line = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), 0.0));
-        let less = less(s.now, s.after).filter(|_| !s.trouble);
-        let room = line.width() - less.as_ref().map_or(0.0, |t| measure(t, &small) + 12.0);
-        ui.allocate_ui_with_layout(vec2(room, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| words(ui, s.words, if s.trouble { p.warn } else { p.text3 }));
-        if let Some(less) = less {
-            ui.painter().text(line.right_top(), Align2::RIGHT_TOP, less, small.clone(), p.text3);
-        }
+        size_comparison(ui, id, s);
     });
+}
+
+pub(crate) fn size_comparison(ui: &mut egui::Ui, id: egui::Id, s: &Sizes) {
+    let p = theme::pal(ui);
+    ui.spacing_mut().item_spacing.y = 0.0;
+    let name_font = theme::font(T_SMALL, W::Regular);
+    let amount_font = theme::font(T_SMALL, W::Semibold);
+    let painter = ui.painter().clone();
+    let measure = |t: &str, f: &egui::FontId| painter.layout_no_wrap(t.to_owned(), f.clone(), p.text).size().x;
+    let amounts = [s.now.map(human_bytes), s.after.map(if s.about { about } else { human_bytes })].map(|a| a.unwrap_or("…".to_owned()));
+    let names = ["Now", "After"];
+    let name_w = names.iter().map(|n| measure(n, &name_font)).fold(0.0, f32::max) + 14.0;
+    // Room for any size, so the bars keep their length as it changes.
+    let amount_w = amounts.iter().map(|a| measure(a, &amount_font)).fold(measure("~888 MB", &amount_font), f32::max) + 14.0;
+    let most = s.now.max(s.after).unwrap_or(0).max(1) as f32;
+    let after = if s.now == s.after { p.text2 } else { p.text };
+    for (i, (bytes, color)) in [(s.now, p.text3), (s.after, after)].into_iter().enumerate() {
+        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::hover());
+        let y = r.center().y;
+        ui.painter().text(Pos2::new(r.left(), y), Align2::LEFT_CENTER, names[i], name_font.clone(), p.text2);
+        ui.painter().text(Pos2::new(r.right(), y), Align2::RIGHT_CENTER, &amounts[i], amount_font.clone(), if i == 0 { p.text2 } else { p.text });
+        let track = Rect::from_min_max(Pos2::new(r.left() + name_w, y - 3.0), Pos2::new(r.right() - amount_w, y + 3.0));
+        ui.painter().rect_filled(track, 3, p.meter_bg);
+        let share = theme::value(ui.ctx(), id.with(i), bytes.map_or(0.0, |b| b as f32 / most), theme::NORMAL);
+        if share > 0.0 {
+            // Never thinner than it's round.
+            let w = (track.width() * share).clamp(6.0_f32.min(track.width()), track.width());
+            ui.painter().rect_filled(Rect::from_min_size(track.min, vec2(w, track.height())), 3, color);
+        }
+    }
+    ui.add_space(6.0);
+    let small = theme::font(T_SMALL, W::Regular);
+    let words = |ui: &mut egui::Ui, text: &str, color| ui.add(egui::Label::new(egui::RichText::new(text).font(small.clone()).color(color)).wrap());
+    // How much smaller, at the end of the first line of words: drawn
+    // beside them, so nothing under them moves when it comes and goes.
+    let line = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), 0.0));
+    let less = less(s.now, s.after).filter(|_| !s.trouble);
+    let room = line.width() - less.as_ref().map_or(0.0, |t| measure(t, &small) + 12.0);
+    ui.allocate_ui_with_layout(vec2(room, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| words(ui, s.words, if s.trouble { p.warn } else { p.text3 }));
+    if let Some(less) = less {
+        ui.painter().text(line.right_top(), Align2::RIGHT_TOP, less, small.clone(), p.text3);
+    }
 }
 
 #[cfg(test)]

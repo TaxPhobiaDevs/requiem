@@ -1,13 +1,15 @@
 //! A clip plays in its card while the pointer rests on it: after a moment
 //! (passing over a card doesn't start anything), from its start, at its own
 //! frame rate, silently, round and round. One at a time; leaving the card
-//! stops it.
+//! stops it. The card's picture stays until there's a frame to show, which
+//! then fades in over it.
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
 use crate::player::Player;
+use crate::theme;
 
 /// How long the pointer rests on a card before it plays.
 const DELAY: Duration = Duration::from_millis(400);
@@ -16,6 +18,8 @@ pub struct HoverPlay {
     clip: PathBuf,
     since: Instant,
     state: State,
+    /// When its first frame was there to draw (egui time).
+    shown: Option<f64>,
 }
 
 enum State {
@@ -31,7 +35,7 @@ impl HoverPlay {
     /// The pointer is on `clip`'s card this frame.
     pub fn hovering(slot: &mut Option<HoverPlay>, clip: &Path) {
         if slot.as_ref().is_none_or(|h| h.clip != clip) {
-            *slot = Some(HoverPlay { clip: clip.to_path_buf(), since: Instant::now(), state: State::Waiting });
+            *slot = Some(HoverPlay { clip: clip.to_path_buf(), since: Instant::now(), state: State::Waiting, shown: None });
         }
     }
 
@@ -79,10 +83,19 @@ impl HoverPlay {
                     player.seek(0.0);
                     player.play(*duration);
                 }
-                player.update(ctx, false)
+                let size = player.update(ctx, false);
+                if size.is_some() && self.shown.is_none() {
+                    self.shown = Some(ctx.input(|i| i.time));
+                }
+                size
             }
             State::Failed => None,
         }
+    }
+
+    /// How far the playing picture has faded in over the card's own.
+    pub fn faded_in(&self, ctx: &egui::Context) -> f32 {
+        self.shown.map_or(0.0, |at| theme::since(ctx, at, theme::NORMAL))
     }
 
     /// Draw the playing picture into `rect` (filling it, cropped to its

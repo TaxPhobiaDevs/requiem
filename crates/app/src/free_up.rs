@@ -297,7 +297,7 @@ impl Ask {
         match one {
             Some((c, tex)) => {
                 let under = if c.kept_bytes > 0 { format!("{}, and {} for its original recording", c.human_size(), crate::clips::human_bytes(c.kept_bytes)) } else { c.human_size() };
-                crate::library::clip_row(ui, c, tex, Some(&under));
+                crate::library::clip_row(ui, c, tex, &under);
             }
             None => {
                 let left_out = match self.skipped {

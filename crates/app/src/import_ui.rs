@@ -302,7 +302,7 @@ impl App {
             });
             if looking {
                 ui.add_space(6.0);
-                ui.label(theme::text("Still looking: more may be added.", 12.5, theme::W::Regular).color(p.text3));
+                ui.label(theme::text("Still looking: more may be added.", theme::T_SMALL, theme::W::Regular).color(p.text3));
             }
             ui_kit::dialog_buttons(ui, |ui| {
                 let n = chosen.len();

@@ -100,7 +100,7 @@ impl Sections {
     /// what's under the preview is: as dragged, or, `fitted`, what's in it
     /// with all of it showing (then only up to a share of the page). None is
     /// ever too small to use, however small the window.
-    fn of(page: egui::Rect, kept: &crate::settings::SourcesLayout, under: f32, fitted: bool) -> Self {
+    fn of(page: egui::Rect, kept: &crate::settings::SourcesLayout, under: f32, fitted: bool, aspect: f32) -> Self {
         use egui::{Rect, pos2};
         let wide = page.width() - 2.0 * PAD >= crate::library_view::PANEL_FROM;
         // The scenes never push the sound under the layers.
@@ -114,9 +114,14 @@ impl Sections {
         let under = match (fitted, beside) {
             (false, _) => under,
             (true, true) => under.min(h * UNDER_SHARE),
-            (true, false) => h * 0.55,
+            (true, false) => under.min(h * 0.55),
         };
-        let line = page.bottom() - Self::under_within(h, under).round();
+        let mut line = page.bottom() - Self::under_within(h, under).round();
+        if fitted && !beside {
+            let picture_h = (w - 2.0 * OUTSIDE) / aspect;
+            let stage_h = (picture_h + 2.0 * OUTSIDE).max(PREVIEW_LEAST);
+            line = line.min(head.bottom() + stage_h);
+        }
         let preview = Rect::from_min_max(head.left_bottom(), pos2(page.right(), line));
         let docks = Rect::from_min_max(pos2(left, line), page.max);
         if !beside {
@@ -166,12 +171,20 @@ pub(crate) struct SourcesView {
     apps: Vec<capture::Device>,
     /// The preview picture, and which frame it shows.
     preview: Option<(egui::TextureHandle, u64)>,
+    preview_wake: Option<capture::preview::Wake>,
+    recorded_size: Option<(u32, u32)>,
     /// macOS: the preview frame drawn straight from the GPU, and the frames
     /// opened for it (the capture's buffers, each opened once).
     #[cfg(target_os = "macos")]
     preview_gpu: Option<(crate::gpu_frames::Shown, u64)>,
     #[cfg(target_os = "macos")]
     preview_frames: crate::gpu_frames::Frames,
+    /// Windows: the preview frame shared by the capture on the GPU, its size
+    /// and which it is, and the textures opened for them.
+    #[cfg(windows)]
+    preview_shared: Option<(egui::TextureId, (u32, u32), u64)>,
+    #[cfg(windows)]
+    preview_textures: crate::gpu_frames::PreviewTextures,
     /// Preview frames shown in the current second, when it started, and the
     /// rate over the last full second.
     preview_rate: (u32, Option<Instant>, u32),
@@ -242,7 +255,7 @@ pub(crate) type PreviewSetup = (capture::VideoSource, capture::VideoSize, u32, O
 /// goes after the name, in its room. The clip's mix's meter starts there
 /// too.
 fn name_width(row_w: f32) -> f32 {
-    (row_w - 36.0 - GEAR_ROOM - MIN_FADER - 66.0 - 26.0 - 12.0).clamp(48.0, NAME_W)
+    (row_w - 36.0 - MIN_FADER - SOUND_TAIL).clamp(48.0, NAME_W)
 }
 
 /// A row's (or a strip's) fill in a section's list: `selected`, or the
@@ -253,12 +266,16 @@ pub(crate) fn row_fill(pal: &crate::theme::Pal, selected: bool, hover: f32) -> C
 
 /// What a row keeps at its right end for its settings button.
 const GEAR_ROOM: f32 = 36.0;
+const SOUND_GAP: f32 = 6.0;
+const SOUND_BUTTON_W: f32 = 26.0;
+const DB_W: f32 = 66.0;
+const SOUND_TAIL: f32 = DB_W + SOUND_BUTTON_W + 2.0 * SOUND_GAP;
 
 /// A row's settings button, in `rect` (drawn while `shown`): whether it was
 /// clicked. Hidden, it takes no clicks (the row has them).
 fn settings_button(ui: &mut egui::Ui, id: egui::Id, rect: egui::Rect, shown: bool, tip: &str) -> bool {
     use crate::theme;
-    if !shown {
+    if !shown && !ui.memory(|m| m.has_focus(id)) {
         return false;
     }
     let pal = theme::pal(ui);
@@ -268,6 +285,7 @@ fn settings_button(ui: &mut egui::Ui, id: egui::Id, rect: egui::Rect, shown: boo
     }
     let ink = if r.hovered() { pal.text } else { pal.text2 };
     ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, egui_phosphor::regular::SLIDERS_HORIZONTAL, egui::FontId::proportional(15.0), ink);
+    crate::ui_kit::focus_ring(ui, &r, 5);
     r.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
 }
 
@@ -332,12 +350,13 @@ fn sound_icon(s: &AudioSourceCfg) -> &'static str {
 pub(crate) fn mute_button(ui: &mut egui::Ui, muted: &mut bool) {
     use crate::theme;
     let pal = theme::pal(ui);
-    let (r, resp) = ui.allocate_exact_size(egui::vec2(26.0, 24.0), Sense::click());
+    let (r, resp) = ui.allocate_exact_size(egui::vec2(SOUND_BUTTON_W, 24.0), Sense::click());
     let hv = theme::toggle(ui.ctx(), resp.id.with("hv"), resp.hovered(), theme::FAST);
     let on = theme::toggle(ui.ctx(), resp.id.with("on"), *muted, theme::FAST);
     ui.painter().rect_filled(r, 4, theme::mix(theme::mix(pal.control, pal.control_h, hv), pal.warn, on));
     let glyph = if *muted { egui_phosphor::regular::SPEAKER_SLASH } else { egui_phosphor::regular::SPEAKER_HIGH };
     ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, glyph, egui::FontId::proportional(14.0), theme::mix(pal.text2, Color32::from_rgb(20, 21, 24), on));
+    crate::ui_kit::focus_ring(ui, &resp, 4);
     if resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(if *muted { "Unmute" } else { "Mute: left out of your clips, till you unmute it" }).clicked() {
         *muted = !*muted;
     }
@@ -354,6 +373,7 @@ impl App {
     }
     pub(crate) fn sources_page(&mut self, ui: &mut egui::Ui) {
         let now = Instant::now();
+        let profile = log::log_enabled!(target: "requiem::perf::sources", log::Level::Trace);
         // Opening the page: start the meters from silence. Their last state is
         // stale, and the peak held since the last read could be from minutes ago
         // (meters keep collecting while a recording runs).
@@ -370,13 +390,6 @@ impl App {
         }
         let dt = self.sources_view.last_frame.map_or(0.0, |t| (now - t).as_secs_f32()).min(0.2);
         self.sources_view.last_frame = Some(now);
-        // Meters and the preview move: keep repainting while this page is open,
-        // twice per frame of the preview (the recording's frame rate: once
-        // per frame missed some, the two not lining up), else about 60 times
-        // a second.
-        let every = if capture::preview::AVAILABLE { Duration::from_secs_f64(0.5 / self.settings.fps.max(1) as f64) } else { Duration::from_millis(16) };
-        crate::ui_kit::repaint_after(ui.ctx(), every);
-
         // Adjusting the camera, or a crop on all of a picture: a page of its
         // own, in Sources' place.
         if self.camera_panel.is_some() {
@@ -397,7 +410,10 @@ impl App {
         let inner = ui.max_rect();
         let top = 4.0;
         let page = egui::Rect::from_min_max(inner.min - egui::vec2(PAD, top), inner.max + egui::vec2(PAD, 0.0));
-        let places = self.sections(ui.ctx(), page);
+        let frame = self.pull_preview(ui.ctx());
+        let preview_ready = profile.then(Instant::now);
+        let preview_aspect = frame.as_ref().map(|f| (f.width, f.height)).or_else(|| self.preview_size()).map_or(aspect, |(w, h)| w as f32 / h.max(1) as f32);
+        let places = self.sections(ui.ctx(), page, preview_aspect);
         // A click anywhere nothing else takes it (the heading, the panel,
         // round the preview and the lists; under them all, so only there)
         // lets go of what's selected. Not one that only closes a menu.
@@ -409,7 +425,10 @@ impl App {
         self.source_keys(head_ui.ctx(), aspect);
         self.sources_head(&mut head_ui, places.scenes.is_some());
         let mut under = child(ui, egui::Rect::from_min_max(places.preview.min, page.max - egui::vec2(PAD, 0.0)));
-        let frame = crate::ui_kit::arrive(&mut under, |ui| self.scene_editor(ui, &places, aspect, now, dt));
+        crate::ui_kit::arrive(&mut under, |ui| self.scene_editor(ui, &places, aspect, (frame.as_deref(), preview_aspect), now, dt));
+        if let Some(ready) = preview_ready {
+            log::trace!(target: "requiem::perf::sources", "preview and meter preparation {} us, Sources layout through editor {} us", (ready - now).as_micros(), ready.elapsed().as_micros());
+        }
         if let Some(scenes) = places.scenes {
             self.sources_panel(&mut child(ui, egui::Rect::from_min_max(scenes.min + egui::vec2(0.0, top), scenes.max)));
             crate::ui_kit::split_line(ui, scenes_line(), scenes.right_top(), scenes.right_bottom(), "Drag to resize the scenes. Double-click for their usual width.");
@@ -423,13 +442,15 @@ impl App {
 
     /// Where `page`'s sections are this frame, the lines between them
     /// dragged and double-clicked as they are now.
-    fn sections(&mut self, ctx: &egui::Context, page: egui::Rect) -> Sections {
+    fn sections(&mut self, ctx: &egui::Context, page: egui::Rect, aspect: f32) -> Sections {
         use crate::ui_kit::{Split, split_moved};
-        let fit = self.layers_height().max(self.sound_height());
+        let layers = self.layers_height();
+        let sound = self.sound_height();
         let kept = &mut self.settings.sources_layout;
         // As the last frame's lines have them, to keep what's dragged within
         // what the window has room for now.
-        let was = Sections::of(page, kept, kept.under.unwrap_or(fit), kept.under.is_none());
+        let was = Sections::of(page, kept, kept.under.unwrap_or(layers.max(sound)), kept.under.is_none(), aspect);
+        let fit = if was.sound.is_some() { layers.max(sound) } else { layers + sound };
         match split_moved(ctx, scenes_line()) {
             Split::To(x) => kept.scenes = Some((x - page.left()).round().clamp(*SCENES_W.start(), *SCENES_W.end())),
             Split::Fit => kept.scenes = None,
@@ -455,7 +476,7 @@ impl App {
         // not at once; dragged, it's where the pointer is.
         let secs = if dragged { 0.0 } else { crate::theme::NORMAL };
         let under = crate::theme::value(ctx, egui::Id::new("scene_docks_h"), kept.under.unwrap_or(fit), secs);
-        Sections::of(page, kept, under, kept.under.is_none())
+        Sections::of(page, kept, under, kept.under.is_none(), aspect)
     }
 
     /// Nothing selected: no source or group, none picked, not cropping.
@@ -469,8 +490,8 @@ impl App {
     /// its layers and the preset's sound (the same in every scene), side by
     /// side, or, in a narrow window, one under another in one list. Their
     /// headings stay where they are as their rows scroll. A source's
-    /// settings are in a dialog (see `inspector_ui`). The frame shown.
-    fn scene_editor(&mut self, ui: &mut egui::Ui, places: &Sections, aspect: f32, now: Instant, dt: f32) -> Option<std::sync::Arc<capture::preview::PreviewFrame>> {
+    /// settings are in a dialog (see `inspector_ui`).
+    fn scene_editor(&mut self, ui: &mut egui::Ui, places: &Sections, aspect: f32, (frame, preview_aspect): (Option<&capture::preview::PreviewFrame>, f32), now: Instant, dt: f32) {
         use egui::{Rect, pos2, vec2};
         let pal = crate::theme::pal(ui);
         // A section's own `Ui`, its margins off its sides.
@@ -486,13 +507,13 @@ impl App {
         ui.painter().rect_filled(places.preview, 0, pal.ground);
         let mut stage = ui.new_child(egui::UiBuilder::new().max_rect(places.preview));
         stage.set_clip_rect(places.preview.intersect(ui.clip_rect()));
-        let frame = self.picture_column(&mut stage);
+        self.picture_column(&mut stage, frame, preview_aspect);
         let tip = "Drag to resize the preview and what's under it. Double-click to fit them again.";
         if let Some(sound) = places.sound {
             let mut lui = section(ui, places.layers, PAD, PAD_INNER);
             self.layers_head(&mut lui, aspect);
             crate::ui_kit::scroll_beside(&mut lui, "scene_layers", PAD_INNER, |ui| {
-                self.layers_rows(ui, frame.as_deref(), aspect);
+                self.layers_rows(ui, frame, aspect);
                 ui.add_space(PAD_BOTTOM);
             });
             let mut sui = section(ui, sound, PAD_INNER, PAD);
@@ -511,7 +532,7 @@ impl App {
             let mut both = section(ui, places.layers, PAD, PAD);
             crate::ui_kit::scroll(&mut both, "scene_lists", |ui| {
                 self.layers_head(ui, aspect);
-                self.layers_rows(ui, frame.as_deref(), aspect);
+                self.layers_rows(ui, frame, aspect);
                 ui.add_space(PAD_BOTTOM);
                 let y = ui.cursor().top();
                 ui.painter().hline(ui.max_rect().x_range().expand(PAD), y, egui::Stroke::new(1.0, pal.line));
@@ -528,7 +549,6 @@ impl App {
         let y = places.preview.bottom();
         crate::ui_kit::split_line(ui, under_line(), pos2(places.preview.left(), y), pos2(places.preview.right(), y), tip);
         ui.allocate_rect(ui.max_rect(), Sense::hover());
-        frame
     }
 
     /// How tall the layers are with all of them showing: their head, then a
@@ -541,9 +561,8 @@ impl App {
                 Some(g) => usize::from(g.members.first() == Some(l)) + usize::from(!g.collapsed),
                 None => 1,
             })
-            .sum::<usize>()
-            .max(1);
-        PAD_TOP + SECTION_HEAD + HEAD_GAP + rows as f32 * (ROW_H + 2.0) + PAD_BOTTOM
+            .sum::<usize>();
+        PAD_TOP + SECTION_HEAD + HEAD_GAP + rows as f32 * ROW_H + rows.saturating_sub(1) as f32 * 2.0 + PAD_BOTTOM
     }
 
     /// How tall the sound is with all of it showing: its head, then the
@@ -553,8 +572,9 @@ impl App {
         if self.settings.sound_layout == crate::settings::SoundLayout::Strips {
             return head + STRIP_H + STRIP_BAR + 4.0;
         }
-        let rows = 1 + self.settings.audio_sources.len().max(1);
-        head + rows as f32 * (ROW_H + 6.0) + PAD_BOTTOM
+        let n = self.settings.audio_sources.len();
+        let empty = if n == 0 { 32.0 } else { 0.0 };
+        head + (1 + n) as f32 * (ROW_H + 4.0) + n as f32 * 2.0 + empty + PAD_BOTTOM
     }
 
     /// The capture's newest preview frame, taken (so the next is made),
@@ -562,7 +582,11 @@ impl App {
     /// same picture (the page looks as it did straight away). Every frame
     /// the preview's shown (on the page, or on a monitor).
     pub(crate) fn pull_preview(&mut self, ctx: &egui::Context) -> Option<std::sync::Arc<capture::preview::PreviewFrame>> {
-        capture::preview::request();
+        let wake = self.sources_view.preview_wake.get_or_insert_with(|| {
+            let ctx = ctx.clone();
+            std::sync::Arc::new(move || ctx.request_repaint_after(Duration::from_micros(1)))
+        });
+        capture::preview::request_with_wake(wake);
         let setup = self.video_preview.as_ref().map(|(w, _)| w.clone());
         let frame = match capture::preview::latest() {
             Some(f) => {
@@ -573,14 +597,14 @@ impl App {
             }
             None => self.sources_view.last_preview.as_ref().filter(|(was, _)| Some(was) == setup.as_ref()).map(|(_, f)| f.clone()),
         };
+        self.sources_view.recorded_size = frame.as_ref().map(|f| f.recorded);
         self.update_preview_texture(ctx, frame.as_deref());
         frame
     }
 
     /// The preview, as big as its section has room for with the margin round
-    /// it, in the middle of it. The frame shown.
-    fn picture_column(&mut self, ui: &mut egui::Ui) -> Option<std::sync::Arc<capture::preview::PreviewFrame>> {
-        let frame = self.pull_preview(ui.ctx());
+    /// it, in the middle of it.
+    fn picture_column(&mut self, ui: &mut egui::Ui, frame: Option<&capture::preview::PreviewFrame>, aspect: f32) {
         // Which listed apps are open, for their status; cheap, so every 2 s.
         let apps_mode = matches!(self.settings.capture, CaptureTarget::Apps { .. });
         if apps_mode && self.sources_view.apps_checked.is_none_or(|t| t.elapsed() > Duration::from_secs(2)) {
@@ -588,15 +612,14 @@ impl App {
             self.windowed_apps = capture::list_windowed_apps();
         }
         if capture::preview::AVAILABLE {
-            self.preview_picture(ui, frame.as_deref(), ui.max_rect());
+            self.preview_picture(ui, frame, ui.max_rect(), aspect);
         }
-        frame
     }
 
     /// The video's size and frame rate as recorded (as the last preview
     /// frame had it; before one, as it will be), for the heading.
     pub(crate) fn video_size_text(&self) -> String {
-        let size = self.sources_view.last_preview.as_ref().map(|(_, f)| f.recorded).or_else(|| capture::frame_size(&self.video_source(), self.settings.video_size()));
+        let size = self.sources_view.recorded_size.or_else(|| capture::frame_size(&self.video_source(), self.settings.video_size()));
         size.map_or_else(|| format!("{} fps", self.settings.fps), |(w, h)| format!("{w}×{h} · {} fps", self.settings.fps))
     }
 
@@ -608,7 +631,7 @@ impl App {
         ui.horizontal(|ui| {
             ui.set_height(SECTION_HEAD);
             ui.spacing_mut().item_spacing.x = 8.0;
-            ui.label(theme::text("Layers", 15.0, W::Semibold).color(pal.text));
+            ui.label(theme::text("Layers", theme::T_TITLE, W::Semibold).color(pal.text));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| self.video_add_menu(ui, aspect));
         });
         ui.add_space(HEAD_GAP);
@@ -652,6 +675,7 @@ impl App {
         crate::demo::mark(ui.ctx(), || format!("row:{}", self.settings.layer_title(layer)), rect);
         let hv = theme::toggle(ui.ctx(), resp.id.with("hv"), resp.hovered() || held, theme::FAST);
         ui.painter().rect_filled(rect, 6, row_fill(pal, selected, hv));
+        crate::ui_kit::focus_ring(ui, &resp, 6);
         if resp.hovered() {
             self.canvas.card_hover = Some(layer);
         }
@@ -668,7 +692,8 @@ impl App {
         if eye.hovered() {
             painter.rect_filled(eye_rect, 5, pal.control_h);
         }
-        painter.text(eye_rect.center(), Align2::CENTER_CENTER, if on { icon::EYE } else { icon::EYE_SLASH }, FontId::proportional(15.0), if on { pal.text2 } else { pal.text3 });
+        painter.text(eye_rect.center(), Align2::CENTER_CENTER, if on { icon::EYE } else { icon::EYE_SLASH }, FontId::proportional(15.0), if on { pal.text2 } else { theme::fade(pal.text2, 0.55) });
+        crate::ui_kit::focus_ring(ui, &eye, 5);
         let eye = eye.on_hover_text(if on { "Hide it: out of your clips, its settings kept  (H)" } else { "Show it: back in your clips  (H)" }).on_hover_cursor(egui::CursorIcon::PointingHand);
         if eye.clicked() {
             let was = self.arrangement();
@@ -686,7 +711,8 @@ impl App {
                 painter.rect_filled(lock_rect, 5, pal.control_h);
             }
             let glyph = if locked { icon::LOCK_SIMPLE } else { icon::LOCK_SIMPLE_OPEN };
-            painter.text(lock_rect.center(), Align2::CENTER_CENTER, glyph, FontId::proportional(14.0), if locked { pal.text2 } else { pal.text3 });
+            painter.text(lock_rect.center(), Align2::CENTER_CENTER, glyph, FontId::proportional(14.0), if locked { pal.text2 } else { theme::fade(pal.text2, 0.55) });
+            crate::ui_kit::focus_ring(ui, &lock, 5);
             let ctrl = crate::shortcuts::cmd_name();
             let tip = if locked { format!("Unlock it: it moves on the preview again  ({ctrl}+Shift+L)") } else { format!("Lock it: it can't be moved on the preview, and clicks go through it  ({ctrl}+Shift+L)") };
             if lock.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
@@ -722,7 +748,7 @@ impl App {
             Some(mut draft) => {
                 let field = egui::Rect::from_min_max(pos2(x - 4.0, rect.top() + 3.0), pos2(right, rect.bottom() - 3.0));
                 let mut fui = ui.new_child(egui::UiBuilder::new().max_rect(field).layout(egui::Layout::left_to_right(egui::Align::Center)));
-                if name_field(&mut fui, rename_id, &mut draft, theme::font(13.5, W::Medium), field.width()) {
+                if name_field(&mut fui, rename_id, &mut draft, theme::font(theme::T_BODY, W::Medium), field.width()) {
                     ui.data_mut(|d| d.remove::<String>(draft_id));
                     if draft != name {
                         let was = self.arrangement();
@@ -739,12 +765,12 @@ impl App {
                 }
                 let problem = warn.filter(|_| on).map(|_| self.layer_problem(layer).unwrap_or_else(|| line.clone()));
                 let room = (right - x).max(10.0);
-                let g = painter.layout_job(crate::ui_kit::single_line_job(&name, theme::font(13.5, W::Medium), dim(pal.text), if problem.is_some() { room * 0.55 } else { room }));
+                let g = painter.layout_job(crate::ui_kit::single_line_job(&name, theme::font(theme::T_BODY, W::Medium), dim(pal.text), if problem.is_some() { room * 0.55 } else { room }));
                 let name_w = g.size().x;
                 painter.galley(pos2(x, cy - g.size().y / 2.0), g, pal.text);
                 x += name_w + 8.0;
                 if let Some(p) = problem {
-                    let g = painter.layout_job(crate::ui_kit::single_line_job(&p, theme::font(12.5, W::Regular), pal.warn, (right - x).max(10.0)));
+                    let g = painter.layout_job(crate::ui_kit::single_line_job(&p, theme::font(theme::T_SMALL, W::Regular), pal.warn, (right - x).max(10.0)));
                     painter.galley(pos2(x, cy - g.size().y / 2.0), g, pal.warn);
                 }
             }
@@ -1051,7 +1077,7 @@ impl App {
         ui.horizontal(|ui| {
             ui.set_height(SECTION_HEAD);
             ui.spacing_mut().item_spacing.x = 8.0;
-            ui.add(egui::Label::new(theme::text("Sound", 15.0, W::Semibold).color(pal.text)).sense(Sense::hover())).on_hover_text("The preset's sound: the same in every scene");
+            ui.add(egui::Label::new(theme::text("Sound", theme::T_TITLE, W::Semibold).color(pal.text)).sense(Sense::hover())).on_hover_text("The preset's sound: the same in every scene");
             if !self.rec_state.idle() {
                 let mic = if cfg!(target_os = "linux") { ", noise removal" } else { ", noise removal and which microphone" };
                 let stop = format!("Stop {}", self.rec_state.words());
@@ -1105,7 +1131,7 @@ impl App {
                     }
                 }
                 if n == 0 {
-                    ui.label(theme::text(NO_SOUND, 12.5, W::Regular).color(pal.text3));
+                    ui.label(theme::text(NO_SOUND, theme::T_SMALL, W::Regular).color(pal.text3));
                 }
             });
             ui.add_space(STRIP_BAR);
@@ -1138,7 +1164,7 @@ impl App {
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 ui.add_space(10.0);
-                ui.label(theme::text(NO_SOUND, 12.5, W::Regular).color(pal.text3));
+                ui.label(theme::text(NO_SOUND, theme::T_SMALL, W::Regular).color(pal.text3));
             });
         }
         if let Some((i, a)) = menu_action {
@@ -1158,22 +1184,24 @@ impl App {
         let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H + 4.0), Sense::click());
         let hv = theme::toggle(ui.ctx(), resp.id.with("hv"), resp.hovered(), theme::FAST);
         ui.painter().rect_filled(rect, 6, row_fill(pal, false, hv));
+        crate::ui_kit::focus_ring(ui, &resp, 6);
         let cy = rect.center().y;
-        let right = rect.right() - GEAR_ROOM;
         ui.painter().text(pos2(rect.left() + 18.0, cy), Align2::CENTER_CENTER, egui_phosphor::regular::WAVEFORM, FontId::proportional(16.0), pal.text2);
-        ui.painter().text(pos2(rect.left() + 36.0, cy), Align2::LEFT_CENTER, "Clip mix", theme::font(13.5, W::Medium), pal.text);
+        ui.painter().text(pos2(rect.left() + 36.0, cy), Align2::LEFT_CENTER, "Clip mix", theme::font(theme::T_BODY, W::Medium), pal.text);
         let view = &self.sources_view;
         let readout = format!("{} dB", view.master.readout().replace('-', "−"));
-        let peak_w = 64.0;
-        ui.painter().text(pos2(right - 4.0, cy), Align2::RIGHT_CENTER, readout, theme::font(12.5, W::Medium), view.master.readout_color(ui.visuals()));
-        let meter_rect = egui::Rect::from_min_max(pos2(rect.left() + 36.0 + name_width(rect.width()), cy - 7.0), pos2(right - 4.0 - peak_w, cy + 7.0));
+        let track_end = rect.right() - SOUND_TAIL;
+        let value_right = rect.right() - SOUND_BUTTON_W - 2.0 * SOUND_GAP;
+        ui.painter().text(pos2(value_right, cy), Align2::RIGHT_CENTER, readout, theme::font(theme::T_SMALL, W::Medium), view.master.readout_color(ui.visuals()));
+        // The stereo meter uses 7 px for the clip lights and 6 px before them.
+        let meter_rect = egui::Rect::from_min_max(pos2(rect.left() + 36.0 + name_width(rect.width()), cy - 6.0), pos2(track_end + 13.0, cy + 6.0));
         if meter_rect.width() > 20.0 {
             let mut mui = ui.new_child(egui::UiBuilder::new().max_rect(meter_rect).layout(egui::Layout::top_down(egui::Align::Min)));
             let style = meter::Style { bar_h: 5.0, gap: 2.0, scale: false, dimmed: false };
             meter::stereo(&mut mui, egui::Id::new("mix_row_meter"), &view.master, &style);
         }
-        let gear_rect = egui::Rect::from_center_size(pos2(rect.right() - GEAR_ROOM / 2.0, cy), vec2(26.0, 26.0));
-        let gear = settings_button(ui, resp.id.with("gear"), gear_rect, ui.rect_contains_pointer(rect), "Its settings: the limiter  (double-click it)");
+        let gear_rect = egui::Rect::from_center_size(pos2(rect.right() - SOUND_BUTTON_W / 2.0, cy), vec2(SOUND_BUTTON_W, 26.0));
+        let gear = settings_button(ui, resp.id.with("gear"), gear_rect, ui.rect_contains_pointer(rect) || resp.has_focus(), "Its settings: the limiter  (double-click it)");
         if crate::ui_kit::double_clicked(&resp.on_hover_text("Every source in the clip's sound, mixed: what people hear")) || gear {
             self.sources_view.editing = Some(crate::inspector_ui::Editing::Mix);
         }
@@ -1201,11 +1229,12 @@ impl App {
         let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
         let hv = theme::toggle(ui.ctx(), resp.id.with("hv"), resp.hovered(), theme::FAST);
         ui.painter().rect_filled(rect, 6, row_fill(pal, false, hv));
+        crate::ui_kit::focus_ring(ui, &resp, 6);
         let at = StripParts::of(rect);
         let master = &self.sources_view.master;
         ui.painter().text(at.icon.center(), Align2::CENTER_CENTER, egui_phosphor::regular::WAVEFORM, FontId::proportional(16.0), pal.text2);
-        ui.painter().text(at.name.center(), Align2::CENTER_CENTER, "Clip mix", theme::font(12.5, W::Medium), pal.text);
-        ui.painter().text(at.value.center(), Align2::CENTER_CENTER, format!("{} dB", master.readout().replace('-', "−")), theme::font(12.5, W::Medium), master.readout_color(ui.visuals()));
+        ui.painter().text(at.name.center(), Align2::CENTER_CENTER, "Clip mix", theme::font(theme::T_SMALL, W::Medium), pal.text);
+        ui.painter().text(at.value.center(), Align2::CENTER_CENTER, format!("{} dB", master.readout().replace('-', "−")), theme::font(theme::T_SMALL, W::Medium), master.readout_color(ui.visuals()));
         ui.interact(at.value, resp.id.with("peak"), Sense::hover()).on_hover_text("Its loudest peak in the last few seconds");
         meter::stereo_vertical(ui, at.level, egui::Id::new("mix_strip_meter"), master);
         let gear = strip_settings(ui, resp.id.with("gear"), at.buttons.center(), "Its settings: the limiter  (double-click it)");
@@ -1231,6 +1260,7 @@ impl App {
         let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
         let hv = theme::toggle(ui.ctx(), resp.id.with("hv"), resp.hovered(), theme::FAST);
         ui.painter().rect_filled(rect, 6, row_fill(pal, false, hv));
+        crate::ui_kit::focus_ring(ui, &resp, 6);
         let s = &self.settings.audio_sources[i];
         let on = s.enabled;
         let dim = |c: Color32| if on { c } else { theme::fade(c, 0.5) };
@@ -1259,7 +1289,7 @@ impl App {
         match ui.data(|d| d.get_temp::<String>(draft_id)).filter(|_| !in_dialog) {
             Some(mut draft) => {
                 let mut fui = ui.new_child(egui::UiBuilder::new().max_rect(name_rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
-                if name_field(&mut fui, rename_id, &mut draft, theme::font(12.5, W::Medium), name_rect.width()) {
+                if name_field(&mut fui, rename_id, &mut draft, theme::font(theme::T_SMALL, W::Medium), name_rect.width()) {
                     ui.data_mut(|d| d.remove::<String>(draft_id));
                     self.settings.audio_sources[i].name = draft;
                 } else {
@@ -1270,7 +1300,7 @@ impl App {
                 if !in_dialog {
                     forget_name_field(ui, rename_id);
                 }
-                let g = ui.painter().layout_job(crate::ui_kit::single_line_job(&s.name, theme::font(12.5, W::Medium), dim(if s.muted { pal.text2 } else { pal.text }), name_rect.width()));
+                let g = ui.painter().layout_job(crate::ui_kit::single_line_job(&s.name, theme::font(theme::T_SMALL, W::Medium), dim(if s.muted { pal.text2 } else { pal.text }), name_rect.width()));
                 ui.painter().galley(name_rect.center() - g.size() / 2.0, g, pal.text);
                 ui.interact(name_rect, resp.id.with("name"), Sense::hover()).on_hover_text(s.name.clone());
             }
@@ -1288,7 +1318,7 @@ impl App {
             let mut mui = ui.new_child(egui::UiBuilder::new().max_rect(egui::Rect::from_center_size(left.center(), STRIP_BUTTON)));
             mute_button(&mut mui, &mut source.muted);
         } else {
-            ui.painter().text(at.level.center(), Align2::CENTER_CENTER, "Off", theme::font(12.5, W::Regular), pal.text3);
+            ui.painter().text(at.level.center(), Align2::CENTER_CENTER, "Off", theme::font(theme::T_SMALL, W::Regular), dim(pal.text2));
         }
         // Volume applies live, even mid-recording.
         let s = &self.settings.audio_sources[i];
@@ -1322,20 +1352,25 @@ impl App {
         let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H + 4.0), Sense::click());
         let hv = theme::toggle(ui.ctx(), resp.id.with("hv"), resp.hovered(), theme::FAST);
         ui.painter().rect_filled(rect, 6, row_fill(pal, false, hv));
+        crate::ui_kit::focus_ring(ui, &resp, 6);
         let s = &self.settings.audio_sources[i];
         let on = s.enabled;
         let dim = |c: Color32| if on { c } else { theme::fade(c, 0.5) };
         let cy = rect.center().y;
         let glyph = sound_icon(s);
         let lead = egui::Rect::from_center_size(pos2(rect.left() + 18.0, cy), vec2(17.0, 17.0));
-        let own = match &s.kind {
-            SourceKind::App { bundle_id, .. } => crate::app_icons::paint(ui, &mut self.app_icons, &bundle_id.clone(), lead),
-            _ => false,
-        };
-        let s = &self.settings.audio_sources[i];
-        if !own {
-            ui.painter().text(lead.center(), Align2::CENTER_CENTER, glyph, FontId::proportional(16.0), dim(pal.text2));
+        let gear_id = resp.id.with("gear");
+        let show_gear = ui.rect_contains_pointer(rect) || resp.has_focus() || ui.memory(|m| m.has_focus(gear_id));
+        if !show_gear {
+            let own = match &s.kind {
+                SourceKind::App { bundle_id, .. } => crate::app_icons::paint(ui, &mut self.app_icons, &bundle_id.clone(), lead),
+                _ => false,
+            };
+            if !own {
+                ui.painter().text(lead.center(), Align2::CENTER_CENTER, glyph, FontId::proportional(16.0), dim(pal.text2));
+            }
         }
+        let s = &self.settings.audio_sources[i];
         let name_w = name_width(rect.width());
         // Being renamed (Rename in its menu): a box for its name, over its
         // controls too, till Enter or a click away. Not while its settings
@@ -1348,7 +1383,7 @@ impl App {
         if let Some(mut draft) = renaming {
             let field = egui::Rect::from_min_max(pos2(rect.left() + 32.0, rect.top() + 5.0), pos2(rect.right() - GEAR_ROOM, rect.bottom() - 5.0));
             let mut fui = ui.new_child(egui::UiBuilder::new().max_rect(field).layout(egui::Layout::left_to_right(egui::Align::Center)));
-            if name_field(&mut fui, rename_id, &mut draft, theme::font(13.5, W::Medium), field.width()) {
+            if name_field(&mut fui, rename_id, &mut draft, theme::font(theme::T_BODY, W::Medium), field.width()) {
                 ui.data_mut(|d| d.remove::<String>(draft_id));
                 self.settings.audio_sources[i].name = draft;
             } else {
@@ -1364,7 +1399,7 @@ impl App {
         // length.
         let problem = status_text(channel.status()).filter(|_| on);
         let mark_room = if problem.is_some() { 22.0 } else { 0.0 };
-        let name_job = crate::ui_kit::single_line_job(&s.name, theme::font(13.5, W::Medium), dim(if s.muted { pal.text2 } else { pal.text }), name_w - 8.0 - mark_room);
+        let name_job = crate::ui_kit::single_line_job(&s.name, theme::font(theme::T_BODY, W::Medium), dim(if s.muted { pal.text2 } else { pal.text }), name_w - 8.0 - mark_room);
         let g = ui.painter().layout_job(name_job);
         let name_end = rect.left() + 36.0 + g.size().x;
         ui.painter().galley(pos2(rect.left() + 36.0, cy - g.size().y / 2.0), g, pal.text);
@@ -1373,30 +1408,34 @@ impl App {
             ui.painter().text(r.center(), Align2::CENTER_CENTER, egui_phosphor::regular::WARNING, FontId::proportional(14.0), color(pal));
             ui.interact(r, resp.id.with("problem"), Sense::hover()).on_hover_text(text);
         }
-        // The fader, its value and mute, in what's left of the row (but its
-        // settings button's room).
-        let controls = egui::Rect::from_min_max(pos2(rect.left() + 36.0 + name_w, rect.top()), pos2(rect.right() - GEAR_ROOM, rect.bottom()));
+        // The fader, its value and mute, in what's left of the row.
+        let track_start = rect.left() + 36.0 + name_w;
+        let track_end = rect.right() - SOUND_TAIL;
+        let mute_left = rect.right() - SOUND_BUTTON_W;
+        let controls = egui::Rect::from_min_max(pos2(track_start, rect.top()), pos2(mute_left - SOUND_GAP, rect.bottom()));
         if on {
             let mut cui = ui.new_child(egui::UiBuilder::new().max_rect(controls).layout(egui::Layout::left_to_right(egui::Align::Center)));
-            cui.spacing_mut().item_spacing.x = 6.0;
+            cui.spacing_mut().item_spacing.x = SOUND_GAP;
             let source = &mut self.settings.audio_sources[i];
-            let fader_w = (controls.width() - 66.0 - 26.0 - 12.0).max(40.0);
+            let fader_w = (track_end - track_start).max(40.0);
             let state = if source.muted { &meters.input } else { &meters.output };
             let fresp = fader(&mut cui, &mut source.volume_db, state, source.muted, fader_w, &source.id);
             volume_value(&mut cui, &mut source.volume_db, fresp.secondary_clicked(), &source.id);
-            mute_button(&mut cui, &mut source.muted);
+            let mute = egui::Rect::from_min_max(pos2(mute_left, rect.top()), rect.max);
+            let mut mui = ui.new_child(egui::UiBuilder::new().id_salt("mute").max_rect(mute).layout(egui::Layout::left_to_right(egui::Align::Center)));
+            mute_button(&mut mui, &mut source.muted);
         } else {
-            ui.painter().text(pos2(rect.right() - GEAR_ROOM - 6.0, cy), Align2::RIGHT_CENTER, "Off", theme::font(12.5, W::Regular), pal.text3);
+            ui.painter().text(pos2(track_end + DB_W, cy), Align2::RIGHT_CENTER, "Off", theme::font(theme::T_SMALL, W::Regular), theme::fade(pal.text2, 0.55));
         }
         // Volume applies live, even mid-recording.
         let s = &self.settings.audio_sources[i];
         channel.set_volume(from_db(s.volume_db), s.muted);
         channel.set_denoise(s.noise_reduction.into());
         channel.set_mono(s.mono);
-        // Its settings: its button (while the pointer's on the row), or
+        // Its settings: in the source icon's place on hover, or
         // twice on the row.
-        let gear_rect = egui::Rect::from_center_size(pos2(rect.right() - GEAR_ROOM / 2.0, cy), vec2(26.0, 26.0));
-        if settings_button(ui, resp.id.with("gear"), gear_rect, ui.rect_contains_pointer(rect), "Its settings  (double-click it)") || crate::ui_kit::double_clicked(&resp) {
+        let gear_rect = egui::Rect::from_center_size(lead.center(), vec2(SOUND_BUTTON_W, 26.0));
+        if settings_button(ui, gear_id, gear_rect, show_gear, "Its settings  (double-click it)") || crate::ui_kit::double_clicked(&resp) {
             action = Some(CardAction::Settings);
         }
         crate::ui_kit::context_menu(&resp, 220.0, |ui| {
@@ -1638,7 +1677,7 @@ impl App {
             let name_w = (ui.available_width() - 90.0).max(60.0);
             ui.allocate_ui_with_layout(egui::vec2(name_w, 30.0), egui::Layout::left_to_right(egui::Align::Center), |ui| match renaming {
                 Some(mut draft) => {
-                    if name_field(ui, rename_id, &mut draft, theme::font(16.0, W::Semibold), name_w - 8.0) {
+                    if name_field(ui, rename_id, &mut draft, theme::font(theme::T_TITLE, W::Semibold), name_w - 8.0) {
                         self.settings.audio_sources[i].name = draft;
                         ui.data_mut(|d| d.remove::<String>(draft_id));
                     } else {
@@ -1649,7 +1688,7 @@ impl App {
                     forget_name_field(ui, rename_id);
                     let name = self.settings.audio_sources[i].name.clone();
                     let named_by = sound_named_by(&self.settings.audio_sources[i]);
-                    let r = ui.add(egui::Label::new(theme::text(&name, 16.0, W::Semibold).color(pal.text)).truncate().sense(if named_by.is_some() { Sense::hover() } else { Sense::click() }));
+                    let r = ui.add(egui::Label::new(theme::text(&name, theme::T_TITLE, W::Semibold).color(pal.text)).truncate().sense(if named_by.is_some() { Sense::hover() } else { Sense::click() }));
                     match named_by {
                         Some(why) => {
                             r.on_hover_text(why);
@@ -1695,24 +1734,24 @@ impl App {
         };
         ui.horizontal(|ui| {
             ui.add_space(26.0);
-            ui.label(theme::text(what, 12.5, W::Regular).color(pal.text3));
+            ui.label(theme::text(what, theme::T_SMALL, W::Regular).color(pal.text3));
         });
         if let Some((t, c)) = status_text(channel.status()).filter(|_| source.enabled) {
             ui.horizontal(|ui| {
                 ui.add_space(26.0);
-                ui.add(egui::Label::new(theme::text(t, 12.5, W::Regular).color(c(pal))).wrap());
+                ui.add(egui::Label::new(theme::text(t, theme::T_SMALL, W::Regular).color(c(pal))).wrap());
             });
         }
         if let Some(twice) = heard_twice(&self.settings.audio_sources, i).filter(|_| source.enabled) {
             ui.horizontal(|ui| {
                 ui.add_space(26.0);
-                ui.add(egui::Label::new(theme::text(twice, 12.5, W::Regular).color(pal.warn)).wrap());
+                ui.add(egui::Label::new(theme::text(twice, theme::T_SMALL, W::Regular).color(pal.warn)).wrap());
             });
         }
         if let Some((n, leaves_out)) = &note {
             ui.horizontal(|ui| {
                 ui.add_space(26.0);
-                ui.add(egui::Label::new(theme::text(n, 12.5, W::Regular).color(if *leaves_out { pal.warn } else { pal.text3 })).wrap());
+                ui.add(egui::Label::new(theme::text(n, theme::T_SMALL, W::Regular).color(if *leaves_out { pal.warn } else { pal.text3 })).wrap());
             });
         }
         // Its volume: the level and volume as one control, its value, mute.
@@ -1771,7 +1810,7 @@ impl App {
                 }
                 SourceKind::App { app_name, bundle_id } => {
                     l.row(Row::new("App").note(bundle_id), |ui| {
-                        ui.label(theme::text(app_name, 13.0, W::Regular).color(pal.text2));
+                        ui.label(theme::text(app_name, theme::T_BODY, W::Regular).color(pal.text2));
                     });
                 }
                 SourceKind::Video { .. } => {}
@@ -1881,24 +1920,24 @@ impl App {
             ui.set_min_height(34.0);
             ui.spacing_mut().item_spacing.x = 8.0;
             ui.label(theme::ic(egui_phosphor::regular::WAVEFORM, 18.0).color(pal.text2));
-            ui.label(theme::text("Clip mix", 16.0, W::Semibold).color(pal.text));
+            ui.label(theme::text("Clip mix", theme::T_TITLE, W::Semibold).color(pal.text));
         });
         ui.horizontal(|ui| {
             ui.add_space(26.0);
-            ui.add(egui::Label::new(theme::text("Every source in the clip's sound, mixed: what people hear when you share a clip.", 12.5, W::Regular).color(pal.text3)).wrap());
+            ui.add(egui::Label::new(theme::text("Every source in the clip's sound, mixed: what people hear when you share a clip.", theme::T_SMALL, W::Regular).color(pal.text3)).wrap());
         });
         let view = &self.sources_view;
         let limiting = self.settings.limiter && view.limiting_at.is_some_and(|t| now - t < LIMIT_HOLD);
         crate::ui_kit::section_head(ui, "Level", true, |ui| {
             let readout = view.master.readout().replace('-', "−");
-            ui.label(theme::text(format!("peak {readout} dB"), 12.5, W::Regular).color(view.master.readout_color(ui.visuals())));
+            ui.label(theme::text(format!("peak {readout} dB"), theme::T_SMALL, W::Regular).color(view.master.readout_color(ui.visuals())));
         });
         crate::ui_kit::list(ui, "mix_level", |l| {
             egui::Frame::new().inner_margin(egui::Margin::symmetric(14, 12)).show(l.ui, |ui| {
                 let style = meter::Style { bar_h: 7.0, gap: 3.0, scale: true, dimmed: false };
                 meter::stereo(ui, egui::Id::new("master_meter"), &view.master, &style);
                 ui.add_space(6.0);
-                ui.add(egui::Label::new(theme::text("Aim for speech peaking around −12 dB, out of the red.", 12.0, W::Regular).color(pal.text3)).wrap());
+                ui.add(egui::Label::new(theme::text("Aim for speech peaking around −12 dB, out of the red.", theme::T_SMALL, W::Regular).color(pal.text3)).wrap());
             });
         });
         crate::ui_kit::section_head(ui, "Limiter", false, |_| {});
@@ -1918,7 +1957,7 @@ impl App {
             if self.settings.limiter {
                 l.row(Row::new("Turning down"), |ui| {
                     let gr = if reduction >= 0.1 { format!("−{reduction:.1} dB") } else { "0.0 dB".to_owned() };
-                    ui.label(theme::text(gr, 12.5, W::Medium).color(pal.text2));
+                    ui.label(theme::text(gr, theme::T_SMALL, W::Medium).color(pal.text2));
                     meter::reduction(ui, reduction, 80.0).on_hover_text("How much the limiter is turning the mix down right now (0–12 dB)");
                 });
             }
@@ -2003,7 +2042,7 @@ impl App {
         use crate::theme::{self, W};
         let pal = theme::pal(ui);
         let locked = !self.rec_state.idle();
-        let galley = ui.painter().layout_no_wrap(text.to_owned(), theme::font(12.5, W::Regular), pal.text3);
+        let galley = ui.painter().layout_no_wrap(text.to_owned(), theme::font(theme::T_SMALL, W::Regular), pal.text3);
         let (rect, resp) = ui.allocate_exact_size(egui::vec2(galley.size().x + if locked { 30.0 } else { 16.0 }, 24.0), Sense::click());
         crate::demo::mark(ui.ctx(), || "button:Video size".into(), rect);
         let hv = theme::toggle(ui.ctx(), resp.id.with("hv"), resp.hovered(), theme::FAST);
@@ -2032,7 +2071,7 @@ impl App {
         let Some((w, h)) = self.crop_size().filter(|m| Some(*m) != video) else { return };
         ui.add_space(8.0);
         ui.horizontal(|ui| {
-            ui.label(theme::text(format!("Your screen's cropped to {w}×{h}"), 12.5, W::Regular).color(pal.text2));
+            ui.label(theme::text(format!("Your screen's cropped to {w}×{h}"), theme::T_SMALL, W::Regular).color(pal.text2));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let b = crate::ui_kit::Btn::normal("Match the crop").small().tip(format!("Make your video {w}×{h}, the crop's size: every pixel of it as it is"));
                 if b.locked((!self.rec_state.idle()).then(|| self.stop_first())).show(ui).clicked() {
@@ -2082,7 +2121,7 @@ impl App {
         let mut back = false;
         self.page_head(ui, "", |_, ui| {
             back = Btn::icon(crate::ui_kit::Kind::Ghost, egui_phosphor::regular::CARET_LEFT).tip("Back to Sources  (Esc)").show(ui).clicked();
-            ui.label(theme::text("Crop", 20.0, W::Semibold).color(pal.text));
+            ui.label(theme::text("Crop", theme::T_PAGE, W::Semibold).color(pal.text));
         });
         if back {
             self.sources_view.crop_open = false;
@@ -2093,7 +2132,7 @@ impl App {
         self.update_preview_texture(ui.ctx(), frame.as_deref());
         crate::ui_kit::repaint_after(ui.ctx(), Duration::from_millis(33));
         let Some((sw, sh)) = self.crop_whole() else {
-            ui.label(theme::text("The display's size isn't known yet.", 13.0, W::Regular).color(pal.text3));
+            ui.label(theme::text("The display's size isn't known yet.", theme::T_BODY, W::Regular).color(pal.text3));
             return;
         };
         // None set: all of the screen, centred.
@@ -2131,6 +2170,7 @@ impl App {
                     };
                     preview_message(p, rect, &text);
                 }
+                crate::ui_kit::picture_edge(p, rect, 0);
                 let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(sw as f32, sh as f32));
                 let kept = egui::Rect::from_min_size(egui::pos2(x as f32, y as f32), egui::vec2(w as f32, h as f32));
                 // Dragged: where it's put (no longer centred).
@@ -2146,12 +2186,12 @@ impl App {
                 } else {
                     "Drag the edges or corners (Shift keeps the shape), or the middle to move it."
                 };
-                ui.label(theme::text(hint, 12.5, W::Regular).color(pal.text3));
+                ui.label(theme::text(hint, theme::T_SMALL, W::Regular).color(pal.text3));
             });
         };
         let mut locked_click = false;
         let numbers = |ui: &mut egui::Ui, set: &mut Option<ScreenCrop>, locked_click: &mut bool, match_crop: &mut bool| {
-            let small = |ui: &mut egui::Ui, t: &str| ui.label(theme::text(t, 12.5, W::Regular).color(pal.text3));
+            let small = |ui: &mut egui::Ui, t: &str| ui.label(theme::text(t, theme::T_SMALL, W::Regular).color(pal.text3));
             // Laid out left to right at the row's end, so Tab goes through
             // them in reading order: `width` across, made by `add`.
             let boxes = |ui: &mut egui::Ui, width: f32, add: &mut dyn FnMut(&mut egui::Ui)| {
@@ -2247,7 +2287,7 @@ impl App {
             ui.horizontal(|ui| {
                 ui.add_space(2.0);
                 let what = if (w, h) == (sw, sh) { format!("All of the screen, {sw}×{sh}") } else { format!("{w}×{h} of {sw}×{sh}") };
-                ui.label(theme::text(what, 12.5, W::Regular).color(pal.text3));
+                ui.label(theme::text(what, theme::T_SMALL, W::Regular).color(pal.text3));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if (w, h) != (sw, sh) && Btn::ghost("Reset").small().tip("All of the screen again").show(ui).clicked() {
                         *set = Some(ScreenCrop::default());
@@ -2301,6 +2341,10 @@ impl App {
         if self.sources_view.preview_gpu.as_ref().is_some_and(|(_, seq)| *seq == f.seq) {
             return;
         }
+        #[cfg(windows)]
+        if self.sources_view.preview_shared.as_ref().is_some_and(|(_, _, seq)| *seq == f.seq) {
+            return;
+        }
         self.count_preview_frame();
         // macOS: the frame itself, on the GPU, drawn as it is.
         #[cfg(target_os = "macos")]
@@ -2310,8 +2354,25 @@ impl App {
             }
             return;
         }
+        // Windows: the same, where the capture is on the graphics card we draw
+        // with. Not opened after all: the next ones come through memory.
+        #[cfg(windows)]
+        if let Some(s) = &f.surface {
+            match self.sources_view.preview_textures.show(s, f.width, f.height) {
+                Some(id) => {
+                    self.sources_view.preview_shared = Some((id, (f.width, f.height), f.seq));
+                    self.sources_view.preview = None;
+                }
+                None => capture::preview::share_frames_on(None),
+            }
+            return;
+        }
         if f.rgba.is_empty() {
             return;
+        }
+        #[cfg(windows)]
+        {
+            self.sources_view.preview_shared = None;
         }
         // Opaque, so it's already premultiplied: one copy, no per-pixel work.
         let pixels: Vec<egui::Color32> = bytemuck::cast_slice(&f.rgba).to_vec();
@@ -2333,6 +2394,11 @@ impl App {
             shown.paint(p, rect);
             return true;
         }
+        #[cfg(windows)]
+        if let Some((id, ..)) = &self.sources_view.preview_shared {
+            p.image(*id, rect, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
+            return true;
+        }
         match &self.sources_view.preview {
             Some((tex, _)) => {
                 p.image(tex.id(), rect, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
@@ -2347,6 +2413,10 @@ impl App {
         #[cfg(target_os = "macos")]
         if let Some((shown, _)) = &self.sources_view.preview_gpu {
             return Some(shown.size());
+        }
+        #[cfg(windows)]
+        if let Some((_, size, _)) = &self.sources_view.preview_shared {
+            return Some(*size);
         }
         self.sources_view.preview.as_ref().map(|(t, _)| t.size()).map(|[w, h]| (w as u32, h as u32))
     }
@@ -2369,12 +2439,7 @@ impl App {
     /// The preview itself: as big as its `room` has space for, a margin
     /// round it (a source past the video's edge has its outline and handles
     /// there), the sources placed on it (see `canvas_ui`).
-    fn preview_picture(&mut self, ui: &mut egui::Ui, frame: Option<&capture::preview::PreviewFrame>, room: egui::Rect) {
-        // The frame's shape; between captures (none has a frame for a moment,
-        // starting to clip) the shape of the picture still shown, so it isn't
-        // drawn stretched.
-        let shown = self.preview_size().map(|(w, h)| w as f32 / h.max(1) as f32);
-        let aspect = frame.map(|f| f.width as f32 / f.height.max(1) as f32).or(shown).unwrap_or(16.0 / 9.0);
+    fn preview_picture(&mut self, ui: &mut egui::Ui, frame: Option<&capture::preview::PreviewFrame>, room: egui::Rect, aspect: f32) {
         let inner = room.shrink(OUTSIDE);
         let w = inner.width().min(inner.height().max(90.0) * aspect).max(1.0);
         let rect = egui::Rect::from_center_size(inner.center(), egui::vec2(w, w / aspect));
@@ -2391,7 +2456,7 @@ impl App {
             let drawn = self.paint_preview(p, rect);
             // Its edge, so it's clear where the video ends (a dark picture
             // on the dark page).
-            p.rect_stroke(rect, 0.0, egui::Stroke::new(1.0, pal.line2), egui::StrokeKind::Outside);
+            crate::ui_kit::picture_edge(p, rect, 0);
             // While a new preview starts (another frame rate, size, webcam)
             // the last picture stays up; the message is only for when there's
             // none to show. With every source off, the video is black: said.
@@ -2433,7 +2498,7 @@ impl App {
         {
             if list.is_empty() {
                 ui.add_space(10.0);
-                ui.label(theme::text("No games or apps yet. Add the games you play.", 13.0, W::Regular).color(pal.text3));
+                ui.label(theme::text("No games or apps yet. Add the games you play.", theme::T_BODY, W::Regular).color(pal.text3));
                 ui.add_space(8.0);
             }
             for (i, app) in list.iter().enumerate() {
@@ -2462,13 +2527,13 @@ impl App {
                             ui.painter().text(lead.center(), egui::Align2::CENTER_CENTER, icon::APP_WINDOW, egui::FontId::proportional(16.0), pal.text3);
                         }
                     }
-                    ui.label(theme::text(&app.name, 13.5, W::Medium).color(pal.text)).on_hover_text(&app.id);
+                    ui.label(theme::text(&app.name, theme::T_BODY, W::Medium).color(pal.text)).on_hover_text(&app.id);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.spacing_mut().item_spacing.x = 6.0;
                         if Btn::icon(Kind::Ghost, icon::X).small().tip(format!("Stop recording {}", app.name)).show(ui).clicked() {
                             remove = Some(i);
                         }
-                        ui.label(theme::text(status, 12.5, W::Regular).color(pal.text3));
+                        ui.label(theme::text(status, theme::T_SMALL, W::Regular).color(pal.text3));
                         if let Some(c) = dot {
                             let (r, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), Sense::hover());
                             crate::shell::status_dot(ui.painter(), r.center(), c, ui.input(|i| i.time));
@@ -2510,7 +2575,7 @@ impl App {
         ui.horizontal(|ui| {
             ui.set_min_height(GROUP_ROW_H);
             ui.spacing_mut().item_spacing.x = 6.0;
-            ui.label(theme::text("Show “Tabbed out” when you leave it", 13.5, W::Regular).color(pal.text));
+            ui.label(theme::text("Show “Tabbed out” when you leave it", theme::T_BODY, W::Regular).color(pal.text));
             crate::ui_kit::info(ui, "Tabbed out", "When the game you were in stops showing (most games minimize when you alt-tab), or none of yours is open, clips show the Requiem logo with “Tabbed out”. Off: they keep the game's last picture, or show black when none is open. A window that's still on screen keeps being recorded either way.");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 crate::ui_kit::switch(ui, &mut away);
@@ -2520,7 +2585,7 @@ impl App {
         ui.horizontal(|ui| {
             ui.set_min_height(GROUP_ROW_H);
             ui.spacing_mut().item_spacing.x = 6.0;
-            ui.label(theme::text("Record the whole time a game is open", 13.5, W::Regular).color(pal.text));
+            ui.label(theme::text("Record the whole time a game is open", theme::T_BODY, W::Regular).color(pal.text));
             crate::ui_kit::info(ui, "Whole sessions", "When a game or app on this list opens, Requiem records until it closes, then saves the recording. Clipping waits meanwhile, and starts again after. While it records, Save clip marks the moment in the recording. Stop the recording yourself and it waits until the game opens again.");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 crate::ui_kit::switch(ui, &mut self.settings.record_sessions);
@@ -2550,6 +2615,12 @@ impl App {
         if !self.wants_sources_capture() && self.sources_view.preview_gpu.is_some() {
             self.sources_view.preview_gpu = None;
             self.sources_view.preview_frames = Default::default();
+        }
+        #[cfg(windows)]
+        if !self.wants_sources_capture()
+            && let Some((id, ..)) = self.sources_view.preview_shared
+        {
+            self.sources_view.preview_textures.keep_only(id);
         }
         // While clipping, the capture shows what it records; the crop's page
         // has one of its own, of all of the screen (shown over it till it closes).
@@ -2965,9 +3036,8 @@ pub(crate) fn fader(ui: &mut egui::Ui, db: &mut f32, state: &MeterState, dimmed:
     // Sliding along the track, not with it (a section dragged wider).
     let x = track.left() + track.width() * crate::theme::value(ui.ctx(), egui::Id::new(("fader_x", id)), pos(*db), if resp.dragged() { 0.0 } else { crate::theme::FAST });
     let knob = egui::Rect::from_center_size(egui::pos2(x, rect.center().y), egui::vec2(8.0 + 2.0 * hv, 20.0));
-    let shadow = egui::Shadow { offset: [0, 1], blur: 4, spread: 0, color: Color32::from_black_alpha(110) };
-    ui.painter().add(shadow.as_shape(knob, 3));
-    ui.painter().rect_filled(knob, 3, Color32::WHITE);
+    crate::ui_kit::thumb(ui.painter(), knob, 3, Color32::WHITE);
+    crate::ui_kit::focus_ring(ui, &resp, 6);
     resp.on_hover_cursor(egui::CursorIcon::ResizeHorizontal).on_hover_text("Volume: drag the knob, or click it and use ← → (Shift: finer). Double-click for 0 dB, right-click to type one")
 }
 
@@ -3012,9 +3082,8 @@ fn fader_vertical(ui: &mut egui::Ui, db: &mut f32, state: &MeterState, dimmed: b
     let hv = crate::theme::toggle(ui.ctx(), egui::Id::new(("fader_hv", id)), resp.hovered() || resp.dragged() || resp.has_focus(), crate::theme::FAST);
     let y = track.bottom() - track.height() * crate::theme::value(ui.ctx(), egui::Id::new(("fader_y", id)), pos(*db), if resp.dragged() { 0.0 } else { crate::theme::FAST });
     let knob = egui::Rect::from_center_size(egui::pos2(rect.center().x, y), egui::vec2(20.0, 8.0 + 2.0 * hv));
-    let shadow = egui::Shadow { offset: [0, 1], blur: 4, spread: 0, color: Color32::from_black_alpha(110) };
-    ui.painter().add(shadow.as_shape(knob, 3));
-    ui.painter().rect_filled(knob, 3, Color32::WHITE);
+    crate::ui_kit::thumb(ui.painter(), knob, 3, Color32::WHITE);
+    crate::ui_kit::focus_ring(ui, &resp, 6);
     resp.on_hover_cursor(egui::CursorIcon::ResizeVertical).on_hover_text("Volume: drag the knob, or click it and use ↑ ↓ (Shift: finer). Double-click for 0 dB, right-click to type one")
 }
 
@@ -3058,7 +3127,8 @@ fn volume_value_at(ui: &mut egui::Ui, db: &mut f32, start: bool, id: &str, align
     let key = egui::Id::new(("volume_typing", id));
     let edit_id = key.with("edit");
     let mut typing: Option<String> = ui.data(|d| d.get_temp(key));
-    let (r, resp) = ui.allocate_exact_size(egui::vec2(66.0, 22.0), Sense::click());
+    let (r, resp) = ui.allocate_exact_size(egui::vec2(DB_W, 22.0), Sense::click());
+    crate::ui_kit::focus_ring(ui, &resp, 4);
     let started = typing.is_none() && (start || resp.clicked() || resp.secondary_clicked());
     if started {
         typing = Some(crate::ui_kit::db_edit_text(*db, FADER_MIN_DB));
@@ -3069,12 +3139,12 @@ fn volume_value_at(ui: &mut egui::Ui, db: &mut f32, start: bool, id: &str, align
             ui.painter().rect_filled(r, 4, theme::fade(pal.sel, hv));
             let within = r.shrink2(egui::vec2(6.0, 0.0));
             let anchor = egui::Align2([align, egui::Align::Center]);
-            ui.painter().text(anchor.pos_in_rect(&within), anchor, db_text(*db), theme::font(12.5, W::Medium), theme::mix(pal.text2, pal.text, hv));
+            ui.painter().text(anchor.pos_in_rect(&within), anchor, db_text(*db), theme::font(theme::T_SMALL, W::Medium), theme::mix(pal.text2, pal.text, hv));
             resp.on_hover_cursor(egui::CursorIcon::Text).on_hover_text("Click to type a volume");
         }
         Some(text) => {
             ui.painter().rect_filled(r, 4, pal.control);
-            let font = theme::font(12.5, W::Medium);
+            let font = theme::font(theme::T_SMALL, W::Medium);
             let unit = ui.painter().layout_no_wrap("dB".to_owned(), font.clone(), pal.text3);
             let field = egui::Rect::from_min_max(r.left_top() + egui::vec2(5.0, 0.0), egui::pos2(r.right() - 6.0 - unit.size().x - 4.0, r.bottom()));
             let mut fui = ui.new_child(egui::UiBuilder::new().max_rect(field).layout(egui::Layout::right_to_left(egui::Align::Center)));
@@ -3221,7 +3291,7 @@ fn set_left_out(leave_out: &mut Vec<LeftOut>, exe: &str, name: &str, out: bool) 
 
 /// `text`, shortened with … to fit `width` at the select's size.
 fn truncate_to(ui: &egui::Ui, text: &str, width: f32) -> String {
-    let font = crate::theme::font(13.0, crate::theme::W::Medium);
+    let font = crate::theme::font(crate::theme::T_BODY, crate::theme::W::Medium);
     let fits = |t: &str| ui.painter().layout_no_wrap(t.to_owned(), font.clone(), Color32::PLACEHOLDER).size().x <= width;
     if fits(text) {
         return text.to_owned();
@@ -3258,7 +3328,7 @@ pub(crate) fn from_db(db: f32) -> f32 {
 /// capture's error can be long.
 fn preview_message(p: &egui::Painter, rect: egui::Rect, text: &str) {
     let color = Color32::from_gray(170);
-    let mut job = egui::text::LayoutJob::simple(text.to_owned(), egui::FontId::proportional(13.0), color, (rect.width() - 48.0).max(80.0));
+    let mut job = egui::text::LayoutJob::simple(text.to_owned(), crate::theme::font(crate::theme::T_BODY, crate::theme::W::Regular), color, (rect.width() - 48.0).max(80.0));
     job.halign = egui::Align::Center;
     let galley = p.layout_job(job);
     let top = rect.center().y - galley.size().y / 2.0;
@@ -3285,7 +3355,7 @@ mod tests {
                 for under in left {
                     for layers in left {
                         let (page, kept) = (window(w, h), SourcesLayout { scenes, under, layers });
-                        let s = Sections::of(page, &kept, under.unwrap_or(300.0), under.is_none());
+                        let s = Sections::of(page, &kept, under.unwrap_or(300.0), under.is_none(), 16.0 / 9.0);
                         let what = format!("{w}×{h}, {kept:?}: {s:?}");
                         let edge = s.scenes.map_or(page.left(), |r| r.right());
                         assert_eq!((s.head.left(), s.head.right()), (edge, page.right()), "{what}");
@@ -3310,14 +3380,17 @@ mod tests {
     #[test]
     fn sections_start_fitted() {
         let page = window(1100.0, 700.0);
-        let of = |under: f32| Sections::of(page, &SourcesLayout::default(), under, true);
+        let of = |under: f32| Sections::of(page, &SourcesLayout::default(), under, true, 16.0 / 9.0);
         assert_eq!(of(200.0).scenes.unwrap().width(), crate::library_view::PANEL_W);
         assert_eq!(of(200.0).layers.height(), 200.0);
         // 700 less the heading's 48.
         assert_eq!(of(900.0).layers.height(), (652.0 * UNDER_SHARE).round(), "a long list scrolls");
         // Dragged, it's as tall as asked for.
-        let dragged = Sections::of(page, &SourcesLayout { under: Some(400.0), ..Default::default() }, 400.0, false);
+        let dragged = Sections::of(page, &SourcesLayout { under: Some(400.0), ..Default::default() }, 400.0, false, 16.0 / 9.0);
         assert_eq!(dragged.layers.height(), 400.0);
+        let narrow = Sections::of(window(504.0, 840.0), &SourcesLayout::default(), 250.0, true, 16.0 / 9.0);
+        assert!(narrow.sound.is_none());
+        assert_eq!(narrow.preview.height(), 297.5);
     }
 
     /// The line between two sections goes where it's dragged to, kept as
@@ -3407,7 +3480,7 @@ mod tests {
             self.ctx
                 .run_ui(input, |ui| {
                     if !*done {
-                        *done = name_field(ui, egui::Id::new("name"), name, egui::FontId::proportional(14.0), 170.0);
+                        *done = name_field(ui, egui::Id::new("name"), name, crate::theme::font(crate::theme::T_BODY, crate::theme::W::Regular), 170.0);
                     }
                 })
                 .textures_delta

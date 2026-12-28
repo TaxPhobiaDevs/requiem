@@ -46,7 +46,7 @@ use eframe::wgpu;
 #[cfg(windows)]
 mod dx12;
 #[cfg(windows)]
-pub use dx12::{Frames, share_luid};
+pub use dx12::{Frames, PreviewTextures, share_luid};
 #[cfg(target_os = "macos")]
 mod metal;
 #[cfg(target_os = "macos")]
@@ -58,6 +58,16 @@ pub use upload::{Uploads, can_upload};
 
 static RENDER: OnceLock<RenderState> = OnceLock::new();
 
+pub(crate) fn allocation_bytes() -> Option<(u64, u64)> {
+    let report = RENDER.get()?.device.generate_allocator_report()?;
+    Some((report.total_allocated_bytes, report.total_reserved_bytes))
+}
+
+#[cfg(windows)]
+mod present_warmup;
+#[cfg(windows)]
+pub(crate) use present_warmup::PresentWarmup;
+
 /// Remember the app's renderer, at startup, and get the frame filter ready
 /// in the background: DirectX takes a while to compile its shaders, and done
 /// on the first draw that kept a clip's first picture black that long (the
@@ -65,6 +75,12 @@ static RENDER: OnceLock<RenderState> = OnceLock::new();
 pub fn init(state: Option<&RenderState>, ctx: &egui::Context) {
     let Some(s) = state else { return };
     let _ = RENDER.set(s.clone());
+    // `REQUIEM_DEV_PREVIEW_COPY=1`: the live preview through memory, as where
+    // its frames can't be shared, to compare the two.
+    #[cfg(windows)]
+    if std::env::var_os("REQUIEM_DEV_PREVIEW_COPY").is_none() {
+        capture::preview::share_frames_on(share_luid());
+    }
     let (s, ctx) = (s.clone(), ctx.clone());
     std::thread::Builder::new()
         .name("frame filter".into())

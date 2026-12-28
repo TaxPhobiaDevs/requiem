@@ -196,12 +196,17 @@ fn main() -> eframe::Result<()> {
     // task that runs it so, and leaves it to that one (if it can't, it
     // runs as it is). Not when one's running already: that one's shown.
     let from_task = std::env::args().any(|a| a == elevate::FROM_TASK);
-    if elevate::OFFERED && !test_instance && !from_task && !elevate::is_elevated() && !tray::another_running() && RecordSettings::load().run_as_admin {
-        let background = std::env::args().any(|a| a == autostart::BACKGROUND);
-        if elevate::start_elevated(background) {
-            capture::logging::flush();
-            return Ok(());
+    let mut launch_settings = None;
+    if elevate::OFFERED && !test_instance && !from_task && !elevate::is_elevated() && !tray::another_running() {
+        let settings = RecordSettings::load();
+        if settings.run_as_admin {
+            let background = std::env::args().any(|a| a == autostart::BACKGROUND);
+            if elevate::start_elevated(background) {
+                capture::logging::flush();
+                return Ok(());
+            }
         }
+        launch_settings = Some(settings);
     }
     // Started by that task: the copy that started it (or the one restarted
     // for it) may not have quite gone yet.
@@ -237,7 +242,7 @@ fn main() -> eframe::Result<()> {
     // Started with the computer: straight to the tray, unless it's set to
     // open its window then (Settings' Start in the tray), so the settings
     // are read before the window opens.
-    let settings = RecordSettings::load();
+    let settings = launch_settings.unwrap_or_else(RecordSettings::load);
     let background = (std::env::args().any(|a| a == autostart::BACKGROUND) || from_task && elevate::take_background()) && settings.start_in_tray && tray::available();
     logfile::header(background, &settings.output_dir);
     // Before anything talks to the desktop portal (screen capture, shortcuts),
@@ -295,6 +300,7 @@ fn main() -> eframe::Result<()> {
         ..Default::default()
     };
 
+    log::debug!(target: "requiem::perf::launch", "entering eframe window and renderer setup");
     let result = eframe::run_native(
         "Requiem",
         options,
@@ -308,9 +314,15 @@ fn main() -> eframe::Result<()> {
                 shell::cloak(cc, true);
             }
             gpu_frames::init(cc.wgpu_render_state.as_ref(), &cc.egui_ctx);
+            #[cfg(windows)]
+            let mut present_warmup = None;
             match cc.wgpu_render_state.as_ref() {
                 Some(render) => {
                     let a = render.adapter.get_info();
+                    #[cfg(windows)]
+                    {
+                        present_warmup = gpu_frames::PresentWarmup::for_adapter(&a, &cc.egui_ctx);
+                    }
                     let driver = [a.driver.as_str(), a.driver_info.as_str()].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(" ");
                     let driver = if driver.is_empty() { String::new() } else { format!(", driver {driver}") };
                     log::info!(target: "requiem::system", "the window draws with {} ({:?}, {:?}{driver})", a.name, a.backend, a.device_type);
@@ -324,7 +336,12 @@ fn main() -> eframe::Result<()> {
             #[cfg(target_os = "macos")]
             shell::centre_window_buttons(cc);
             ui_kit::apply(&cc.egui_ctx);
-            Ok(Box::new(App::new(cc.egui_ctx.clone(), instance, background, settings)))
+            log::debug!(target: "requiem::perf", "starting App::new");
+            let app = App::new(cc.egui_ctx.clone(), instance, background, settings);
+            log::debug!(target: "requiem::perf", "finished App::new");
+            #[cfg(windows)]
+            let app = App { present_warmup, ..app };
+            Ok(Box::new(app))
         }),
     );
     // The window couldn't open because a system library is missing: say
@@ -387,8 +404,13 @@ fn wgpu_options() -> eframe::egui_wgpu::WgpuConfiguration {
         // errors, which are always kept), the checks just cost 170-190 MB
         // of memory. (`WGPU_VALIDATION=1` still turns them on.)
         if std::env::var_os("REQUIEM_DEBUG_GPU").is_none() {
-            let checks = eframe::wgpu::InstanceFlags::VALIDATION | eframe::wgpu::InstanceFlags::GPU_BASED_VALIDATION;
-            new.instance_descriptor.flags = eframe::wgpu::InstanceFlags::from_build_config().difference(checks).with_env();
+            // The check on indirect draws, on in a release build too, compiles
+            // compute shaders as the device is made: nothing here (egui, its
+            // renderer, our passes) draws indirectly. Names on every resource
+            // and pass are for a GPU debugger.
+            use eframe::wgpu::InstanceFlags;
+            let checks = InstanceFlags::VALIDATION | InstanceFlags::GPU_BASED_VALIDATION | InstanceFlags::VALIDATION_INDIRECT_CALL;
+            new.instance_descriptor.flags = (InstanceFlags::from_build_config().difference(checks) | InstanceFlags::DISCARD_HAL_LABELS).with_env();
         }
         // wgpu's default ("Performance") reserves memory in big blocks: for data
         // on its way to the GPU (pictures, thumbnails), 64 MB and then 128 MB of
@@ -592,6 +614,8 @@ const TOAST_FOR: Duration = Duration::from_millis(3200);
 
 
 struct App {
+    #[cfg(windows)]
+    present_warmup: Option<gpu_frames::PresentWarmup>,
     pub(crate) page: Page,
     topbar: topbar::TopBar,
     rec_state: RecState,
@@ -673,7 +697,7 @@ struct App {
     /// they're weighed), to send it changes live.
     capturing_blend: Option<(u32, capture::BlendShape)>,
     /// Shown instead of a game or app while you're tabbed out.
-    pub(crate) away_screen: std::sync::Arc<capture::StillImage>,
+    pub(crate) away_screen: std::sync::LazyLock<std::sync::Arc<capture::StillImage>>,
     /// Where the first webcam sits (where only one is drawn:
     /// `capture::layers::MANY`), shared with a running capture so dragging
     /// it takes effect at once. Mirrors the settings every frame.
@@ -693,7 +717,7 @@ struct App {
     /// A scene or preset to show next (see `apply_switch`).
     pending_switch: Option<Switch>,
     /// System audio inputs/outputs (+ current OS defaults).
-    audio: capture::audio::AudioDevices,
+    audio: std::sync::LazyLock<capture::audio::AudioDevices>,
     /// Live per-source volume and meters, shared with the capture thread.
     live_audio: std::sync::Arc<capture::mixer::LiveAudio>,
     /// Meters-only capture while the Sources page is open and nothing records,
@@ -833,6 +857,10 @@ struct App {
     /// last changed, as last seen.
     last_poll: Option<Instant>,
     library_stamp: Vec<Option<SystemTime>>,
+    #[cfg(windows)]
+    library_poll: Option<clips::LibraryPoll>,
+    #[cfg(windows)]
+    poll_after_input: bool,
     /// Which of the library's folders (games) the library shows.
     pub(crate) library_filter: library::Filter,
     /// And whether clips, screenshots or both.
@@ -889,18 +917,19 @@ impl App {
         store::set_library(&settings.output_dir);
         let recovered = capture::output::recover_unfinished(&settings.output_dir);
         let saved_settings = settings.to_json();
-        let mut clips = clips::scan(&settings.output_dir);
+        let (mut clips, mut library_stamp) = clips::scan_with_stamp(&settings.output_dir);
         if store::restore_edit_dates(&clips) > 0 {
-            clips = clips::scan(&settings.output_dir);
+            (clips, library_stamp) = clips::scan_with_stamp(&settings.output_dir);
         }
         let mut collections = collections::Collections::load(&settings.output_dir);
         let folded = library::FoldedDays::load(&settings.output_dir);
         collections.reconnect(&clips);
         // Assets of clips deleted in Finder go to the Bin.
         store::sweep_orphans(&settings.output_dir, &clips);
+        log::debug!(target: "requiem::perf::launch", "finished reading the library and its collections ({} clips)", clips.len());
         let live_audio = capture::mixer::LiveAudio::new();
-        let service = CaptureService::new(live_audio.clone());
-        let games = games::Tracker::new();
+        let service = CaptureService::new(live_audio.clone(), ctx.clone());
+        let games = games::Tracker::new(ctx.clone());
         let quick_save = service.quick_save(games.clone());
         let hotkeys = shortcuts::Registered::new(ctx.clone(), quick_save.clone()).map(|mut h| {
             h.sync(&settings.shortcuts);
@@ -935,6 +964,8 @@ impl App {
             shell::show_in_dock(true);
         }
         let mut app = Self {
+            #[cfg(windows)]
+            present_warmup: None,
             page: Page::Clips,
             rec_state: RecState::default(),
             rec_started: None,
@@ -973,10 +1004,7 @@ impl App {
                         ctx.request_repaint();
                     }
                     let _ = p.set(found);
-                    // What makes and plays AV1 here, for Settings, Export,
-                    // Free up space and the player, which only read it:
-                    // trial encodes and decoders opened, so a moment, and
-                    // never on the window's thread.
+                    // Trial codecs are opened off the window's thread.
                     capture::av1_support();
                     media::check_av1();
                     capture::av1_decode_available();
@@ -993,7 +1021,7 @@ impl App {
             started_sources: Vec::new(),
             capturing_replay: None,
             capturing_blend: None,
-            away_screen: away::screen(),
+            away_screen: std::sync::LazyLock::new(away::screen),
             webcam_placement: std::sync::Arc::new(std::sync::Mutex::new(capture::webcam::Placement::default_for(16.0 / 9.0, 16.0 / 9.0))),
             capture_layers: capture::layers::main_only(),
             screen_placement,
@@ -1001,7 +1029,7 @@ impl App {
             canvas: Default::default(),
             kept_cameras: Vec::new(),
             pending_switch: None,
-            audio: capture::audio::list_audio_devices(),
+            audio: std::sync::LazyLock::new(capture::audio::list_audio_devices),
             live_audio,
             level_monitor: None,
             sources_warm: None,
@@ -1049,7 +1077,11 @@ impl App {
             library_version: 0,
             show_keys: None,
             last_poll: None,
-            library_stamp: Vec::new(),
+            library_stamp,
+            #[cfg(windows)]
+            library_poll: None,
+            #[cfg(windows)]
+            poll_after_input: true,
             library_filter: library::Filter::All,
             library_kind: library::ShowKind::All,
             collections,
@@ -1227,7 +1259,11 @@ impl App {
 
     fn refresh_clips(&mut self) {
         store::set_library(&self.settings.output_dir);
-        self.clips = clips::scan(&self.settings.output_dir);
+        (self.clips, self.library_stamp) = clips::scan_with_stamp(&self.settings.output_dir);
+        #[cfg(windows)]
+        if let Some(poll) = &self.library_poll {
+            poll.watched(&self.settings.output_dir, &self.library_stamp);
+        }
         self.library_version += 1;
         if self.collections.library() != self.settings.output_dir {
             self.collections = collections::Collections::load(&self.settings.output_dir);
@@ -1614,6 +1650,7 @@ impl eframe::App for App {
         #[cfg(target_os = "macos")]
         shell::keep_window_buttons(frame);
         let ctx = ui.ctx().clone();
+        log::trace!(target: "requiem::perf", "UI frame {} repaint causes: {:?}", ctx.cumulative_frame_nr(), ctx.repaint_causes());
         let mut laps = Laps::start();
         // Debug log: playing a clip, a long wait between one UI update
         // starting and the next (the update itself is timed by `laps`; this
@@ -1816,16 +1853,23 @@ impl eframe::App for App {
         ui_kit::pointer_cursor(&ctx);
         self.autoscroll.end(&ctx);
         ui_kit::lenient_clicks(&ctx);
+        self.thumbs.finish_frame(ctx.cumulative_frame_nr());
+        #[cfg(windows)]
+        if self.persist_settings && (ctx.cumulative_frame_nr() < 2 || ctx.input(|i| !i.events.is_empty())) {
+            self.poll_after_input = true;
+            self.schedule_poll(&ctx);
+        }
+        #[cfg(windows)]
+        if let Some(warmup) = &self.present_warmup {
+            if warmup.is_complete() {
+                self.present_warmup = None;
+            } else if !self.in_tray && !self.cloaked && !self.quitting {
+                warmup.count_frame(ui);
+            }
+        }
         laps.lap("dialogs");
         laps.report();
 
-        // Keep repainting: every frame while capturing (live timer), else a steady
-        // tick so capture-thread events and folder changes are picked up promptly.
-        if !self.rec_state.idle() || self.toast.is_some() {
-            ctx.request_repaint_after(Duration::from_millis(100));
-        } else {
-            ctx.request_repaint_after(Duration::from_millis(300));
-        }
         // Last: a demo records every frame.
         if let Some(demo) = &mut self.demo {
             demo.after(&ctx);
@@ -1847,6 +1891,9 @@ impl eframe::App for App {
     /// in the tray): shortcuts, voice, capture events, saves, and once a
     /// second the library, the game, Discord and the settings.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // `REQUIEM_LOG=requiem::perf=trace`: this against the whole frame. What's
+        // left beside `ui` is egui's: shapes to triangles, uploads, the draw.
+        let began = log::log_enabled!(target: "requiem::perf", log::Level::Trace).then(Instant::now);
         // From the first frame, so the press that starts a drag out is heard.
         #[cfg(target_os = "linux")]
         crate::wayland_drag::prepare(_frame);
@@ -1962,14 +2009,20 @@ impl eframe::App for App {
         #[cfg(windows)]
         self.come_to_front(ctx, _frame);
         self.background(ctx);
+        #[cfg(windows)]
+        self.poll_library(ctx);
         self.pump_tray(ctx);
         // Once all of this frame's changes are in.
         self.tell_control();
         self.handle_close(ctx);
+        #[cfg(windows)]
+        self.tell_keys_kept();
         self.every_second();
         self.keep_open(ctx);
-        // A steady tick, also while hidden (nothing else wakes it then).
-        ctx.request_repaint_after(if !self.rec_state.idle() { Duration::from_millis(100) } else { Duration::from_millis(300) });
+        self.schedule_poll(ctx);
+        if let Some(began) = began {
+            log::trace!(target: "requiem::perf", "logic took {:.3} ms; the frame before, all of it, {:.3} ms of CPU", began.elapsed().as_secs_f64() * 1000.0, _frame.info().cpu_usage.unwrap_or(0.0) * 1000.0);
+        }
     }
 
     fn on_exit(&mut self) {
@@ -1978,6 +2031,39 @@ impl eframe::App for App {
         self.updater.install_on_exit(false);
     }
 }
+
+impl App {
+    fn schedule_poll(&self, ctx: &egui::Context) {
+        if !self.rec_state.idle() {
+            ctx.request_repaint_after(Duration::from_millis(100));
+            return;
+        }
+        // These paths poll progress, follow another app, or retire decoders.
+        let active = self.page != Page::Clips
+            || self.demo.is_some()
+            || self.transfer.is_some()
+            || self.admin_turning.is_some()
+            || !self.renders.is_empty()
+            || self.settings.record_sessions
+            || self.steam_pause_on()
+            || self.settle_until.is_some_and(|t| t > Instant::now())
+            || self.clipped_game.is_some();
+        #[cfg(windows)]
+        if !active && !self.poll_after_input {
+            static DEV_TICKS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+            if !*DEV_TICKS.get_or_init(|| ["PAGES", "SCREENSHOT", "SCENES", "SWITCH", "CAMERA_PANEL", "BUFFER_QUIT"].iter().any(|name| std::env::var_os(format!("REQUIEM_DEV_{name}")).is_some())) {
+                if let Some(left) = self.next_limit_check() {
+                    ui_kit::repaint_after(ctx, left);
+                }
+                return;
+            }
+        }
+        let until_poll = self.last_poll.map_or(POLL_EVERY, |t| POLL_EVERY.saturating_sub(t.elapsed()));
+        ui_kit::repaint_after(ctx, if active { until_poll.min(Duration::from_millis(300)) } else { until_poll });
+    }
+}
+
+const POLL_EVERY: Duration = Duration::from_secs(1);
 
 /// Not used this long (another window has the focus, a game say, and
 /// nothing's scrolled or pressed over this one), the player and the editor
@@ -1988,6 +2074,14 @@ const BEHIND_FOR: Duration = Duration::from_secs(10);
 
 // --- Running in the background: the tray, closing the window ---
 impl App {
+    #[cfg(windows)]
+    fn poll_library(&mut self, ctx: &egui::Context) {
+        let poll = self.library_poll.get_or_insert_with(|| clips::LibraryPoll::start(ctx.clone(), self.settings.output_dir.clone(), self.library_stamp.clone()));
+        if poll.changed(&self.settings.output_dir) {
+            self.refresh_clips();
+        }
+    }
+
     /// Windows, started with the computer: the window opened cloaked (see
     /// `main`), kept off the screen and out of the taskbar while eframe
     /// draws its first frame and shows it (as it does whatever was asked);
@@ -2026,21 +2120,23 @@ impl App {
     /// clipped and what Discord shows, and the settings saved.
     fn every_second(&mut self) {
         let now = Instant::now();
-        if self.last_poll.is_some_and(|t| now.duration_since(t) < Duration::from_secs(1)) {
+        if self.last_poll.is_some_and(|t| now.duration_since(t) < POLL_EVERY) {
             return;
         }
         let mut laps = Laps::start();
         self.last_poll = Some(now);
-        self.permission = permission_now();
+        #[cfg(target_os = "macos")]
+        {
+            self.permission = permission_now();
+        }
         laps.lap("permission");
-        // Rescanned only when a folder actually changed (cheap, no watcher thread).
-        let stamp = clips::stamp(&self.settings.output_dir);
-        if stamp != self.library_stamp {
-            self.library_stamp = stamp;
+        #[cfg(not(windows))]
+        if clips::stamp(&self.settings.output_dir) != self.library_stamp {
             self.refresh_clips();
         }
         laps.lap("library scan");
         self.clipped_game = if self.rec_state.idle() { None } else { self.games.active().map(|g| g.game) };
+        #[cfg(not(windows))]
         self.tell_keys_kept();
         self.update_presence();
         laps.lap("game, discord");
@@ -2053,6 +2149,10 @@ impl App {
         }
         laps.lap("settings");
         laps.report();
+        #[cfg(windows)]
+        {
+            self.poll_after_input = false;
+        }
     }
 
     /// What the player and the editor keep open, by what the window is
@@ -2114,6 +2214,10 @@ impl App {
                 // Changed in the desktop's own settings: ours follow.
                 for (action, keys) in h.adopted() {
                     self.settings.shortcuts.set(action, keys);
+                    #[cfg(windows)]
+                    {
+                        self.poll_after_input = true;
+                    }
                 }
                 h.pressed()
             }
@@ -2139,6 +2243,10 @@ impl App {
         self.pump_control(ctx);
         // A scene or preset asked for: before the capture's kept in step
         // below (and the boxes refitted), never mid-change on a page.
+        #[cfg(windows)]
+        {
+            self.poll_after_input |= self.pending_switch.is_some();
+        }
         self.apply_switch();
 
         // The phrase was said: saved already, as it was heard.
@@ -3023,7 +3131,7 @@ impl App {
                     self.last_saved = Some((card, Instant::now()));
                     if job.as_new {
                         self.folded.set(chrono::Local::now().date_naive(), false);
-                        self.toast(format!("Saved as new clip “{}”", file_stem(&job.dest)));
+                        self.toast(format!("Saved as new clip “{}”", saved_clip_name(&job.dest)));
                     }
                 }
                 Err(e) => {
@@ -3128,8 +3236,8 @@ pub(crate) fn words_and(names: &[String]) -> String {
     }
 }
 
-fn file_stem(path: &std::path::Path) -> String {
-    path.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+fn saved_clip_name(path: &std::path::Path) -> String {
+    clips::card_name(&path.file_stem().unwrap_or_default().to_string_lossy()).text
 }
 
 // --- Capture actions ---
@@ -3155,7 +3263,8 @@ impl App {
     /// Re-read audio devices right before capture so "Default" follows whatever the
     /// OS default is *now* (e.g. headphones plugged in since launch).
     fn refresh_audio_devices(&mut self) {
-        self.audio = capture::audio::list_audio_devices();
+        self.audio = std::sync::LazyLock::new(capture::audio::list_audio_devices);
+        let _ = std::sync::LazyLock::force(&self.audio);
     }
 
     /// A demo step that's more than input (see `demo.rs`).
@@ -3542,7 +3651,7 @@ impl App {
                     proxy::prebuild(&self.ctx(), &path);
                     self.last_saved = Some((path.clone(), Instant::now()));
                     self.refresh_clips();
-                    let title = self.clips.iter().find(|c| c.path == path).map(|c| c.title()).unwrap_or_else(|| file_stem(&path));
+                    let title = saved_clip_name(&path);
                     self.toast_action(egui_phosphor::regular::CHECK_CIRCLE, format!("Saved {title}"), "Play", shell::ToastAction::Show(path.clone()));
                     self.settings.star.saved_one();
                     // Showing another game's clips: show this one too.
@@ -3621,6 +3730,7 @@ impl Laps {
 /// Whether the app may record the screen, as last checked. Asking macOS
 /// takes about 15 ms, so it's asked on a thread of its own, once a second,
 /// not in the middle of drawing a frame.
+#[cfg(target_os = "macos")]
 fn permission_now() -> capture::Permission {
     static NOW: std::sync::Mutex<Option<capture::Permission>> = std::sync::Mutex::new(None);
     static STARTED: std::sync::Once = std::sync::Once::new();

@@ -409,7 +409,7 @@ impl Session {
         let layout = Layout {
             spec: Spec { width, height, fps: s.fps, audio_titles: titles, audio_bitrate: AUDIO_BITRATE, comment: String::new(), mov, reorder: 0 },
         };
-        let writer = Writer::new(layout, roles.clone(), s.fps);
+        let writer = Writer::with_clip_clock(layout, roles.clone(), s.fps, clock.clone());
         let writer_tx = writer.tx.clone();
 
         let mut session = Self {
@@ -611,6 +611,8 @@ impl Session {
     /// the mixer takes them in and out.
     fn set_sources(&mut self, sources: &[AudioSource], live: &LiveAudio) -> bool {
         let (Some(audio), Some(changes)) = (self.audio.as_mut(), &self.mix_changes) else { return false };
+        let clock = audio.clock.clone();
+        let _adding = clock.adding_sources.lock().unwrap();
         let (added, gone) = audio.set_sources(sources, live);
         for source in gone {
             log::info!("audio source \"{}\": taken out while capturing", source.name);

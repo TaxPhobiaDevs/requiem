@@ -205,7 +205,7 @@ pub(crate) struct AudioCapture {
     captured: Vec<(AudioSource, Arc<SourceFeed>)>,
     /// What every source's sound is placed by.
     #[cfg_attr(not(any(target_os = "windows", target_os = "macos", target_os = "linux")), allow(dead_code))]
-    clock: Arc<Clock>,
+    pub(crate) clock: Arc<Clock>,
     #[cfg(not(target_os = "linux"))]
     mics: Mics,
     #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]

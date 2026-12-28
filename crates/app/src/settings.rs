@@ -387,7 +387,7 @@ impl OutputResolution {
             OutputResolution::P2160 => "for 4K displays",
             OutputResolution::P1440 => "sharp, bigger files",
             OutputResolution::P1080 => "sharp, good for sharing",
-            OutputResolution::P900 => "",
+            OutputResolution::P900 => "lighter than 1080p",
             OutputResolution::P720 => "small files, quick to upload",
             OutputResolution::P480 => "smallest files",
             OutputResolution::Custom(_) | OutputResolution::Exact(..) => "",

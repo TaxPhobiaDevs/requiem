@@ -212,7 +212,7 @@ pub fn paint(ui: &mut egui::Ui, card: Rect, app: &mut App, view: (f32, f32)) {
     }
     let tint = if p.dark { Color32::from_rgba_unmultiplied(24, 25, 29, 56) } else { Color32::from_rgba_unmultiplied(250, 250, 251, 92) };
     painter.rect_filled(card, 8, tint);
-    painter.rect_stroke(card, 8, egui::Stroke::new(1.0, if p.dark { Color32::from_white_alpha(13) } else { Color32::from_black_alpha(15) }), egui::StrokeKind::Inside);
+    painter.rect_stroke(card, 8, egui::Stroke::new(1.0, if p.dark { Color32::from_white_alpha(13) } else { p.line }), egui::StrokeKind::Inside);
 }
 
 /// The picture laid over `r` (screen points), showing only where it's
@@ -373,7 +373,15 @@ fn render(tiles: &[(Rect, Option<std::sync::Arc<(usize, usize, Vec<u8>)>>)], lef
             let l = 0.2126 * cr + 0.7152 * cg + 0.0722 * cb;
             let sat = |c: f32| (l + (c - l) * SATURATE).max(0.0);
             let k = a * strength;
-            let out = [card_lin[0] * (1.0 - k) + sat(cr) * k, card_lin[1] * (1.0 - k) + sat(cg) * k, card_lin[2] * (1.0 - k) + sat(cb) * k];
+            let mut out = [card_lin[0] * (1.0 - k) + sat(cr) * k, card_lin[1] * (1.0 - k) + sat(cg) * k, card_lin[2] * (1.0 - k) + sat(cb) * k];
+            if p.dark {
+                // Leave headroom for tint, hover and 8-bit rounding under text2.
+                let luminance = 0.2126 * out[0] + 0.7152 * out[1] + 0.0722 * out[2];
+                if luminance > 0.05 {
+                    let scale = 0.05 / luminance;
+                    out = out.map(|c| c * scale);
+                }
+            }
             // Rounded to 8 bits once, with an ordered threshold: no bands.
             let n = (52.982_918 * ((0.067_110_56 * x as f32 + 0.005_837_15 * y as f32).fract())).fract() - 0.5;
             let enc = |v: f32| ((v.clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0) + n).round().clamp(0.0, 255.0) as u8;

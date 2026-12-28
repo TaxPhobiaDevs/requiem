@@ -270,6 +270,7 @@ impl Meter {
 
 pub struct Editor {
     target: EditTarget,
+    title: crate::transport::ClipTitle,
     state: State,
     /// How much of the height the preview gets, as dragged (the timeline has
     /// the rest); none: fitted (see [`Ready::ui`]).
@@ -313,7 +314,7 @@ impl Editor {
             });
             State::Loading(rx)
         };
-        Self { target, state, preview_share, snap, from, handoff, output }
+        Self { target, title: crate::transport::ClipTitle::new(clip), state, preview_share, snap, from, handoff, output }
     }
 
     /// Going back to the player: what it takes over (see `handoff.rs`).
@@ -338,6 +339,7 @@ impl Editor {
             return;
         }
         self.target.clip = to.to_path_buf();
+        self.title = crate::transport::ClipTitle::new(to);
         self.handoff.kept.renamed(from, to);
         if self.target.source != from {
             return;
@@ -423,7 +425,7 @@ impl Editor {
             }
         }
         if let State::Ready(r) = &mut self.state {
-            return r.ui(ui, &self.target, &mut self.preview_share, delete_permanently);
+            return r.ui(ui, &self.target, &self.title, &mut self.preview_share, delete_permanently);
         }
         self.waiting_ui(ui)
     }
@@ -431,8 +433,7 @@ impl Editor {
     /// Until the clip's open (being read, or it couldn't be): its name and
     /// back, and what's going on. Back and Esc leave.
     fn waiting_ui(&self, ui: &mut egui::Ui) -> EditorOutcome {
-        let stem = self.target.clip.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-        let (back, rename) = crate::transport::header(ui, &crate::clips::title_for_stem(&stem), false, 0.0, |_, _| {});
+        let (back, rename) = crate::transport::header(ui, &self.title, false, 0.0, |_, _| {});
         let rect = ui.available_rect_before_wrap();
         match &self.state {
             State::Loading(_) => {
@@ -451,9 +452,9 @@ impl Editor {
                 let p = crate::theme::pal(ui);
                 ui.scope_builder(egui::UiBuilder::new().max_rect(Rect::from_center_size(rect.center(), Vec2::new(rect.width().min(460.0), 60.0))), |ui| {
                     ui.vertical_centered(|ui| {
-                        ui.label(crate::theme::text("Couldn't open this clip", 15.0, crate::theme::W::Semibold).color(p.text));
+                        ui.label(crate::theme::text("Couldn't open this clip", crate::theme::T_TITLE, crate::theme::W::Semibold).color(p.text));
                         ui.add_space(4.0);
-                        ui.label(crate::theme::text(e.as_str(), 13.0, crate::theme::W::Regular).color(p.text3));
+                        ui.label(crate::theme::text(e.as_str(), crate::theme::T_BODY, crate::theme::W::Regular).color(p.text3));
                     });
                 });
             }
@@ -563,7 +564,7 @@ impl Ready {
         }
     }
 
-    fn ui(&mut self, ui: &mut egui::Ui, target: &EditTarget, preview_share: &mut Option<f32>, delete_permanently: bool) -> EditorOutcome {
+    fn ui(&mut self, ui: &mut egui::Ui, target: &EditTarget, title: &crate::transport::ClipTitle, preview_share: &mut Option<f32>, delete_permanently: bool) -> EditorOutcome {
         // The clip as named in the library; decoding uses `target.source`.
         let source = target.clip.as_path();
         let ctx = ui.ctx().clone();
@@ -623,8 +624,6 @@ impl Ready {
         }
 
         // --- Header: back and the name; export, ⋯, Cancel, Save ---
-        let stem = source.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-        let title = crate::clips::title_for_stem(&stem);
         // Unsaved: not this clip's edit, nor a clip just saved as new.
         let dirty = self.unsaved();
         let changed = !self.edit.is_identity(&self.info);
@@ -640,7 +639,8 @@ impl Ready {
         let needs_save = self.dirty() || !has_saved_edit;
         let original_bytes = self.original_bytes;
         let trim_bytes = store::trim_frees(original_bytes, self.info.duration, &self.edit);
-        let (back, rename) = crate::transport::header(ui, &title, dirty, 0.0, |ui, part| {
+        let mut export_button = None;
+        let (back, rename) = crate::transport::header(ui, title, dirty, 0.0, |ui, part| {
             use crate::ui_kit::{Btn, Item, Kind};
             use egui_phosphor::regular as icon;
             if part != crate::transport::Part::Right {
@@ -651,16 +651,22 @@ impl Ready {
             let narrow = ui.ctx().content_rect().width() < 820.0;
             // Save, joined to its ▾ (laid out right to left: the ▾ first).
             // Freeing up the original's space is the last step of an edit,
-            // so it's there. The space after an item is the spacing when
-            // it's laid out: a hairline after the ▾, the usual after Save.
+            // so it's there.
             let r = crate::ui_kit::RADIUS;
-            ui.spacing_mut().item_spacing.x = 1.0;
+            ui.spacing_mut().item_spacing.x = 0.0;
+            let corners = egui::CornerRadius { nw: 0, sw: 0, ne: r, se: r };
             let more_save = Btn::icon(Kind::Primary, icon::CARET_DOWN)
                 .exact_width(24.0)
-                .corners(egui::CornerRadius { nw: 0, sw: 0, ne: r, se: r })
+                .corners(corners)
                 .enabled(changed)
                 .tip("Save and free up the space the original recording takes")
                 .show(ui);
+            let pal = crate::theme::pal(ui);
+            if !changed {
+                ui.painter().rect_filled(more_save.rect, corners, pal.primary);
+                ui.painter().text(more_save.rect.center(), Align2::CENTER_CENTER, icon::CARET_DOWN, FontId::proportional(15.5), crate::theme::fade(pal.primary_fg, 0.35));
+            }
+            ui.painter().vline(more_save.rect.left() + 0.5, more_save.rect.y_range(), Stroke::new(1.0, crate::theme::fade(pal.primary_fg, 0.2)));
             crate::ui_kit::menu_popup(&more_save, false, 280.0, |ui| {
                 let (trim_label, delete_label) = if needs_save { ("Save and trim original", "Save and delete original…") } else { ("Trim original", "Delete original…") };
                 let trim_tip = if trim_bytes == 0 {
@@ -709,50 +715,22 @@ impl Ready {
                 }
             });
             // How the saved file is made: applies to Save and Save as new.
-            let summary = crate::export_ui::summary(&self.info, &self.edit);
+            let mut summary = crate::export_ui::summary(&self.info, &self.edit);
             let export = if narrow {
                 Btn::icon(Kind::Ghost, icon::SLIDERS_HORIZONTAL).id("export_btn").tip(format!("Export settings: {summary}")).show(ui)
             } else {
+                summary.insert_str(0, "Export: ");
                 Btn::ghost(summary).with_icon(icon::SLIDERS_HORIZONTAL).trail(icon::CARET_DOWN).id("export_btn").tip("Export settings: a crop, resolution, frame rate, quality, a size limit, sound tracks").show(ui)
             };
             if export.clicked() {
                 self.export_open = !self.export_open;
             }
             // Dev aid: `REQUIEM_OPEN_EXPORT=1` opens it at launch.
-            if std::env::var_os("REQUIEM_OPEN_EXPORT").is_some() && !self.export_shown {
+            if !self.export_shown {
                 self.export_shown = true;
-                self.export_open = true;
+                self.export_open |= std::env::var_os("REQUIEM_OPEN_EXPORT").is_some();
             }
-            // Its dropdowns open popups of their own, and egui remembers only
-            // one open popup: left to egui, opening a dropdown closed this. So
-            // it's kept open here, and a click closes it only outside it, and
-            // not when it was for an open dropdown.
-            let dropdown_open = egui::Popup::is_any_open(ui.ctx());
-            let before = self.edit.output;
-            let mut crop_on_picture = false;
-            // The room under the button, less the popover's gap and margins
-            // and a little above the window's edge.
-            let room = ui.ctx().content_rect().bottom() - export.rect.bottom() - 6.0 - 2.0 * 14.0 - 12.0;
-            let sizes = (self.clip_bytes, original_bytes);
-            let shown = egui::Popup::from_response(&export)
-                .open_bool(&mut self.export_open)
-                .close_behavior(egui::PopupCloseBehavior::IgnoreClicks)
-                .align(egui::RectAlign::BOTTOM_END)
-                .gap(6.0)
-                .frame(crate::ui_kit::pop_frame(ui).inner_margin(egui::Margin::same(14)))
-                .show(|ui| crate::export_ui::ui(ui, &self.info, &mut self.edit, sizes, room, &mut crop_on_picture));
-            if shown.is_some_and(|r| r.response.clicked_elsewhere()) && !dropdown_open && !export.clicked() {
-                self.export_open = false;
-            }
-            if crop_on_picture {
-                self.export_open = false;
-                self.crop_tool = Some(crate::crop_ui::CropTool::new(self.crop()));
-            }
-            if self.edit.output != before {
-                let mut was = self.edit.clone();
-                was.output = before;
-                self.push_undo(was);
-            }
+            export_button = Some(export);
         });
         if keys || ctx.input_mut(|i| i.consume_key(egui::Modifiers::SHIFT, Key::Slash)) && !crate::ui_kit::overlay_open(&ctx) {
             outcome = EditorOutcome::Keys;
@@ -769,7 +747,7 @@ impl Ready {
         }
         // Shift Cmd S first: Cmd S alone would take it too (egui's shortcuts
         // don't mind an extra Shift).
-        let (key_save_new, key_save) = if crate::ui_kit::overlay_open(&ctx) {
+        let (key_save_new, key_save) = if self.export_open || crate::ui_kit::overlay_open(&ctx) {
             (false, false)
         } else {
             ctx.input_mut(|i| (i.consume_key(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, Key::S), i.consume_key(egui::Modifiers::COMMAND, Key::S)))
@@ -782,7 +760,7 @@ impl Ready {
             self.player.pause();
             let ext = source.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or("mp4".into());
             let dir = source.parent().unwrap_or(Path::new("."));
-            self.save_as = Some((suggest_new_name(&title, dir, &ext, &self.new_clips), None));
+            self.save_as = Some((suggest_new_name(&title.full, dir, &ext, &self.new_clips), None));
         }
         if revert {
             self.player.pause();
@@ -808,6 +786,9 @@ impl Ready {
         let preview_h = split.picture;
         (self.lane_h, self.lanes_cut) = (split.lane, split.cut);
         let (preview_rect, preview_resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), preview_h), Sense::click());
+        if self.export_open && let Some(export) = export_button {
+            self.export_popup(ui, &export, preview_rect);
+        }
         let size = self.player.update(&ctx, self.dragging.is_some());
         if size.is_some() {
             self.curtain = None;
@@ -910,7 +891,7 @@ impl Ready {
                 submit = out.response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
                 if let Some(e) = err.as_ref() {
                     ui.add_space(4.0);
-                    ui.label(crate::theme::text(e.as_str(), 12.5, crate::theme::W::Regular).color(crate::theme::pal(ui).danger));
+                    ui.label(crate::theme::text(e.as_str(), crate::theme::T_SMALL, crate::theme::W::Regular).color(crate::theme::pal(ui).danger));
                 }
                 crate::ui_kit::dialog_buttons(ui, |ui| {
                     if ui.add(crate::ui_kit::button("Save new clip", true)).clicked() {
@@ -993,6 +974,46 @@ impl Ready {
     /// Under the picture: undo and redo, Start and End on the left; the
     /// previous moment, play, the next moment and the time in the middle;
     /// snapping, loop, zoom and fullscreen on the right.
+    fn export_popup(&mut self, ui: &egui::Ui, export: &egui::Response, preview: Rect) {
+        // Keep the panel below its trigger and above the transport. Its
+        // menus can open their own popups without closing the panel.
+        let dropdown_open = egui::Popup::is_any_open(ui.ctx());
+        let before = self.edit.output;
+        let mut crop_on_picture = false;
+        let frame = crate::ui_kit::pop_frame(ui).inner_margin(egui::Margin::symmetric(14, 8));
+        let margin = frame.total_margin().sum();
+        let edges = ui.ctx().content_rect().shrink2(Vec2::new(12.0, 0.0));
+        let right = export.rect.right().min(edges.right());
+        let content_w = (edges.width() - margin.x).clamp(crate::export_ui::MIN_WIDTH, crate::export_ui::WIDTH);
+        let width = content_w + margin.x;
+        let x = right.max(edges.left() + width);
+        let top = export.rect.bottom() + 6.0;
+        let transport_top = preview.bottom() + DIVIDER_H + 2.0 * ui.spacing().item_spacing.y;
+        let room = transport_top - top - margin.y - 2.0;
+        let sizes = (self.clip_bytes, self.original_bytes);
+        let shown = egui::Popup::from_response(export)
+            .open_bool(&mut self.export_open)
+            .close_behavior(egui::PopupCloseBehavior::IgnoreClicks)
+            .at_position(Pos2::new(x, top))
+            .align(egui::RectAlign::BOTTOM_END)
+            .align_alternatives(&[])
+            .width(width)
+            .frame(frame)
+            .show(|ui| crate::export_ui::ui(ui, &self.info, &mut self.edit, sizes, Vec2::new(content_w, room), &mut crop_on_picture));
+        if shown.is_some_and(|r| r.response.clicked_elsewhere()) && !dropdown_open && !export.clicked() {
+            self.export_open = false;
+        }
+        if crop_on_picture {
+            self.export_open = false;
+            self.crop_tool = Some(crate::crop_ui::CropTool::new(self.crop()));
+        }
+        if self.edit.output != before {
+            let mut was = self.edit.clone();
+            was.output = before;
+            self.push_undo(was);
+        }
+    }
+
     fn transport(&mut self, ui: &mut egui::Ui, bar: Rect) {
         use crate::ui_kit::{Btn, Kind};
         use egui_phosphor::regular as icon;
@@ -1012,10 +1033,8 @@ impl Ready {
         let full = self.info.duration.max(1e-6);
         let zoom_frac = (1.0 - ((self.view.1 / full).ln() / (self.min_span() / full).ln()).clamp(0.0, 1.0)) as f32;
         let zoom_frac = 1.0 - zoom_frac;
-        // Narrower windows: Start, End and Split become their brackets and
-        // icons and the sliders go (the zoom's buttons stay), then the time
-        // moves out of the middle to make room. (Where each side's buttons
-        // still fit beside the middle's.)
+        // As the window narrows, Split and Crop become icons, and the time
+        // moves beside the trim buttons. Play keeps its place.
         let medium = bar.width() < 1040.0;
         let narrow = bar.width() < 740.0;
         let centre_w = if narrow { 44.0 } else { 250.0 };
@@ -1024,8 +1043,12 @@ impl Ready {
                 // Narrow: the time joins these (there's no room in the
                 // middle), so they're smaller, with no rules between them,
                 // and narrower still, Redo goes (Shift Cmd Z stays).
-                let icon_btn = |kind, glyph| if narrow { Btn::icon(kind, glyph).small() } else { Btn::icon(kind, glyph) };
+                const COMPACT_ICON_W: f32 = 24.0;
+                let icon_btn = |kind, glyph| if narrow { Btn::icon(kind, glyph).small().exact_width(COMPACT_ICON_W) } else { Btn::icon(kind, glyph) };
                 let rule = |ui: &mut egui::Ui| if !narrow { crate::transport::vrule(ui) };
+                if narrow {
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                }
                 undo = icon_btn(Kind::Ghost, icon::ARROW_U_UP_LEFT).enabled(can_undo).tip(format!("Undo  ({} Z)", crate::shortcuts::cmd_name())).show(ui).clicked();
                 if bar.width() >= 600.0 {
                     redo = icon_btn(Kind::Ghost, icon::ARROW_U_UP_RIGHT).enabled(can_redo).tip(format!("Redo  (Shift {} Z)", crate::shortcuts::cmd_name())).show(ui).clicked();
@@ -1033,23 +1056,38 @@ impl Ready {
                 rule(ui);
                 let (start_tip, end_tip) = (format!("Start {whose} here  (I)"), format!("End {whose} here  (O)"));
                 let split_tip = if can_split { "Split at the playhead, to cut a part out  (S)" } else { "Move the playhead to where you want to split  (S)" };
-                if medium {
-                    set_in = Btn::ghost("[").small().tip(start_tip).show(ui).clicked();
-                    set_out = Btn::ghost("]").small().tip(end_tip).show(ui).clicked();
-                    split = icon_btn(Kind::Ghost, icon::SCISSORS).enabled(can_split).tip(split_tip).show(ui).clicked();
+                let time = narrow.then(|| crate::transport::Timecode::new(ui, t, 0.0, self.info.fps, frames));
+                let start_button = || Btn::ghost("Start").with_icon("[").small();
+                let end_button = || Btn::ghost("End").trail("]").small();
+                let compact_widths = time.as_ref().and_then(|time| {
+                    let id = egui::Id::new(("editor_trim_widths", ui.ctx().pixels_per_point().to_bits()));
+                    let widths = ui.data(|d| d.get_temp::<(f32, f32)>(id)).unwrap_or_else(|| {
+                        let widths = (start_button().width(ui) - 10.0, end_button().width(ui) - 10.0);
+                        ui.data_mut(|d| d.insert_temp(id, widths));
+                        widths
+                    });
+                    let needed = widths.0 + widths.1 + 2.0 * COMPACT_ICON_W + 4.0 * ui.spacing().item_spacing.x + time.width();
+                    (needed <= ui.available_width()).then_some(widths)
+                });
+                if let Some((start_w, end_w)) = compact_widths {
+                    set_in = start_button().id("trim_start_word").exact_width(start_w).tip(start_tip).show(ui).clicked();
+                    set_out = end_button().id("trim_end_word").exact_width(end_w).tip(end_tip).show(ui).clicked();
+                } else if medium {
+                    set_in = Btn::ghost("[").id("trim_start_bracket").small().tip(start_tip).show(ui).clicked();
+                    set_out = Btn::ghost("]").id("trim_end_bracket").small().tip(end_tip).show(ui).clicked();
                 } else {
-                    set_in = Btn::ghost("Start").with_icon("[").small().tip(start_tip).show(ui).clicked();
-                    set_out = Btn::ghost("End").trail("]").small().tip(end_tip).show(ui).clicked();
-                    split = Btn::ghost("Split").with_icon(icon::SCISSORS).small().enabled(can_split).tip(split_tip).show(ui).clicked();
+                    set_in = start_button().tip(start_tip).show(ui).clicked();
+                    set_out = end_button().tip(end_tip).show(ui).clicked();
                 }
+                let split_button = if medium { icon_btn(Kind::Ghost, icon::SCISSORS) } else { Btn::ghost("Split").with_icon(icon::SCISSORS).small() };
+                split = split_button.enabled(can_split).tip(split_tip).show(ui).clicked();
                 rule(ui);
                 let kind = if cropping { Kind::On } else { Kind::Ghost };
                 let btn = if medium { icon_btn(kind, icon::CROP) } else { Btn::new(kind, "Crop").with_icon(icon::CROP).small() };
                 crop = btn.tip("Crop the picture: keep a part of it, like 16:9 out of an ultrawide screen  (C)").show(ui).clicked();
                 // No room in the middle: the time here, without the length.
-                if narrow {
-                    ui.add_space(4.0);
-                    crate::transport::timecode(ui, t, 0.0, self.info.fps, &mut frames);
+                if let Some(time) = time {
+                    time.show(ui, &mut frames, false);
                 }
             }
             crate::transport::Part::Centre => {
@@ -1236,7 +1274,7 @@ impl Ready {
                 min: 1.0 / self.info.fps.max(1.0),
                 max: self.info.duration,
                 decimals: 2,
-                font: crate::theme::font(12.0, crate::theme::W::Semibold),
+                font: crate::theme::font(crate::theme::T_SMALL, crate::theme::W::Semibold),
                 align: egui::Align::Center,
                 hint: "The kept part's length: click to type another (500 is 5:00)",
             };
@@ -1250,7 +1288,7 @@ impl Ready {
                 }
             }
             if focused {
-                ui.painter().rect_stroke(rect, 5, Stroke::new(1.5, pal.text2), egui::StrokeKind::Inside);
+                crate::ui_kit::ring(ui.painter(), rect, 5u8);
             }
             return;
         }
@@ -1259,7 +1297,8 @@ impl Ready {
                 let resp = ui.interact(rect, id, Sense::click());
                 let hv = crate::theme::toggle(ui.ctx(), id.with("hv"), resp.hovered(), crate::theme::FAST);
                 ui.painter().rect_filled(rect, 5, crate::theme::mix(pal.base, pal.control, hv));
-                ui.painter().text(rect.center(), Align2::CENTER_CENTER, shown, crate::theme::font(12.0, crate::theme::W::Semibold), pal.text);
+                ui.painter().text(rect.center(), Align2::CENTER_CENTER, shown, crate::theme::font(crate::theme::T_SMALL, crate::theme::W::Semibold), pal.text);
+                crate::ui_kit::focus_ring(ui, &resp, 5);
                 if resp.on_hover_cursor(egui::CursorIcon::Text).on_hover_text("The kept part's length: click to type another").clicked() {
                     self.typing_length = Some(shown.trim_end_matches(" frames").to_owned());
                     ui.memory_mut(|m| m.request_focus(id.with("edit")));
@@ -1273,11 +1312,13 @@ impl Ready {
                 let out = egui::TextEdit::singleline(text)
                     .id(id.with("edit"))
                     .frame(egui::Frame::NONE)
-                    .font(crate::theme::font(12.0, crate::theme::W::Semibold))
+                    .font(crate::theme::font(crate::theme::T_SMALL, crate::theme::W::Semibold))
                     .horizontal_align(egui::Align::Center)
                     .desired_width(rect.width() - 8.0)
                     .show(&mut ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(Vec2::new(4.0, 2.0)))));
-                ui.painter().rect_stroke(rect, 5, Stroke::new(1.5, pal.text2), egui::StrokeKind::Inside);
+                if out.response.has_focus() {
+                    crate::ui_kit::ring(ui.painter(), rect, 5u8);
+                }
                 let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
                 let esc = ui.input(|i| i.key_pressed(egui::Key::Escape));
                 if out.response.lost_focus() || esc {
@@ -1382,7 +1423,7 @@ impl Ready {
 
     fn keyboard(&mut self, ctx: &egui::Context) {
         // A dialog (its own or the app's) or a menu has the keys.
-        if ctx.egui_wants_keyboard_input() || crate::ui_kit::overlay_open(ctx) || self.save_as.is_some() || self.confirm_discard || self.confirm_delete_original {
+        if ctx.egui_wants_keyboard_input() || crate::ui_kit::overlay_open(ctx) || self.export_open || self.save_as.is_some() || self.confirm_discard || self.confirm_delete_original {
             return;
         }
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::F2)) {
@@ -2183,14 +2224,14 @@ impl Ready {
         // --- The mix's meter, on the right ---
         let mix = Rect::from_min_max(meter_col.min + Vec2::new(6.0, 4.0), meter_col.max);
         crate::meter::stereo_vertical(ui, mix, ui.id().with("mix_meter"), &self.mix_meter);
-        ui.interact(mix.with_max_y(mix.top() + 16.0), ui.id().with("mix_tip"), Sense::hover()).on_hover_text("The clip's mix: every track together. The number is its loudest peak in the last few seconds.");
+        ui.interact(mix.with_max_y(mix.top() + 16.0), ui.id().with("mix_tip"), Sense::hover()).on_hover_text("The clip's mix: every track together.");
         // --- Header column: each lane's name ---
 
         // --- Video lane ---
         let video = l.video;
         let vhead = Rect::from_min_max(Pos2::new(outer.left(), video.top()), Pos2::new(lanes.left() - 8.0, video.bottom()));
         p.text(Pos2::new(vhead.left() + 16.0 + 8.0, vhead.center().y), Align2::CENTER_CENTER, egui_phosphor::regular::FILM_STRIP, FontId::proportional(15.0), pal.text3);
-        p.text(Pos2::new(vhead.left() + 40.0, vhead.center().y), Align2::LEFT_CENTER, "Video", crate::theme::font(13.0, crate::theme::W::Medium), pal.text);
+        p.text(Pos2::new(vhead.left() + 40.0, vhead.center().y), Align2::LEFT_CENTER, "Video", crate::theme::font(crate::theme::T_BODY, crate::theme::W::Medium), pal.text);
         lp.rect_filled(video, 5, pal.raise2);
         self.strip.paint(ui, video, v0, v0 + span, dur);
         // Scrub-proxy progress: a thin bar until every frame is scrubbable.
@@ -2215,7 +2256,7 @@ impl Ready {
             alp.rect_filled(lane, 5, pal.raise);
             // Drawn with the volume curve applied: what you'll hear.
             if let Some(w) = self.waves.get(i) {
-                let base = if heard { pal.wave_hi } else { crate::theme::fade(pal.text3, 0.5) };
+                let base = crate::theme::fade(pal.wave_hi, if heard { 1.0 } else { 0.5 });
                 // The volume curve, mute and solo decide what's drawn: drawn anew when they change.
                 let style = {
                     use std::hash::{Hash, Hasher};
@@ -2225,7 +2266,7 @@ impl Ready {
                     pal.dark.hash(&mut h);
                     h.finish()
                 };
-                w.paint(&alp, lane.shrink2(Vec2::new(0.0, 2.0)), (v0, span), style, |t| track.gain_at(t), |_, _| base);
+                w.paint(&alp, lane, (v0, span), style, |t| track.gain_at(t), |_, _| base);
             }
         }
         // Scrollbar, at the lanes' right edge, when they don't all fit.
@@ -2258,9 +2299,13 @@ impl Ready {
         }
         let gaps = std::iter::once((0.0, parts[0].0)).chain(parts.windows(2).map(|w| (w[0].1, w[1].0))).chain(std::iter::once((parts[n - 1].1, dur)));
         let dim = |a: f64, b: f64, k: f32| {
-            let (xa, xb) = (x_of(a), x_of(b));
-            if xb > xa {
-                lp.rect_filled(Rect::from_x_y_ranges(xa..=xb, body.y_range()), 0, crate::theme::fade(pal.dim, k));
+            let (xa, xb) = (x_of(a).max(lanes.left()), x_of(b).min(lanes.right()));
+            if xb > xa && k > 0.0 {
+                lp.rect_filled(Rect::from_x_y_ranges(xa..=xb, video.y_range()), 0, crate::theme::fade(pal.dim, k));
+                let shade = crate::theme::fade(pal.raise, 0.6 * k);
+                for lane in lane_rects.iter().filter(|lane| lane.intersects(audio_view)) {
+                    alp.rect_filled(Rect::from_x_y_ranges(xa..=xb, lane.y_range()), 0, shade);
+                }
             }
         };
         for (a, b) in gaps {
@@ -2276,13 +2321,13 @@ impl Ready {
             }
         }
         if let Some(f) = fading.filter(|f| !f.cut) {
-            lp.rect_filled(Rect::from_x_y_ranges(x_of(f.from)..=x_of(f.to), body.y_range()), 0, crate::theme::fade(pal.dim, 1.0 - faded));
+            dim(f.from, f.to, 1.0 - faded);
         }
         // The outline shows once something's cut: before that the whole clip
         // is kept and a white frame round everything only adds noise.
         let trimmed = self.edit.start > fd * 0.5 || self.edit.end < dur - fd * 0.5 || n > 1;
         let outline = theme_fade(&ctx, "ed_trimmed", trimmed || self.dragging.is_some_and(|d| matches!(d, Drag::Start(_) | Drag::End(_))));
-        let edge = crate::theme::mix(pal.text3, pal.text, outline);
+        let edge = pal.text3;
         let hover_pos = ui.input(|i| i.pointer.hover_pos());
         // At a split the two parts' outlines stop short of each other.
         let shown_x = |k: usize| l.shown_x(k);
@@ -2316,7 +2361,7 @@ impl Ready {
             lp.rect_filled(Rect::from_x_y_ranges(x - SPLIT_GAP..=x + SPLIT_GAP, body.y_range()), 0, pal.base);
             let grip = Rect::from_center_size(Pos2::new(x, video.center().y), Vec2::new(6.0 + 2.0 * hv, 26.0 + 6.0 * hv));
             hp.rect_filled(grip.expand(1.5), 4, pal.base);
-            hp.rect_filled(grip, 3, crate::theme::mix(edge, pal.text, hv));
+            hp.rect_filled(grip, 3, crate::theme::mix(edge, pal.text2, hv));
             crate::demo::mark(&ctx, || format!("split:{}", k + 1), r);
         }
         // Handles at each part's ends (see `Ready::layout`).
@@ -2364,7 +2409,7 @@ impl Ready {
             // or pulled.
             let h = h.expand2(Vec2::new(grow, 0.0));
             let corners = if left { egui::CornerRadius { nw: 3, sw: 3, ne: 0, se: 0 } } else { egui::CornerRadius { nw: 0, sw: 0, ne: 3, se: 3 } };
-            hp.rect_filled(h, corners, crate::theme::mix(edge, pal.text, grow));
+            hp.rect_filled(h, corners, crate::theme::mix(edge, pal.text2, grow));
             if h.width() >= 5.0 {
                 hp.vline(h.center().x, h.center().y - 6.0..=h.center().y + 6.0, Stroke::new(1.5, crate::theme::fade(pal.base, 0.75)));
             }
@@ -2390,12 +2435,14 @@ impl Ready {
         for (k, range) in ranges.iter().enumerate().filter(|(_, r)| r.width() > 0.0) {
             let hovered = self.dragging.is_none() && hover_pos.is_some_and(|p| range.contains(p));
             let lit = self.dragging == Some(Drag::Range(k)) || self.menu_at.is_some_and(|(s, _)| s == Spot::Part(k)) || hovered;
-            // A slim rounded bar under the part: brighter, a little thicker,
-            // when pointed at or pulled.
+            // End ticks mark the trim precisely even when the line is quiet.
             let hv = theme_fade(&ctx, &format!("ed_range{k}"), lit);
-            let h = 3.0 + 2.0 * hv;
-            let bar = Rect::from_x_y_ranges(range.left() + 1.0..=(range.right() - 1.0).max(range.left() + 1.0), dim_y - h / 2.0..=dim_y + h / 2.0);
-            p.rect_filled(bar, h / 2.0, crate::theme::mix(pal.line2, pal.text2, hv));
+            let ink = crate::theme::mix(pal.text3, pal.text, hv);
+            p.hline(range.x_range(), dim_y, Stroke::new(1.0 + hv, ink));
+            let (a, b) = shown_x(k);
+            for x in [a, b].into_iter().filter(|x| lanes.x_range().contains(*x)) {
+                p.vline(x, dim_y - 4.0..=dim_y + 4.0, Stroke::new(1.0, ink));
+            }
             // In parts, each says how long it is.
             if hovered && n > 1 {
                 let (a, b) = parts[k];
@@ -2410,8 +2457,8 @@ impl Ready {
         let len_text = if self.show_frames { format!("{} frames", (len * self.info.fps).round() as u64) } else { crate::transport::clock(len) };
         let span = Rect::from_x_y_ranges(ranges[0].left()..=ranges[n - 1].right().max(ranges[0].left()), dim_y - 9.0..=dim_y + 9.0);
         let len_label = {
-            let g = p.layout_no_wrap(len_text.clone(), crate::theme::font(12.0, crate::theme::W::Semibold), pal.text);
-            let more = if n > 1 { p.layout_no_wrap(format!("in {n} parts"), crate::theme::font(12.0, crate::theme::W::Regular), pal.text3).size().x + 5.0 } else { 0.0 };
+            let g = p.layout_no_wrap(len_text.clone(), crate::theme::font(crate::theme::T_SMALL, crate::theme::W::Semibold), pal.text);
+            let more = if n > 1 { p.layout_no_wrap(format!("in {n} parts"), crate::theme::font(crate::theme::T_SMALL, crate::theme::W::Regular), pal.text3).size().x + 5.0 } else { 0.0 };
             // (A little wider than the time: room for the caret as it's typed.)
             let w = if self.typing_length.is_some() { 90.0 } else { g.size().x + more + 22.0 };
             (w < span.width().max(110.0)).then(|| Rect::from_center_size(Pos2::new(span.center().x, dim_y), Vec2::new(w, 20.0)))
@@ -2426,7 +2473,7 @@ impl Ready {
             lp.rect_filled(Rect::from_x_y_ranges(xp..=xp + frame_w, body.y_range()), 0, crate::theme::fade(pal.text, 0.07));
         }
         if xp >= lanes.left() - 1.0 && xp <= lanes.right() + 1.0 {
-            crate::transport::playhead(&p, xp, ruler.bottom() - 4.0, body.bottom(), pal.text);
+            crate::transport::playhead(&p, xp, ruler, body.bottom(), pal.text);
         }
 
         // --- Lane headers (drawn after the shading so they stay readable) ---
@@ -2452,13 +2499,13 @@ impl Ready {
                 format!("{} points", track.points.len())
             };
             let glyph = lane_icon(&name);
-            let tc = if heard { pal.text } else { pal.text3 };
+            let tc = crate::theme::fade(pal.text, if heard { 1.0 } else { 0.55 });
             ap.text(Pos2::new(head.left() + 24.0, head.center().y), Align2::CENTER_CENTER, glyph, FontId::proportional(15.0), pal.text3);
-            let name_g = ap.layout_job(crate::ui_kit::single_line_job(&name, crate::theme::font(13.0, crate::theme::W::Medium), tc, head.width() - 40.0 - 10.0));
+            let name_g = ap.layout_job(crate::ui_kit::single_line_job(&name, crate::theme::font(crate::theme::T_BODY, crate::theme::W::Medium), tc, head.width() - 40.0 - 10.0));
             ap.galley(Pos2::new(head.left() + 40.0, head.center().y - 16.0), name_g, tc);
             // M and S take the second row's place while they show (the
             // name keeps all its room).
-            ap.text(Pos2::new(head.left() + 40.0, head.center().y + 2.0), Align2::LEFT_TOP, sub, crate::theme::font(11.5, crate::theme::W::Regular), crate::theme::fade(pal.text3, 1.0 - shown_ms(&ctx, i)));
+            ap.text(Pos2::new(head.left() + 40.0, head.center().y + 2.0), Align2::LEFT_TOP, sub, crate::theme::font(crate::theme::T_TINY, crate::theme::W::Regular), crate::theme::fade(pal.text3, 1.0 - shown_ms(&ctx, i)));
             // Its level: a thin bar on the header's right edge.
             let m = self.meters.get(i).copied().unwrap_or_default();
             let bar = Rect::from_min_max(Pos2::new(head.right() - 3.0, head.top() + 8.0), Pos2::new(head.right(), head.bottom() - 8.0));
@@ -2485,6 +2532,9 @@ impl Ready {
                     };
                     ap.rect_filled(rect, 4, crate::theme::fade(fill, shown));
                     ap.text(rect.center(), Align2::CENTER_CENTER, label, crate::theme::font(10.5, crate::theme::W::Bold), crate::theme::fade(fg, shown));
+                    if r.has_focus() {
+                        crate::ui_kit::ring(&ap, rect, 4u8);
+                    }
                     r.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip).clicked()
                 };
                 let muted = track.muted;
@@ -2574,8 +2624,8 @@ impl Ready {
                 self.length_field(ui, label, &len_text);
             } else {
                 // In parts, it's what they come to together.
-                let g = p.layout_no_wrap(len_text.clone(), crate::theme::font(12.0, crate::theme::W::Semibold), pal.text);
-                let more = p.layout_no_wrap(format!("in {n} parts"), crate::theme::font(12.0, crate::theme::W::Regular), pal.text3);
+                let g = p.layout_no_wrap(len_text.clone(), crate::theme::font(crate::theme::T_SMALL, crate::theme::W::Semibold), pal.text);
+                let more = p.layout_no_wrap(format!("in {n} parts"), crate::theme::font(crate::theme::T_SMALL, crate::theme::W::Regular), pal.text3);
                 p.rect_filled(label, 5, pal.base);
                 let x = label.center().x - (g.size().x + 5.0 + more.size().x) / 2.0;
                 p.galley(Pos2::new(x, label.center().y - g.size().y / 2.0), g.clone(), pal.text);
@@ -3206,7 +3256,7 @@ fn draw_envelope(p: &egui::Painter, pal: &crate::theme::Pal, lane: Rect, track: 
 
 /// A small dark label just above and right of `at`: a level, a time.
 fn readout(p: &egui::Painter, at: Pos2, text: String) {
-    let g = p.layout_no_wrap(text, crate::theme::font(11.0, crate::theme::W::Semibold), Color32::WHITE);
+    let g = p.layout_no_wrap(text, crate::theme::font(crate::theme::T_TINY, crate::theme::W::Semibold), Color32::WHITE);
     let r = Rect::from_min_size(Pos2::new(at.x + 8.0, at.y - 22.0), g.size() + Vec2::new(10.0, 4.0));
     p.rect_filled(r, 4, Color32::from_black_alpha(184));
     p.galley(r.min + Vec2::new(5.0, 2.0), g, Color32::WHITE);

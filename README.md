@@ -123,7 +123,7 @@ On macOS, a build run from a terminal asks for permissions on the terminal app's
 
 ## Releasing
 
-Releases are cut by hand: run *Actions → Release → Run workflow* on `main`. [semantic-release](https://semantic-release.gitbook.io) picks the version from the [Conventional Commits](https://www.conventionalcommits.org) since the last `v*` tag: `fix:` makes a patch release, `feat:` a minor one, `feat!:` or a `BREAKING CHANGE:` footer a major one.
+Releases are cut by hand: run *Actions → Release → Run workflow* on `main`, or on the `beta` branch for a pre-release, which installed apps don't update to. [semantic-release](https://semantic-release.gitbook.io) picks the version from the [Conventional Commits](https://www.conventionalcommits.org) since the last `v*` tag: `fix:` makes a patch release, `feat:` a minor one, `feat!:` or a `BREAKING CHANGE:` footer a major one.
 
 | System | Built by | Release files |
 |---|---|---|

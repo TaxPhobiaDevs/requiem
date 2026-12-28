@@ -27,12 +27,24 @@ pub fn set(clock: Clock) {
 
 /// Hours, minutes and seconds: "14:51:01", or "2:51:01 PM".
 pub fn time(t: &impl Timelike) -> String {
-    shown(t.hour(), t.minute(), Some(t.second()), TWELVE.load(Ordering::Relaxed))
+    time_for_clock(t, is_twelve())
+}
+
+pub fn time_for_clock(t: &impl Timelike, twelve: bool) -> String {
+    shown(t.hour(), t.minute(), Some(t.second()), twelve)
 }
 
 /// Hours and minutes: "14:51", or "2:51 PM".
 pub fn hm(t: &impl Timelike) -> String {
-    shown(t.hour(), t.minute(), None, TWELVE.load(Ordering::Relaxed))
+    hm_for_clock(t, is_twelve())
+}
+
+pub fn hm_for_clock(t: &impl Timelike, twelve: bool) -> String {
+    shown(t.hour(), t.minute(), None, twelve)
+}
+
+pub fn is_twelve() -> bool {
+    TWELVE.load(Ordering::Relaxed)
 }
 
 /// A time of day on a 12-hour clock (with AM or PM) or a 24-hour one.

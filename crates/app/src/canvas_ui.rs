@@ -272,7 +272,7 @@ fn mapped(r: Rect, from: Rect, to: Rect) -> Rect {
 /// Words in a dark pill along the top of the preview (`frame`): what the
 /// keys do. Left out where it doesn't fit.
 fn pill(painter: &egui::Painter, frame: Rect, text: String) {
-    let galley = painter.layout_no_wrap(text, egui::FontId::proportional(11.5), Color32::from_gray(235));
+    let galley = painter.layout_no_wrap(text, crate::theme::font(crate::theme::T_TINY, crate::theme::W::Medium), Color32::from_gray(235));
     let size = galley.size() + vec2(14.0, 6.0);
     if size.x > frame.width() - 8.0 {
         return;

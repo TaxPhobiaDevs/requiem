@@ -115,12 +115,15 @@ fn paint_cells(ui: &egui::Ui, lane: Rect, from: f64, to: f64, cells: &[(f64, f64
         }
         let size = tex.size_vec2();
         let natural = lane.height() * size.x / size.y.max(1.0);
-        if cell.width() > natural {
+        let picture = if cell.width() > natural {
             let rect = Rect::from_center_size(cell.center(), egui::vec2(natural, lane.height()));
             painter.image(tex.id(), rect, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
+            rect
         } else {
             painter.image(tex.id(), cell, crop_uv(size, cell.size()), Color32::WHITE);
-        }
+            cell
+        };
+        crate::ui_kit::picture_edge(&painter, picture, 0);
     }
 }
 

@@ -36,6 +36,8 @@
 //!     so their edges line up.
 //! - **Buttons**: main (one per screen, the brightest), normal, quiet
 //!   (ghost), destructive. 30 px tall, corners of 6.
+//! - **The keyboard's on it**: a grey line just outside ([`focus_ring`]), in
+//!   every control here; one drawn by a page asks for it itself.
 //! - **Can't be used now**: a control with nothing to do (an empty undo, a
 //!   reset with nothing to reset) is dimmed, keeping its shape
 //!   ([`Btn::enabled`]). One held back by what the app's doing (clipping,
@@ -63,7 +65,7 @@ pub const CARD_RADIUS: u8 = 8;
 pub const ROW_PAD: f32 = 16.0;
 pub const ROW_H: f32 = 52.0;
 /// A row in a well ([`well`]): a little smaller.
-pub const WELL_ROW_PAD: f32 = 12.0;
+pub const WELL_ROW_PAD: f32 = 8.0;
 pub const WELL_ROW_H: f32 = 44.0;
 /// A well's gap from its group's sides and bottom, and above and below
 /// its rows.
@@ -71,6 +73,10 @@ pub const WELL_GAP: f32 = 8.0;
 pub const WELL_INSET: f32 = 2.0;
 /// The hairline between rows, in from each side of what they're in.
 pub const ROW_LINE_INSET: f32 = 16.0;
+/// A row's words have this much room beside its control before they wrap
+/// there; without it the control goes under them. Under the least, always.
+const ROW_TEXT_MIN: f32 = 220.0;
+const ROW_TEXT_LEAST: f32 = 140.0;
 /// Space between a page's edge and its content.
 pub const PAGE_MARGIN: i8 = 24;
 /// The search field's width, the same on every page that has one.
@@ -82,7 +88,7 @@ pub const STACK_GAP: f32 = 16.0;
 /// "Original (240 fps)" and "Balanced (15 Mbps)".
 pub const FIELD_W: f32 = 176.0;
 /// Above a heading that starts another part of a page.
-pub const SECTION_GAP: f32 = 32.0;
+pub const SECTION_GAP: f32 = 28.0;
 
 /// Leave exactly `px` between what's above and what comes next (egui adds
 /// its item spacing between the two on top of any space added).
@@ -99,7 +105,7 @@ pub fn section_head(ui: &mut egui::Ui, text: &str, first: bool, extra: impl FnOn
     let r = ui
         .horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 10.0;
-            ui.label(theme::text(text, 13.0, W::Semibold).color(p.text2));
+            ui.label(theme::text(text, theme::T_BODY, W::Semibold).color(p.text2));
             extra(ui);
         })
         .response;
@@ -155,17 +161,17 @@ fn style_for(style: &mut egui::Style, p: &Pal) {
     s.button_padding = vec2(12.0, 4.0);
     s.interact_size = vec2(30.0, 26.0);
     s.menu_margin = Margin::same(5);
-    s.window_margin = Margin::same(18);
+    s.window_margin = Margin::same(20);
     s.combo_height = 300.0;
     s.scroll = egui::style::ScrollStyle { bar_width: 6.0, floating_allocated_width: 0.0, ..egui::style::ScrollStyle::floating() };
 
     use TextStyle::*;
     style.text_styles = [
-        (Small, theme::font(12.5, W::Regular)),
-        (Body, theme::font(14.0, W::Regular)),
-        (Button, theme::font(13.0, W::Medium)),
-        (Heading, theme::font(20.0, W::Semibold)),
-        (Monospace, FontId::new(13.0, egui::FontFamily::Monospace)),
+        (Small, theme::font(theme::T_SMALL, W::Regular)),
+        (Body, theme::font(theme::T_BODY, W::Regular)),
+        (Button, theme::font(theme::T_BODY, W::Medium)),
+        (Heading, theme::font(theme::T_PAGE, W::Semibold)),
+        (Monospace, FontId::new(theme::T_BODY, egui::FontFamily::Monospace)),
     ]
     .into();
 
@@ -181,10 +187,10 @@ fn style_for(style: &mut egui::Style, p: &Pal) {
     v.hyperlink_color = p.text;
     v.warn_fg_color = p.warn;
     v.error_fg_color = p.danger;
-    v.selection.bg_fill = if p.dark { Color32::from_rgba_unmultiplied(170, 182, 214, 70) } else { Color32::from_rgba_unmultiplied(70, 84, 120, 50) };
+    v.selection.bg_fill = if p.dark { Color32::from_rgba_unmultiplied(180, 182, 188, 70) } else { Color32::from_rgba_unmultiplied(74, 77, 86, 50) };
     // egui uses this for the text on a selected option *and* a focused
     // field's outline.
-    v.selection.stroke = Stroke::new(1.5, p.text2);
+    v.selection.stroke = Stroke::new(FOCUS_W, p.text2);
     v.text_cursor.stroke = Stroke::new(1.5, p.text);
     v.window_corner_radius = CornerRadius::same(10);
     v.menu_corner_radius = CornerRadius::same(CARD_RADIUS);
@@ -225,6 +231,12 @@ fn style_for(style: &mut egui::Style, p: &Pal) {
 pub fn repaint_after(ctx: &egui::Context, delay: std::time::Duration) {
     let frame = ctx.input(|i| i.predicted_dt).max(0.0);
     ctx.request_repaint_after(delay + std::time::Duration::from_secs_f32(frame));
+}
+
+/// The border every picture has, just inside `rect`, whose corners are
+/// `radius`: drawn over the picture.
+pub fn picture_edge(painter: &egui::Painter, rect: Rect, radius: u8) {
+    painter.rect_stroke(rect, radius, Stroke::new(1.0, theme::ctx_pal(painter.ctx()).edge), StrokeKind::Inside);
 }
 
 // --- Size changes ---
@@ -302,6 +314,9 @@ pub fn eased_frame<R>(ui: &mut egui::Ui, id: egui::Id, frame: egui::Frame, add: 
         f.inner_margin = Margin::ZERO;
         f.outer_margin = Margin::ZERO;
         ui.painter().set(under, f.paint(fill));
+        if frame.fill == theme::pal(ui).raise {
+            group_edge(ui.painter(), fill);
+        }
     }
     ui.allocate_rect(rect, Sense::hover());
     r
@@ -310,6 +325,16 @@ pub fn eased_frame<R>(ui: &mut egui::Ui, id: egui::Id, frame: egui::Frame, add: 
 fn eased_now(e: &Eased, now: f64) -> f32 {
     let t = ((now - e.start) as f32 / theme::NORMAL).clamp(0.0, 1.0);
     e.from + (e.to - e.from) * theme::ease_out(t)
+}
+
+/// A group's border in the light look, where white on the page's near-white
+/// isn't edge enough. Nothing in the dark look: its tone does it.
+/// ([`card`], [`list`] and any [`eased_frame`] on the raised surface have it.)
+pub fn group_edge(painter: &egui::Painter, rect: Rect) {
+    let p = theme::ctx_pal(painter.ctx());
+    if !p.dark {
+        painter.rect_stroke(rect, CARD_RADIUS, Stroke::new(1.0, p.line), StrokeKind::Inside);
+    }
 }
 
 /// A group: content on the raised surface, padded. Its height eases when
@@ -415,7 +440,8 @@ pub fn split_line(ui: &mut egui::Ui, id: egui::Id, from: Pos2, to: Pos2, tip: &s
     }
     let long = 28.0 + 8.0 * active;
     let grip = Rect::from_center_size(from + (to - from) / 2.0, if upright { vec2(3.0, long) } else { vec2(long, 3.0) });
-    ui.painter().rect_filled(grip, 2, theme::mix(p.seg_on, p.text3, active));
+    let quiet = if p.dark { p.seg_on } else { theme::fade(p.text3, 0.5) };
+    ui.painter().rect_filled(grip, 2, theme::mix(quiet, p.text3, active));
     if resp.dragged() {
         ui.ctx().set_cursor_icon(cursor);
     }
@@ -438,6 +464,10 @@ fn dev_scroll(ctx: &egui::Context, id: &str) -> Option<f32> {
         return None;
     }
     let t = ((ctx.input(|i| i.time) - from) / secs) as f32;
+    if t < 0.0 {
+        repaint_after(ctx, std::time::Duration::from_secs_f64((*from - ctx.input(|i| i.time)).max(0.0)));
+        return None;
+    }
     if !(0.0..=1.0).contains(&t) {
         return None;
     }
@@ -548,7 +578,7 @@ pub fn page(ui: &mut egui::Ui, id: &str, max_width: f32, add: impl FnOnce(&mut e
 /// A short line of help: smaller and quieter than what it explains, wrapping.
 pub fn hint(ui: &mut egui::Ui, text: &str) -> Response {
     let c = theme::pal(ui).text3;
-    ui.add(egui::Label::new(theme::text(text, 12.5, W::Regular).color(c)).wrap())
+    ui.add(egui::Label::new(theme::text(text, theme::T_SMALL, W::Regular).color(c)).wrap())
 }
 
 // --- Buttons ---
@@ -594,6 +624,8 @@ pub struct Btn<'a> {
     exact_w: Option<f32>,
     id: Option<egui::Id>,
     progress: Option<f32>,
+    /// How far a main action has stepped back (0 to 1): see [`Btn::quieted`].
+    quiet: f32,
 }
 
 impl<'a> Btn<'a> {
@@ -615,6 +647,7 @@ impl<'a> Btn<'a> {
             exact_w: None,
             id: None,
             progress: None,
+            quiet: 0.0,
         }
     }
     /// Its corners, to join it to a button beside it (a split button: Save
@@ -636,6 +669,13 @@ impl<'a> Btn<'a> {
     }
     pub fn ghost(label: impl Into<String>) -> Self {
         Self::new(Kind::Ghost, label)
+    }
+    /// A main action stepping back, `t` of the way (0 to 1), while something
+    /// else on screen is the thing to do: a normal button's look, in the same
+    /// place and size.
+    pub fn quieted(mut self, t: f32) -> Self {
+        self.quiet = t;
+        self
     }
     /// A square button with just an icon.
     pub fn icon(kind: Kind, icon: &'a str) -> Self {
@@ -725,13 +765,13 @@ impl<'a> Btn<'a> {
     }
 
     fn target_width(&self, ui: &egui::Ui, h: f32) -> f32 {
-        let size = if self.small { 12.5 } else { 13.0 };
+        let size = if self.small { theme::T_SMALL } else { theme::T_BODY };
         let icon_size = if self.small { 14.0 } else { 15.5 };
         let text_w = |t: &str, f: FontId| ui.painter().layout_no_wrap(t.to_owned(), f, Color32::PLACEHOLDER).size().x;
         let label_w = (!self.label.is_empty()).then(|| text_w(&self.label, theme::font(size, W::Medium)));
         let icon_w = self.shown_icon().map(|i| text_w(i, self.icon_font(icon_size))).or(self.shown_image().map(|(_, s)| s.x));
         let trail_w = self.trail.map(|i| text_w(i, FontId::proportional(icon_size - 1.5)));
-        let keys_w = self.keys.as_ref().map(|k| key_hint_width(ui, k, 11.0));
+        let keys_w = self.keys.as_ref().map(|k| key_hint_width(ui, k, theme::T_TINY));
         let only_icon = label_w.is_none() && trail_w.is_none() && keys_w.is_none();
         if let Some(w) = self.exact_w {
             return w;
@@ -749,7 +789,7 @@ impl<'a> Btn<'a> {
     pub fn show(self, ui: &mut egui::Ui) -> Response {
         let p = theme::pal(ui);
         let h = if self.small { SMALL_H } else { CONTROL_H };
-        let size = if self.small { 12.5 } else { 13.0 };
+        let size = if self.small { theme::T_SMALL } else { theme::T_BODY };
         let font = theme::font(size, W::Medium);
         let icon_size = if self.small { 14.0 } else { 15.5 };
         let galley = (!self.label.is_empty()).then(|| ui.painter().layout_no_wrap(self.label.clone(), font.clone(), Color32::PLACEHOLDER));
@@ -757,7 +797,7 @@ impl<'a> Btn<'a> {
         let image = self.shown_image();
         let icon_w = icon_g.as_ref().map(|g| g.size().x).or(image.map(|(_, s)| s.x));
         let trail_g = self.trail.map(|i| ui.painter().layout_no_wrap(i.to_owned(), FontId::proportional(icon_size - 1.5), Color32::PLACEHOLDER));
-        let keys_w = self.keys.as_ref().map_or(0.0, |k| key_hint_width(ui, k, 11.0));
+        let keys_w = self.keys.as_ref().map_or(0.0, |k| key_hint_width(ui, k, theme::T_TINY));
         let gap = 7.0;
         let only_icon = galley.is_none() && trail_g.is_none() && self.keys.is_none();
         let pad_l = if only_icon { 0.0 } else if icon_w.is_some() { 10.0 } else if self.small { 9.0 } else { 12.0 };
@@ -780,10 +820,14 @@ impl<'a> Btn<'a> {
             let pressed = usable && resp.is_pointer_button_down_on();
             let hv = theme::toggle(ui.ctx(), resp.id.with("hv"), hovered, theme::FAST);
             let (fill, fg) = match self.kind {
-                Kind::Primary => (theme::mix(p.primary, if p.dark { Color32::from_gray(255) } else { Color32::from_gray(60) }, hv * 0.25), p.primary_fg),
+                Kind::Primary => {
+                    let loud = theme::mix(p.primary, if p.dark { Color32::from_gray(255) } else { Color32::from_gray(60) }, hv * 0.25);
+                    let quiet = theme::mix(p.control_h, p.text, hv * 0.08);
+                    (theme::mix(loud, quiet, self.quiet), theme::mix(p.primary_fg, p.text, self.quiet))
+                }
                 Kind::Normal => (theme::mix(p.control, p.control_h, hv), p.text),
                 Kind::Ghost => (theme::fade(p.sel, hv * if p.dark { 1.0 } else { 0.0 }).blend(theme::fade(p.control, if p.dark { 0.0 } else { hv })), theme::mix(p.text2, p.text, hv)),
-                Kind::Stop => (theme::mix(p.rec, Color32::WHITE, hv * 0.12), Color32::WHITE),
+                Kind::Stop => (theme::mix(p.danger_fill, Color32::WHITE, hv * 0.06), Color32::WHITE),
                 Kind::Live => (theme::mix(p.stream, Color32::WHITE, hv * 0.12), Color32::WHITE),
                 Kind::DangerText => (theme::fade(p.sel, hv).blend(theme::fade(p.control, if p.dark { 0.0 } else { hv })), p.danger),
                 Kind::On => (p.seg_on, p.text),
@@ -821,11 +865,14 @@ impl<'a> Btn<'a> {
                 x += g.size().x + gap;
             }
             if let Some(k) = &self.keys {
-                key_hint(&painter, Pos2::new(x, cy), k, 11.0, fg);
+                key_hint(&painter, Pos2::new(x, cy), k, theme::T_TINY, fg);
             }
             if let Some(f) = self.progress {
                 let bar = Rect::from_min_max(Pos2::new(rect.left(), rect.bottom() - 2.0), Pos2::new(rect.left() + rect.width() * f.clamp(0.0, 1.0), rect.bottom()));
                 painter.rect_filled(bar, 0, theme::fade(fg, 0.6));
+            }
+            if resp.has_focus() {
+                ring(ui.painter(), rect, self.corners);
             }
         }
         crate::demo::mark(ui.ctx(), || format!("button:{}", if self.label.is_empty() { self.tip.as_deref().unwrap_or("") } else { &self.label }), resp.rect);
@@ -948,43 +995,69 @@ pub fn key_hint(painter: &egui::Painter, left: Pos2, keys: &[String], size: f32,
 
 /// Keys as keycaps, one per key (Settings' shortcuts): [⌥] [F10].
 pub fn keycaps(ui: &mut egui::Ui, keys: &[String], listening: bool) -> Response {
-    let p = theme::pal(ui);
-    let font = theme::font(12.5, W::Semibold);
-    // No keys: "Off", as words, not on a key (it isn't one).
-    let off = !listening && keys.is_empty();
-    let plain = listening || off;
-    let caps: Vec<String> = if listening {
-        vec!["Press keys…".into()]
-    } else if off {
-        vec!["Off".into()]
-    } else {
-        keys.iter().map(|k| key_text(std::slice::from_ref(k))).collect()
-    };
-    let galleys: Vec<_> = caps.iter().map(|k| ui.painter().layout_no_wrap(k.clone(), font.clone(), p.text)).collect();
-    let cap_w = |g: &std::sync::Arc<egui::Galley>| (g.size().x + 10.0).max(22.0);
-    let inner: f32 = galleys.iter().map(cap_w).sum::<f32>() + 4.0 * galleys.len().saturating_sub(1) as f32;
-    let target = inner + 12.0;
-    let id = ui.next_auto_id();
-    let w = theme::value(ui.ctx(), id.with("w"), target, theme::NORMAL);
-    let (rect, resp) = ui.allocate_exact_size(vec2(w, 28.0), Sense::click());
-    let hv = theme::toggle(ui.ctx(), resp.id.with("hv"), resp.hovered(), theme::FAST);
-    let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, RADIUS, theme::mix(p.control, p.control_h, hv));
-    if listening {
-        painter.rect_stroke(rect, RADIUS, Stroke::new(1.5, p.text), StrokeKind::Inside);
+    let caps = Keycaps::new(ui, keys, listening);
+    caps.show(ui, true)
+}
+
+pub(crate) struct Keycaps {
+    galleys: Vec<std::sync::Arc<egui::Galley>>,
+    listening: bool,
+    plain: bool,
+}
+
+impl Keycaps {
+    pub(crate) fn new(ui: &egui::Ui, keys: &[String], listening: bool) -> Self {
+        let p = theme::pal(ui);
+        let font = theme::font(theme::T_SMALL, W::Semibold);
+        // No keys: "Off", as words, not on a key (it isn't one).
+        let off = !listening && keys.is_empty();
+        let layout = |label| ui.painter().layout_no_wrap(label, font.clone(), p.text);
+        let galleys = if listening {
+            vec![layout("Press keys…".into())]
+        } else if off {
+            vec![layout("Off".into())]
+        } else {
+            keys.iter().map(|k| layout(key_text(std::slice::from_ref(k)))).collect()
+        };
+        Self { galleys, listening, plain: listening || off }
     }
-    let mut x = rect.left() + 6.0;
-    for g in galleys {
-        let cw = cap_w(&g);
-        let cap = Rect::from_min_size(Pos2::new(x, rect.center().y - 10.0), vec2(cw, 20.0));
-        if !plain {
-            painter.rect_filled(cap.translate(vec2(0.0, 1.0)), 4, p.line2);
-            painter.rect_filled(cap, 4, if p.dark { p.raise } else { Color32::WHITE });
+
+    fn cap_width(g: &egui::Galley) -> f32 {
+        (g.size().x + 10.0).max(22.0)
+    }
+
+    pub(crate) fn width(&self) -> f32 {
+        self.galleys.iter().map(|g| Self::cap_width(g)).sum::<f32>() + 4.0 * self.galleys.len().saturating_sub(1) as f32 + 12.0
+    }
+
+    pub(crate) fn show(self, ui: &mut egui::Ui, interactive: bool) -> Response {
+        let p = theme::pal(ui);
+        let target = self.width();
+        let id = ui.next_auto_id();
+        let w = if interactive { theme::value(ui.ctx(), id.with("w"), target, theme::NORMAL) } else { target };
+        let (rect, resp) = ui.allocate_exact_size(vec2(w, 28.0), if interactive { Sense::click() } else { Sense::hover() });
+        let hv = if interactive { theme::toggle(ui.ctx(), resp.id.with("hv"), resp.hovered(), theme::FAST) } else { 0.0 };
+        let painter = ui.painter_at(rect);
+        painter.rect_filled(rect, RADIUS, theme::mix(p.control, p.control_h, hv));
+        if self.listening {
+            painter.rect_stroke(rect, RADIUS, Stroke::new(1.5, p.text), StrokeKind::Inside);
         }
-        painter.galley(cap.center() - g.size() / 2.0, g, if plain { p.text2 } else { p.text });
-        x += cw + 4.0;
+        if interactive {
+            focus_ring(ui, &resp, RADIUS);
+        }
+        let mut x = rect.left() + 6.0;
+        for g in self.galleys {
+            let cw = Self::cap_width(&g);
+            let cap = Rect::from_min_size(Pos2::new(x, rect.center().y - 10.0), vec2(cw, 20.0));
+            if !self.plain {
+                painter.rect_filled(cap.translate(vec2(0.0, 1.0)), 4, p.line2);
+                painter.rect_filled(cap, 4, if p.dark { p.raise } else { Color32::WHITE });
+            }
+            painter.galley(cap.center() - g.size() / 2.0, g, if self.plain { p.text2 } else { p.text });
+            x += cw + 4.0;
+        }
+        if interactive { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp }
     }
-    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 /// A thin bar `width` wide: how far something's got, or (`None`) that it's
@@ -1020,15 +1093,29 @@ pub fn switch(ui: &mut egui::Ui, on: &mut bool) -> Response {
     let t = theme::toggle(ui.ctx(), resp.id, *on, theme::NORMAL);
     let hv = theme::toggle(ui.ctx(), resp.id.with("hv"), resp.hovered(), theme::FAST);
     let enabled = ui.is_enabled();
-    let off_track = theme::mix(p.control_h, if p.dark { Color32::from_gray(70) } else { Color32::from_gray(200) }, hv * 0.4);
+    // (Darker than a control in the light look: its knob is white.)
+    let off_track = if p.dark { theme::mix(p.control_h, Color32::from_gray(70), hv * 0.4) } else { theme::mix(p.control_h, p.text3, 0.15 + 0.15 * hv) };
     let track = theme::mix(off_track, p.primary, t);
     let track = if enabled { track } else { theme::fade(track, 0.5) };
     ui.painter().rect_filled(rect, 10, track);
     let knob = theme::mix(Color32::WHITE, p.primary_fg, t);
     let c = Pos2::new(rect.left() + 10.0 + 14.0 * t, rect.center().y);
-    ui.painter().circle_filled(c + vec2(0.0, 1.0), 8.0, Color32::from_black_alpha(50));
-    ui.painter().circle_filled(c, 8.0, if enabled { knob } else { theme::fade(knob, 0.7) });
+    thumb(ui.painter(), Rect::from_center_size(c, vec2(16.0, 16.0)), 8, if enabled { knob } else { theme::fade(knob, 0.7) });
+    focus_ring(ui, &resp, 10);
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// The part of a control that's taken hold of (a switch's knob, a slider's,
+/// a fader's): `fill` in `rect`, corners of `radius`, a soft shadow under it,
+/// and in the light look a ring, as white on white has no edge.
+pub fn thumb(painter: &egui::Painter, rect: Rect, radius: u8, fill: Color32) {
+    let p = theme::ctx_pal(painter.ctx());
+    let shadow = egui::Shadow { offset: [0, 1], blur: 4, spread: 0, color: Color32::from_black_alpha(if p.dark { 110 } else { 46 }) };
+    painter.add(shadow.as_shape(rect, radius));
+    painter.rect_filled(rect, radius, fill);
+    if !p.dark {
+        painter.rect_stroke(rect, radius, Stroke::new(1.0, Color32::from_rgba_unmultiplied(16, 18, 24, 56)), StrokeKind::Inside);
+    }
 }
 
 /// An option of a [`segmented`] control: an icon and/or words.
@@ -1058,7 +1145,7 @@ pub fn segmented_opts(ui: &mut egui::Ui, id: impl std::hash::Hash + std::fmt::De
 /// (`enabled` by option): those are dimmed, their tips saying why.
 pub fn segmented_each(ui: &mut egui::Ui, id: impl std::hash::Hash + std::fmt::Debug, opts: &[Seg], chosen: usize, full: Option<f32>, enabled: impl Fn(usize) -> bool) -> Option<usize> {
     let p = theme::pal(ui);
-    let font = theme::font(13.0, W::Medium);
+    let font = theme::font(theme::T_BODY, W::Medium);
     let h = SMALL_H + 2.0 * SEGMENT_PAD;
     let widths: Vec<f32> = opts
         .iter()
@@ -1121,6 +1208,7 @@ pub fn segmented_each(ui: &mut egui::Ui, id: impl std::hash::Hash + std::fmt::De
         if let Some(g) = label {
             painter.galley(Pos2::new(x, r.center().y - g.size().y / 2.0), g, color);
         }
+        focus_ring(ui, &resp, 4);
         let resp = match o.tip {
             Some(t) => resp.on_hover_text(t),
             None => resp,
@@ -1139,7 +1227,7 @@ pub fn segmented_each(ui: &mut egui::Ui, id: impl std::hash::Hash + std::fmt::De
 /// [`menu_popup`].
 pub fn select(ui: &mut egui::Ui, value: &str, min_w: f32) -> Response {
     let p = theme::pal(ui);
-    let font = theme::font(13.0, W::Medium);
+    let font = theme::font(theme::T_BODY, W::Medium);
     // Never wider than there's room for: a long value is cut short (…).
     let chrome = 11.0 + 10.0 + 14.0 + 8.0;
     let room = ui.available_width().max(min_w.min(ui.available_width()));
@@ -1159,7 +1247,8 @@ pub fn select(ui: &mut egui::Ui, value: &str, min_w: f32) -> Response {
     painter.galley(Pos2::new(rect.left() + 11.0, rect.center().y - g.size().y / 2.0), g, tc);
     let resp = if elided { resp.on_hover_text(value) } else { resp };
     let rot = theme::toggle(ui.ctx(), resp.id.with("open"), open, theme::NORMAL);
-    chevron(&painter, Pos2::new(rect.right() - 15.0, rect.center().y), 4.0, rot, p.text3);
+    chevron(&painter, Pos2::new(rect.right() - 15.0, rect.center().y), 4.0, rot, if enabled { theme::mix(p.text3, p.text2, hv) } else { theme::fade(p.text3, 0.55) });
+    focus_ring(ui, &resp, RADIUS);
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
@@ -1181,6 +1270,7 @@ pub fn info(ui: &mut egui::Ui, title: &str, body: &str) -> Response {
         ui.painter().circle_filled(rect.center(), 9.0, theme::fade(p.sel, hv * 1.4));
     }
     ui.painter().text(rect.center(), Align2::CENTER_CENTER, icon::INFO, FontId::proportional(14.0), theme::mix(p.text3, p.text, hv));
+    focus_ring(ui, &resp, 9);
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
     egui::Popup::from_toggle_button_response(&resp)
         .id(id)
@@ -1190,9 +1280,9 @@ pub fn info(ui: &mut egui::Ui, title: &str, body: &str) -> Response {
         .show(|ui| {
             ui.set_width(290.0);
             let p = theme::pal(ui);
-            ui.label(theme::text(title, 13.5, W::Semibold).color(p.text));
+            ui.label(theme::text(title, theme::T_BODY, W::Semibold).color(p.text));
             ui.add_space(2.0);
-            ui.add(egui::Label::new(theme::text(body, 13.0, W::Regular).color(p.text2)).wrap());
+            ui.add(egui::Label::new(theme::text(body, theme::T_BODY, W::Regular).color(p.text2)).wrap());
         });
     resp
 }
@@ -1298,10 +1388,10 @@ impl<'a> Item<'a> {
     }
 
     fn natural_width(&self, ui: &egui::Ui) -> f32 {
-        let g = ui.painter().layout_no_wrap(self.label.clone(), theme::font(13.5, W::Regular), Color32::PLACEHOLDER);
+        let g = ui.painter().layout_no_wrap(self.label.clone(), theme::font(theme::T_BODY, W::Regular), Color32::PLACEHOLDER);
         let lead = if self.icon.is_some() || self.image.is_some() || self.check.is_some() { 24.0 } else { 0.0 };
-        let right = self.right.as_ref().map_or(0.0, |r| ui.painter().layout_no_wrap(r.clone(), theme::font(12.5, W::Regular), Color32::PLACEHOLDER).size().x + 18.0)
-            + self.keys.as_ref().map_or(0.0, |k| key_hint_width(ui, k, 11.0) + 18.0)
+        let right = self.right.as_ref().map_or(0.0, |r| ui.painter().layout_no_wrap(r.clone(), theme::font(theme::T_SMALL, W::Regular), Color32::PLACEHOLDER).size().x + 18.0)
+            + self.keys.as_ref().map_or(0.0, |k| key_hint_width(ui, k, theme::T_TINY) + 18.0)
             + if self.chosen.is_some() { 28.0 } else { 0.0 };
         9.0 + lead + g.size().x + right + 10.0
     }
@@ -1310,6 +1400,11 @@ impl<'a> Item<'a> {
         let natural = self.natural_width(ui);
         menu_saw(ui, natural);
         let w = natural.max(menu_min_width(ui));
+        self.paint(ui, w, false)
+    }
+
+    pub(crate) fn show_fitted(self, ui: &mut egui::Ui) -> Response {
+        let w = menu_min_width(ui);
         self.paint(ui, w, false)
     }
 
@@ -1335,6 +1430,8 @@ impl<'a> Item<'a> {
         }
         let base = if self.danger { p.danger } else { p.text };
         let color = if self.enabled { base } else { theme::fade(base, 0.4) };
+        // Notes keep their contrast on a lit row.
+        let note = theme::mix(p.text3, p.text2, hv);
         let icon_color = if self.danger { color } else if self.enabled { p.text2 } else { theme::fade(p.text2, 0.4) };
         let painter = ui.painter_at(rect);
         let mut x = rect.left() + 9.0;
@@ -1353,7 +1450,7 @@ impl<'a> Item<'a> {
         }
         let mut right_x = rect.right() - 9.0;
         if sub {
-            painter.text(Pos2::new(right_x, rect.center().y), Align2::RIGHT_CENTER, icon::CARET_RIGHT, FontId::proportional(12.0), p.text3);
+            painter.text(Pos2::new(right_x, rect.center().y), Align2::RIGHT_CENTER, icon::CARET_RIGHT, FontId::proportional(12.0), note);
             right_x -= 18.0;
         } else if let Some(on) = self.chosen {
             if on {
@@ -1361,20 +1458,23 @@ impl<'a> Item<'a> {
             }
             right_x -= 24.0;
         } else if let Some(k) = &self.keys {
-            let kw = key_hint_width(ui, k, 11.0);
-            key_hint(&painter, Pos2::new(right_x - kw, rect.center().y), k, 11.0, p.text3);
+            let kw = key_hint_width(ui, k, theme::T_TINY);
+            key_hint(&painter, Pos2::new(right_x - kw, rect.center().y), k, theme::T_TINY, note);
             right_x -= kw + 10.0;
         } else if let Some(v) = &self.right {
-            let g = painter.layout_no_wrap(v.clone(), theme::font(12.5, W::Regular), p.text3);
+            let g = painter.layout_no_wrap(v.clone(), theme::font(theme::T_SMALL, W::Regular), note);
             right_x -= g.size().x;
-            painter.galley(Pos2::new(right_x, rect.center().y - g.size().y / 2.0), g, p.text3);
+            painter.galley(Pos2::new(right_x, rect.center().y - g.size().y / 2.0), g, note);
             right_x -= 12.0;
         }
-        let g = painter.layout_job(single_line_job(&self.label, theme::font(13.5, W::Regular), color, (right_x - x).max(10.0)));
+        let g = painter.layout_job(single_line_job(&self.label, theme::font(theme::T_BODY, W::Regular), color, (right_x - x).max(10.0)));
+        let elided = g.elided;
         painter.galley(Pos2::new(x, rect.center().y - g.size().y / 2.0), g, color);
         let mut resp = resp;
         if let Some(t) = &self.tip {
             resp = resp.on_hover_text(t);
+        } else if elided {
+            resp = resp.on_hover_text(&self.label);
         }
         if !sub && resp.clicked() {
             ui.close();
@@ -1544,7 +1644,7 @@ pub fn menu_head(ui: &mut egui::Ui, text: &str) {
     ui.add_space(3.0);
     ui.horizontal(|ui| {
         ui.add_space(9.0);
-        ui.add(egui::Label::new(theme::text(text, 12.0, W::Regular).color(p.text3)).wrap());
+        ui.add(egui::Label::new(theme::text(text, theme::T_SMALL, W::Regular).color(p.text3)).wrap());
     });
     ui.add_space(3.0);
 }
@@ -1586,15 +1686,24 @@ pub fn menu_popup_keys<R>(resp: &Response, left: bool, width: f32, content: impl
     out
 }
 
-/// A line round `resp` while the keyboard is on it, just outside it, with a
-/// dark one inside: seen on a button of any colour.
+/// How thick the line round what the keyboard is on is, in every control.
+const FOCUS_W: f32 = 2.0;
+
+/// The line round what the keyboard is on: grey, so it's neither hover (a
+/// fill) nor a selection (white), and just outside `rect`, with one of the
+/// window's colour inside it: seen on a button of any colour.
+pub fn ring(painter: &egui::Painter, rect: Rect, corners: impl Into<CornerRadius>) {
+    let p = theme::ctx_pal(painter.ctx());
+    let corners = corners.into();
+    painter.rect_stroke(rect, corners, Stroke::new(1.0, p.ground), StrokeKind::Inside);
+    painter.rect_stroke(rect, corners, Stroke::new(FOCUS_W, p.text2), StrokeKind::Outside);
+}
+
+/// The focus line ([`ring`]) round `resp`, while the keyboard is on it.
 pub fn focus_ring(ui: &egui::Ui, resp: &Response, radius: u8) {
-    if !resp.has_focus() {
-        return;
+    if resp.has_focus() {
+        ring(ui.painter(), resp.rect, radius);
     }
-    let p = theme::pal(ui);
-    ui.painter().rect_stroke(resp.rect, radius, Stroke::new(1.0, p.ground), egui::StrokeKind::Inside);
-    ui.painter().rect_stroke(resp.rect, radius, Stroke::new(1.5, p.text), egui::StrokeKind::Outside);
 }
 
 /// A menu opened by clicking `resp`, to its right, its bottom level with
@@ -1683,7 +1792,7 @@ pub fn db_edit_text(db: f32, silent: f32) -> String {
 pub fn menu_db_field(ui: &mut egui::Ui, label: &str, shown: &str) -> Option<f32> {
     let p = theme::pal(ui);
     const BOX_W: f32 = 86.0;
-    let g = ui.painter().layout_no_wrap(label.to_owned(), theme::font(13.5, W::Regular), p.text);
+    let g = ui.painter().layout_no_wrap(label.to_owned(), theme::font(theme::T_BODY, W::Regular), p.text);
     let natural = 9.0 + g.size().x + 16.0 + BOX_W + 4.0;
     menu_saw(ui, natural);
     let w = natural.max(menu_min_width(ui));
@@ -1701,7 +1810,7 @@ pub fn menu_db_field(ui: &mut egui::Ui, label: &str, shown: &str) -> Option<f32>
     let fbox = Rect::from_min_size(Pos2::new(rect.right() - 4.0 - BOX_W, rect.center().y - 12.0), vec2(BOX_W, 24.0));
     let focused = ui.memory(|m| m.has_focus(edit_id));
     ui.painter().rect_filled(fbox, RADIUS, p.control);
-    let font = theme::font(13.0, W::Medium);
+    let font = theme::font(theme::T_BODY, W::Medium);
     let unit = ui.painter().layout_no_wrap("dB".to_owned(), font.clone(), p.text3);
     let inner = Rect::from_min_max(Pos2::new(fbox.left() + 8.0, fbox.top()), Pos2::new(fbox.right() - 12.0 - unit.size().x, fbox.bottom()));
     let mut fui = ui.new_child(egui::UiBuilder::new().max_rect(inner).layout(egui::Layout::left_to_right(egui::Align::Center)));
@@ -1718,7 +1827,7 @@ pub fn menu_db_field(ui: &mut egui::Ui, label: &str, shown: &str) -> Option<f32>
         .show(&mut fui);
     ui.painter().galley(Pos2::new(fbox.right() - 8.0 - unit.size().x, fbox.center().y - unit.size().y / 2.0), unit, p.text3);
     if focused {
-        ui.painter().rect_stroke(fbox, RADIUS, Stroke::new(1.5, p.text2), StrokeKind::Inside);
+        ui.painter().rect_stroke(fbox, RADIUS, Stroke::new(FOCUS_W, p.text2), StrokeKind::Inside);
     }
     // Clicking anywhere in the box (the unit too) types.
     if ui.interact(fbox, id.with("box"), Sense::click()).on_hover_cursor(egui::CursorIcon::Text).clicked() {
@@ -1818,6 +1927,15 @@ impl<'a> Row<'a> {
         self
     }
 
+    /// How wide its words are on one line: the label with its marks, or the
+    /// note under it.
+    fn text_width(&self, ui: &egui::Ui) -> f32 {
+        let measure = |t: &str, size: f32| ui.painter().layout_no_wrap(t.to_owned(), theme::font(size, W::Regular), Color32::PLACEHOLDER).size().x;
+        let marks = if self.tip.is_some() { 23.0 } else { 0.0 } + if self.locked.is_some() { 18.0 } else { 0.0 };
+        let note = self.note.as_deref().map_or(0.0, |n| measure(n, theme::T_SMALL));
+        (measure(self.label, theme::T_BODY) + marks).max(note)
+    }
+
     /// Draw it; the control is laid out right to left from the row's right
     /// edge. Returns what the control returns, and whether the locked control
     /// was clicked (to say why it's locked).
@@ -1838,14 +1956,16 @@ impl<'a> Row<'a> {
         let label_h = known_h.unwrap_or(20.0);
         let mut drawn_label_h = 0.0;
         let inner_w = width - pad_x * 2.0;
-        let stacked = control_w > 0.0 && control_w + 16.0 + 140.0 > inner_w;
-        let label_w = if stacked { inner_w } else { (inner_w - control_w - 16.0).max(120.0) };
+        // Beside the control its words would wrap in a narrow column: the
+        // control goes under them. Short ones stay on its line.
+        let room = inner_w - control_w - 16.0;
+        let stacked = control_w > 0.0 && (room < ROW_TEXT_LEAST || (room < ROW_TEXT_MIN && self.text_width(ui) > room));
+        let label_w = if stacked { inner_w } else { room.max(120.0) };
         let label = |ui: &mut egui::Ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 5.0;
-                let size = if self.kid { 13.5 } else { 14.0 };
-                ui.label(theme::text(self.label, size, W::Regular).color(if locked { p.text2 } else { p.text }));
+                ui.label(theme::text(self.label, theme::T_BODY, W::Regular).color(if locked { p.text2 } else { p.text }));
                 if let Some((t, b)) = self.tip {
                     info(ui, t, b);
                 }
@@ -1854,7 +1974,7 @@ impl<'a> Row<'a> {
                 }
             });
             if let Some(n) = &self.note {
-                ui.add(egui::Label::new(theme::text(n, 12.5, W::Regular).color(if self.warn { p.warn } else { p.text3 })).wrap());
+                ui.add(egui::Label::new(theme::text(n, theme::T_SMALL, W::Regular).color(if self.warn { p.warn } else { p.text3 })).wrap());
             }
             // Its words in line with the note's (the button's padding
             // to their left).
@@ -2207,9 +2327,9 @@ const DIALOG_EDGE: f32 = crate::topbar::H + 8.0;
 const DIALOG_MIN_ROOM: f32 = 120.0;
 /// How far a dialog that scrolls reaches into the box's right margin, for
 /// its bar to sit there rather than over what's in it.
-const DIALOG_GUTTER: f32 = 18.0;
+const DIALOG_GUTTER: f32 = 20.0;
 /// Between a dialog's box and what's in it.
-const DIALOG_MARGIN: Margin = Margin { left: 18, right: 18, top: 18, bottom: 14 };
+const DIALOG_MARGIN: Margin = Margin { left: 20, right: 20, top: 20, bottom: 16 };
 
 /// A dialog: a scrim over the window, the box coming into focus. As tall as
 /// what's in it, up to the window's height less a margin above and below.
@@ -2309,7 +2429,7 @@ fn dialog_scroll_style() -> egui::style::ScrollStyle {
 pub fn popover_body<R>(ui: &mut egui::Ui, id: &str, width: f32, room: f32, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     ui.set_width(width);
     let fill = theme::pal(ui).pop;
-    in_the_room(ui, egui::Id::new(("popover", id)), room.max(DIALOG_MIN_ROOM), false, fill, add)
+    in_the_room(ui, egui::Id::new(("popover", id)), room.max(1.0), false, fill, add)
 }
 
 /// What's in a dialog (or a popover), as tall as it is up to `room`: past
@@ -2372,14 +2492,14 @@ fn dialog_scroll<R>(ui: &mut egui::Ui, id: egui::Id, room: f32, opened: bool, fi
 /// A dialog's title.
 pub fn dialog_title(ui: &mut egui::Ui, text: &str) {
     let p = theme::pal(ui);
-    ui.label(theme::text(text, 15.0, W::Semibold).color(p.text));
+    ui.label(theme::text(text, theme::T_TITLE, W::Semibold).color(p.text));
     ui.add_space(6.0);
 }
 
 /// A dialog's body text.
 pub fn dialog_text(ui: &mut egui::Ui, text: &str) {
     let p = theme::pal(ui);
-    ui.add(egui::Label::new(theme::text(text, 13.5, W::Regular).color(p.text2)).wrap());
+    ui.add(egui::Label::new(theme::text(text, theme::T_BODY, W::Regular).color(p.text2)).wrap());
     ui.add_space(4.0);
 }
 
@@ -2420,14 +2540,14 @@ pub fn text_field(ui: &mut egui::Ui, text: &mut String, hint: &str) -> egui::tex
     let out = egui::Frame::new()
         .fill(fill)
         .corner_radius(RADIUS)
-        .stroke(Stroke::new(1.5, if focused { p.text2 } else { Color32::TRANSPARENT }))
+        .stroke(Stroke::new(FOCUS_W, if focused { p.text2 } else { Color32::TRANSPARENT }))
         .inner_margin(Margin::symmetric(10, 7))
         .show(ui, |ui| {
             egui::TextEdit::singleline(text)
                 .id(id)
                 .frame(egui::Frame::NONE)
-                .hint_text(theme::text(hint, 14.0, W::Regular).color(p.text3))
-                .font(theme::font(14.0, W::Regular))
+                .hint_text(theme::text(hint, theme::T_BODY, W::Regular).color(p.text3))
+                .font(theme::font(theme::T_BODY, W::Regular))
                 .text_color(p.text)
                 .desired_width(f32::INFINITY)
                 .margin(Margin::ZERO)
@@ -2447,15 +2567,15 @@ pub fn secret_field(ui: &mut egui::Ui, id: egui::Id, text: &mut String, hint: &s
         egui::Frame::new()
             .fill(p.control)
             .corner_radius(RADIUS)
-            .stroke(Stroke::new(1.5, if focused { p.text2 } else { Color32::TRANSPARENT }))
+            .stroke(Stroke::new(FOCUS_W, if focused { p.text2 } else { Color32::TRANSPARENT }))
             .inner_margin(Margin::symmetric(10, 7))
             .show(ui, |ui| {
                 egui::TextEdit::singleline(text)
                     .id(id)
                     .password(!shown)
                     .frame(egui::Frame::NONE)
-                    .hint_text(theme::text(hint, 13.0, W::Regular).color(p.text3))
-                    .font(theme::font(13.0, W::Regular))
+                    .hint_text(theme::text(hint, theme::T_BODY, W::Regular).color(p.text3))
+                    .font(theme::font(theme::T_BODY, W::Regular))
                     .text_color(p.text)
                     .desired_width(f32::INFINITY)
                     .margin(Margin::ZERO)
@@ -2569,7 +2689,7 @@ impl ValueField<'_> {
         let width = if time {
             self.width
         } else {
-            let measure = |t: &str| ui.painter().layout_no_wrap(t.to_owned(), theme::font(13.0, W::Medium), p.text).size().x;
+            let measure = |t: &str| ui.painter().layout_no_wrap(t.to_owned(), theme::font(theme::T_BODY, W::Medium), p.text).size().x;
             let unit_w = if self.unit.is_empty() { 0.0 } else { measure(self.unit) + 4.0 };
             self.width.max(11.0 + measure(&longest) + 2.0 + unit_w + 26.0 + 3.0)
         };
@@ -2581,13 +2701,13 @@ impl ValueField<'_> {
         let fc = theme::toggle(ui.ctx(), self.id.with("fc"), focused, theme::FAST);
         ui.painter().rect_filled(rect, RADIUS, theme::mix(p.control, p.control_h, hv));
         if fc > 0.0 {
-            ui.painter().rect_stroke(rect, RADIUS, Stroke::new(1.5, theme::fade(p.text2, fc)), StrokeKind::Inside);
+            ui.painter().rect_stroke(rect, RADIUS, Stroke::new(FOCUS_W, theme::fade(p.text2, fc)), StrokeKind::Inside);
         }
         let dd = Rect::from_min_max(Pos2::new(rect.right() - 26.0, rect.top()), rect.max);
         // (In line with a menu's, above or under it: see [`select`].)
         let field = Rect::from_min_max(Pos2::new(rect.left() + 11.0, rect.top()), Pos2::new(dd.left(), rect.bottom()));
         if time {
-            let font = theme::font(13.0, W::Medium);
+            let font = theme::font(theme::T_BODY, W::Medium);
             let tf = crate::time_field::TimeField { id: edit_id, secs: self.value, min: *self.range.start(), max: *self.range.end(), decimals: 0, font, align: egui::Align::Min, hint: self.hint };
             match tf.show(ui, field) {
                 crate::time_field::Timed::Stepped(v) | crate::time_field::Timed::Typed(v) => out = Some(self.kept(v)),
@@ -2598,7 +2718,7 @@ impl ValueField<'_> {
             let (point, minus) = (self.decimals > 0, *self.range.start() < 0.0);
             keep_to_number(ui, edit_id, point, minus);
             let mut text = editing.clone().unwrap_or_else(|| shown.clone());
-            let font = theme::font(13.0, W::Medium);
+            let font = theme::font(theme::T_BODY, W::Medium);
             let tw = ui.painter().layout_no_wrap(if text.is_empty() { " ".into() } else { text.clone() }, font.clone(), p.text).size().x;
             let unit_w = if self.unit.is_empty() { 0.0 } else { ui.painter().layout_no_wrap(self.unit.to_owned(), font.clone(), p.text3).size().x + 4.0 };
             let input_w = (tw + 1.0).min(field.width() - unit_w).max(14.0);
@@ -2621,7 +2741,7 @@ impl ValueField<'_> {
             text = number_typing(&text, point, minus);
             let resp = edited.response.response.clone().on_hover_text(self.hint).on_hover_cursor(egui::CursorIcon::Text);
             if !self.unit.is_empty() {
-                ui.painter().text(Pos2::new(field.left() + input_w + 2.0, rect.center().y), Align2::LEFT_CENTER, self.unit, font, p.text3);
+                ui.painter().text(Pos2::new(field.left() + input_w + 2.0, rect.center().y), Align2::LEFT_CENTER, self.unit, font, theme::mix(p.text3, p.text2, hv));
             }
             if box_resp.clicked() {
                 resp.request_focus();
@@ -2846,7 +2966,7 @@ impl ChoiceField<'_> {
         // elsewhere puts the menu back on its own).
         let typed: Option<u32> = ui.data(|d| d.get_temp(typed_key));
         let custom = self.custom.as_ref().filter(|_| now.is_none() || typed == Some(number));
-        let unit = custom.map(|c| ui.painter().layout_no_wrap(c.unit.to_owned(), theme::font(12.5, W::Regular), p.text3));
+        let unit = custom.map(|c| ui.painter().layout_no_wrap(c.unit.to_owned(), theme::font(theme::T_SMALL, W::Regular), p.text3));
         let menu_w = if custom.is_some() { CHOICE_CUSTOM_W } else { self.width };
         let width = menu_w + unit.as_ref().map_or(0.0, |g| CHOICE_BOX_W + g.size().x + 6.0 * 2.0);
         let label = match (custom, now.and_then(|i| self.choices.get(i))) {
@@ -2933,7 +3053,7 @@ pub fn size_field(ui: &mut egui::Ui, id: &str, (w, h): (u32, u32), ws: std::ops:
             let nh = typed_side(v, h, &hs);
             out = Some((keep.map_or(w, |shape| following_side(nh as f64 * shape, &ws)), nh));
         }
-        ui.label(theme::text("px", 12.5, W::Regular).color(p.text3));
+        ui.label(theme::text("px", theme::T_SMALL, W::Regular).color(p.text3));
         let (glyph, tip) = if keep.is_some() {
             (icon::LINK_SIMPLE_HORIZONTAL, "The shape's kept: changing one changes the other. Click to set them on their own.")
         } else {
@@ -3150,7 +3270,7 @@ pub fn ratio_field(ui: &mut egui::Ui, id: &str, menu_w: f32, (first, first_value
             }
             // In a slot of its own width, so the menu ends where it does without the boxes.
             let (slot, _) = ui.allocate_exact_size(vec2(8.0, CONTROL_H), Sense::hover());
-            ui.painter().text(slot.center(), Align2::CENTER_CENTER, ":", theme::font(13.0, W::Regular), p.text3);
+            ui.painter().text(slot.center(), Align2::CENTER_CENTER, ":", theme::font(theme::T_BODY, W::Regular), p.text3);
             if let Some(v) = number_box(ui, egui::Id::new((id, "h")), h, 1..=99, RATIO_BOX) {
                 out = Some(Some([w, v]));
             }
@@ -3272,7 +3392,7 @@ pub fn signed_box(ui: &mut egui::Ui, id: egui::Id, value: i64, range: std::ops::
     let fc = theme::toggle(ui.ctx(), id.with("fc"), focused, theme::FAST);
     ui.painter().rect_filled(rect, RADIUS, theme::mix(p.control, p.control_h, hv));
     if fc > 0.0 {
-        ui.painter().rect_stroke(rect, RADIUS, Stroke::new(1.5, theme::fade(p.text2, fc)), StrokeKind::Inside);
+        ui.painter().rect_stroke(rect, RADIUS, Stroke::new(FOCUS_W, theme::fade(p.text2, fc)), StrokeKind::Inside);
     }
     let mut text = typed.clone().unwrap_or_else(|| value.to_string());
     let inner = rect.shrink2(vec2(6.0, 0.0));
@@ -3282,7 +3402,7 @@ pub fn signed_box(ui: &mut egui::Ui, id: egui::Id, value: i64, range: std::ops::
     let edited = egui::TextEdit::singleline(&mut text)
         .id(id)
         .frame(egui::Frame::NONE)
-        .font(theme::font(13.0, W::Medium))
+        .font(theme::font(theme::T_BODY, W::Medium))
         .text_color(p.text)
         .horizontal_align(egui::Align::Center)
         .desired_width(inner.width())

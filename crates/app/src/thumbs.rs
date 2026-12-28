@@ -5,7 +5,7 @@
 //! JPEG (and the clip's duration beside it) under the OS cache dir, keyed by
 //! path + mtime + size so a replaced file gets a fresh thumbnail. A
 //! screenshot is simply made smaller. Each picture is uploaded to the GPU
-//! once and reused.
+//! on first draw and reused.
 
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, HashSet};
@@ -27,6 +27,14 @@ pub struct Thumb {
     pub duration: Option<Duration>,
 }
 
+struct Ready {
+    thumb: Thumb,
+    /// Full-size pixels waiting for a card to draw them.
+    image: Option<egui::ColorImage>,
+    used: Instant,
+    drawn: Option<u64>,
+}
+
 /// Width of [`Thumb::small`].
 pub const SMALL_W: usize = 40;
 
@@ -39,29 +47,24 @@ struct Done {
 pub struct Thumbs {
     ctx: egui::Context,
     /// With when each was last asked for.
-    ready: HashMap<u64, (Thumb, Instant)>,
+    ready: HashMap<u64, Ready>,
     pending: HashSet<u64>,
     job_tx: Sender<(u64, PathBuf)>,
     done_rx: Receiver<Done>,
-    /// When unused pictures were last let go.
-    swept: Instant,
     /// Clip lengths read from the disk cache, so sorting by length doesn't
     /// read a file per clip every frame.
     durations: HashMap<u64, Option<Duration>>,
     /// Goes up when a clip's length becomes known: sorting by length sorts again.
     lengths_version: u64,
+    last_memory_report: Option<Instant>,
     /// Every tiny picture made so far (a few KB each), kept when the big one
     /// is let go: the library panel's glass blurs them, also for clips
     /// scrolled away.
     smalls: HashMap<u64, std::sync::Arc<(usize, usize, Vec<u8>)>>,
 }
 
-/// Pictures kept however long ago they were shown: a screenful or two and
-/// some scrolling around (each is ~0.5 MB on the graphics card). Past this,
-/// ones not shown for [`UNUSED`] are let go; they come back from the disk
-/// cache in a moment. Both guesses.
+/// Retain the most recently used pictures so reversing a scroll can reuse them.
 const KEEP: usize = 150;
-const UNUSED: Duration = Duration::from_secs(60);
 
 impl Thumbs {
     pub fn new(ctx: egui::Context) -> Self {
@@ -88,7 +91,7 @@ impl Thumbs {
                 }
             });
         }
-        Self { ctx: app_ctx, ready: HashMap::new(), pending: HashSet::new(), job_tx, done_rx, swept: Instant::now(), durations: HashMap::new(), lengths_version: 0, smalls: HashMap::new() }
+        Self { ctx: app_ctx, ready: HashMap::new(), pending: HashSet::new(), job_tx, done_rx, durations: HashMap::new(), lengths_version: 0, last_memory_report: None, smalls: HashMap::new() }
     }
 
     pub fn ctx(&self) -> egui::Context {
@@ -96,7 +99,7 @@ impl Thumbs {
     }
 
     /// Take in the pictures made since last time.
-    fn receive(&mut self, ctx: &egui::Context) {
+    fn receive(&mut self) {
         while let Ok(done) = self.done_rx.try_recv() {
             self.pending.remove(&done.key);
             // The picture at a tiny size (RGBA, [`SMALL_W`] wide), for the
@@ -108,28 +111,62 @@ impl Thumbs {
             if done.duration.is_some() && self.durations.insert(done.key, done.duration) != Some(done.duration) {
                 self.lengths_version += 1;
             }
-            let texture = done.image.map(|img| {
-                ctx.load_texture(format!("thumb-{}", done.key), img, egui::TextureOptions::LINEAR)
-            });
-            self.ready.insert(done.key, (Thumb { texture, duration: done.duration }, Instant::now()));
+            let thumb = Thumb { texture: None, duration: done.duration };
+            self.ready.insert(done.key, Ready { thumb, image: done.image, used: Instant::now(), drawn: None });
         }
     }
 
     /// The clip's preview, queuing generation on first request. `None` while loading.
     pub fn get(&mut self, ctx: &egui::Context, clip: &Clip) -> Option<&Thumb> {
-        self.receive(ctx);
-        let now = Instant::now();
-        if self.ready.len() > KEEP && now.duration_since(self.swept) > Duration::from_secs(5) {
-            self.swept = now;
-            self.ready.retain(|_, (_, used)| now.duration_since(*used) < UNUSED);
-        }
+        self.request(ctx, clip, true)
+    }
+
+    /// Nearby clipped cards can warm the decoder without uploading a texture.
+    pub fn request(&mut self, ctx: &egui::Context, clip: &Clip, visible: bool) -> Option<&Thumb> {
+        self.receive();
         let key = key(clip);
         if !self.ready.contains_key(&key) && self.pending.insert(key) {
             let _ = self.job_tx.send((key, clip.path.clone()));
         }
-        let (thumb, used) = self.ready.get_mut(&key)?;
-        *used = now;
-        Some(thumb)
+        let ready = self.ready.get_mut(&key)?;
+        if visible {
+            ready.used = Instant::now();
+            ready.drawn = Some(ctx.cumulative_frame_nr());
+            if let Some(image) = ready.image.take() {
+                ready.thumb.texture = Some(ctx.load_texture(format!("thumb-{key}"), image, egui::TextureOptions::LINEAR));
+            }
+        }
+        Some(&ready.thumb)
+    }
+
+    /// Drop old pixels and textures after all cards and dialogs have drawn.
+    pub fn finish_frame(&mut self, frame: u64) {
+        if log::log_enabled!(target: "requiem::perf::memory", log::Level::Debug)
+            && self.last_memory_report.is_none_or(|t| t.elapsed() >= Duration::from_secs(2))
+        {
+            self.last_memory_report = Some(Instant::now());
+            let staged = self.ready.values().filter_map(|ready| ready.image.as_ref()).map(|image| image.pixels.len() * 4).sum::<usize>();
+            let small = self.smalls.values().map(|tiny| tiny.2.len()).sum::<usize>();
+            let textures = self.ctx.tex_manager();
+            let thumbnail_bytes = textures.read().allocated().filter(|(_, t)| t.name.starts_with("thumb-")).map(|(_, t)| t.bytes_used()).sum::<usize>();
+            log::debug!(
+                target: "requiem::perf::memory",
+                "thumbnail queues {} keys, staged {staged} B, tiny images {small} B, egui thumbnail textures {thumbnail_bytes} B, wgpu live and reserved bytes {:?}",
+                self.pending.len(), crate::gpu_frames::allocation_bytes()
+            );
+        }
+        let excess = self.ready.len().saturating_sub(KEEP);
+        if excess == 0 {
+            return;
+        }
+        let mut unused: Vec<_> = self.ready.iter().filter(|(_, t)| t.drawn != Some(frame)).map(|(&key, t)| (t.used, key)).collect();
+        if excess < unused.len() {
+            unused.select_nth_unstable(excess);
+            unused.truncate(excess);
+        }
+        for (_, key) in unused {
+            self.ready.remove(&key);
+        }
     }
 }
 
@@ -137,8 +174,8 @@ impl Thumbs {
     /// The tiny picture of a clip, made once and kept; asked for if it
     /// hasn't been made (it turns up in a moment, without loading the big one
     /// onto the graphics card).
-    pub fn small(&mut self, ctx: &egui::Context, clip: &Clip) -> Option<std::sync::Arc<(usize, usize, Vec<u8>)>> {
-        self.receive(ctx);
+    pub fn small(&mut self, clip: &Clip) -> Option<std::sync::Arc<(usize, usize, Vec<u8>)>> {
+        self.receive();
         let key = key(clip);
         if let Some(s) = self.smalls.get(&key) {
             return Some(s.clone());
@@ -153,8 +190,8 @@ impl Thumbs {
     /// without asking for one.
     pub fn duration(&mut self, clip: &Clip) -> Option<Duration> {
         let k = key(clip);
-        if let Some((t, _)) = self.ready.get(&k) {
-            return t.duration;
+        if let Some(t) = self.ready.get(&k) {
+            return t.thumb.duration;
         }
         if let Some(d) = self.durations.get(&k) {
             return *d;
@@ -209,48 +246,53 @@ fn generate(key: u64, video: &Path) -> (Option<egui::ColorImage>, Option<Duratio
         return (load(&jpg), None);
     }
     let dur_file = cache_dir().join(format!("{key:016x}.dur"));
-    let cached = std::fs::read_to_string(&dur_file).ok().and_then(|s| s.trim().parse::<f64>().ok());
-    let duration = match cached {
-        Some(secs) => Some(Duration::from_secs_f64(secs)),
-        None => {
-            let d = probe_duration(video);
-            if let Some(d) = d {
-                let _ = std::fs::create_dir_all(cache_dir());
-                let _ = std::fs::write(&dur_file, d.as_secs_f64().to_string());
-            }
-            d
-        }
-    };
+    let cached = std::fs::read_to_string(&dur_file).ok().and_then(|s| s.trim().parse::<f64>().ok()).and_then(|s| Duration::try_from_secs_f64(s).ok());
+    let mut image = None;
+    let mut decoded_duration = None;
     if !jpg.exists() {
         let _ = std::fs::create_dir_all(cache_dir());
         // The first frame: what you see when the clip starts playing. Kept
         // as it's decoded (no reading the JPEG back).
-        if let Some((w, h, rgba)) = first_frame(video) {
+        if let Some((w, h, rgba, duration)) = first_frame(video) {
             if let Some(bytes) = media::encode_jpeg(&rgba, w as u16, h as u16, 85) {
                 let _ = std::fs::write(&jpg, bytes);
             }
-            return (Some(egui::ColorImage::from_rgba_unmultiplied([w, h], &rgba)), duration);
+            image = Some(egui::ColorImage::from_rgba_unmultiplied([w, h], &rgba));
+            decoded_duration = duration;
+        } else {
+            let _ = media::ffmpeg_background()
+                .args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
+                .arg(video)
+                .args(["-frames:v", "1", "-vf", &format!("scale={WIDTH}:-2"), "-q:v", "4"])
+                .arg(&jpg)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
         }
-        let _ = media::ffmpeg_background()
-            .args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
-            .arg(video)
-            .args(["-frames:v", "1", "-vf", &format!("scale={WIDTH}:-2"), "-q:v", "4"])
-            .arg(&jpg)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
     }
-    (load(&jpg), duration)
+    let duration = cached.or(decoded_duration).or_else(|| probe_duration(video));
+    if cached.is_none() && let Some(duration) = duration {
+        let _ = std::fs::create_dir_all(cache_dir());
+        let _ = std::fs::write(&dur_file, duration.as_secs_f64().to_string());
+    }
+    (image.or_else(|| load(&jpg)), duration)
 }
 
 /// A clip's first frame, [`WIDTH`] wide, as (width, height, RGBA), by the
 /// decoder playback uses: ~30 ms where ffmpeg took ~150 ms (and twice the
 /// CPU time) to start and write it. `None` where that can't open the clip.
-fn first_frame(video: &Path) -> Option<(usize, usize, Vec<u8>)> {
+fn first_frame(video: &Path) -> Option<(usize, usize, Vec<u8>, Option<Duration>)> {
+    #[cfg(windows)]
+    let mut dec = capture::decode::Decoder::open_thumbnail(video, WIDTH, media::thumbnail_duration).ok()?;
+    #[cfg(not(windows))]
     let mut dec = capture::decode::Decoder::open_rgba(video, WIDTH).ok()?;
+    #[cfg(windows)]
+    let duration = dec.thumbnail_duration().and_then(|s| Duration::try_from_secs_f64(s).ok());
+    #[cfg(not(windows))]
+    let duration = None;
     let p = dec.frame(0).ok()??;
-    (p.rgba.len() == p.width as usize * p.height as usize * 4 && p.width > 0).then(|| (p.width as usize, p.height as usize, p.rgba))
+    (p.rgba.len() == p.width as usize * p.height as usize * 4 && p.width > 0).then(|| (p.width as usize, p.height as usize, p.rgba, duration))
 }
 
 /// A picture `w` wide (box-averaged), as (width, height, RGBA).
@@ -321,7 +363,7 @@ mod first_frame_tests {
     fn first_frame_is_ffmpegs() {
         let clip = PathBuf::from(std::env::var("REQUIEM_CLIP").unwrap());
         let t = Instant::now();
-        let (w, h, ours) = first_frame(&clip).expect("decoded");
+        let (w, h, ours, _) = first_frame(&clip).expect("decoded");
         let ours_ms = t.elapsed().as_secs_f64() * 1000.0;
         let t = Instant::now();
         let thumbnail = std::env::temp_dir().join(format!("hc-first-frame-{}.jpg", std::process::id()));

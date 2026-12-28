@@ -111,6 +111,34 @@ impl Drop for Surfaces {
     }
 }
 
+impl Surfaces {
+    /// One shareable RGBA texture for the live preview, in a pool of its own:
+    /// the frame kept once the capture stops keeps only itself alive. `None`
+    /// where it can't be shared, or has no shared fence (handing a frame over
+    /// would then hold up the pacer until the GPU is done).
+    pub(crate) fn for_preview(gpu: &Gpu, width: u32, height: u32) -> Option<Arc<Self>> {
+        match surfaces(gpu, width, height, SurfaceFormat::Rgba, 1, true, true) {
+            Ok(pool) => pool.fence.is_some().then(|| Arc::new(pool)),
+            Err(e) => {
+                log::warn!("preview: its frames can't be shared, copying them through memory: {e:#}");
+                None
+            }
+        }
+    }
+
+    /// `picture` (its size and format) copied into a free texture of `pool`
+    /// and sent to the GPU: `None` while they're all held. Never waits.
+    pub(crate) fn share_copy(pool: &Arc<Self>, gpu: &Gpu, picture: &ID3D11Texture2D) -> Result<Option<Surface>> {
+        let Some(slot) = pool.free.lock().unwrap().pop_front() else { return Ok(None) };
+        unsafe { gpu.context.CopyResource(&pool.textures[slot], picture) };
+        let handed = hand_over(gpu, pool.clone(), slot, true);
+        if handed.is_err() {
+            pool.free.lock().unwrap().push_back(slot);
+        }
+        handed.map(Some)
+    }
+}
+
 /// What a pool's textures hold.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SurfaceFormat {
@@ -293,6 +321,35 @@ impl Decoder {
         Self::open(path, width, None)
     }
 
+    /// Keep a thumbnail worker's device across clips. The decoder and its
+    /// surfaces still belong to one file and are dropped after its first frame.
+    pub fn open_thumbnail(path: &Path, width: u32, duration_from: fn(&[u8]) -> Option<f64>) -> Result<Self> {
+        thread_local! {
+            static THUMB_DEVICE: std::cell::RefCell<Option<Gpu>> = const { std::cell::RefCell::new(None) };
+        }
+        com_init();
+        mf_startup()?;
+        let gpu = THUMB_DEVICE.with(|device| {
+            let mut device = device.borrow_mut();
+            if let Some(gpu) = device.as_ref()
+                && unsafe { gpu.device.GetDeviceRemovedReason() }.is_ok()
+            {
+                return Ok::<_, anyhow::Error>(gpu.clone());
+            }
+            let gpu = Gpu::new()?;
+            *device = Some(gpu.clone());
+            Ok(gpu)
+        })?;
+        Self::open_on(path, width, Kept::Cpu, direct_wanted(), true, gpu, Some(duration_from))
+    }
+
+    pub fn thumbnail_duration(&self) -> Option<f64> {
+        match &self.src {
+            Source::Direct(stream) => stream.duration,
+            Source::Reader(_) => None,
+        }
+    }
+
     /// [`Self::open`], feeding the decoder directly; an error if the file
     /// can't be read that way.
     pub fn open_direct(path: &Path, width: u32, share_on: Option<u64>) -> Result<Self> {
@@ -335,6 +392,10 @@ impl Decoder {
             Kept::Shared { luid, .. } => Gpu::on_adapter(luid)?,
             Kept::Cpu | Kept::Own => Gpu::new()?,
         };
+        Self::open_on(path, width, kept, direct, low_latency, gpu, None)
+    }
+
+    fn open_on(path: &Path, width: u32, kept: Kept, direct: bool, low_latency: bool, gpu: Gpu, duration_from: Option<fn(&[u8]) -> Option<f64>>) -> Result<Self> {
         if let Kept::Shared { luid, .. } = kept
             && gpu.adapter_luid() != Some(luid)
         {
@@ -348,7 +409,7 @@ impl Decoder {
             manager.ResetDevice(&gpu.device, token)?;
 
             let direct = if direct {
-                match super::direct::Stream::open(path, &manager, low_latency) {
+                match super::direct::Stream::open(path, &manager, low_latency, duration_from) {
                     Ok(d) => Some(d),
                     Err(e) => {
                         log::debug!("decoder: through the file reader ({e:#})");

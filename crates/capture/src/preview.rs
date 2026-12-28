@@ -25,8 +25,9 @@ use crate::VideoSource;
 /// Whether this platform can show a preview.
 pub const AVAILABLE: bool = cfg!(any(target_os = "windows", target_os = "macos", target_os = "linux"));
 
-/// One preview picture: RGBA on Windows and Linux; on macOS the recording's own NV12
-/// frame on the GPU (`surface`, drawn without a copy) and `rgba` empty.
+/// One preview picture: RGBA on Linux; on macOS the recording's own NV12 frame on
+/// the GPU (`surface`, drawn without a copy) and `rgba` empty; on Windows RGBA on the
+/// GPU the same way where the view can draw it ([`share_frames_on`]), else in memory.
 pub struct PreviewFrame {
     pub width: u32,
     pub height: u32,
@@ -34,7 +35,7 @@ pub struct PreviewFrame {
     /// Windows past 1440p (a 4K recording's is shrunk to 1440p).
     pub recorded: (u32, u32),
     pub rgba: Vec<u8>,
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     pub surface: Option<crate::decode::Surface>,
     /// Increases with every new frame, to notice changes cheaply.
     pub seq: u64,
@@ -49,21 +50,82 @@ pub struct PreviewFrame {
 /// newest one's frames are shown.
 static SHOWN: Mutex<Shown> = Mutex::new(Shown { frame: None, producers: Vec::new() });
 static SEQ: AtomicU64 = AtomicU64::new(0);
-static REQUESTED: Mutex<Option<Instant>> = Mutex::new(None);
+pub type Wake = Arc<dyn Fn() + Send + Sync>;
+static REQUESTED: Mutex<Request> = Mutex::new(Request { at: None, wake: None, last_wake: None });
+static WAKE_ENABLED: AtomicBool = AtomicBool::new(false);
 /// The newest frame has been taken by the UI: time for another.
 static TAKEN: AtomicBool = AtomicBool::new(true);
 /// The last generation handed out.
 static GENERATION: AtomicU64 = AtomicU64::new(0);
+
+/// The graphics card (its LUID) the view can draw shared frames on, 0 for none.
+#[cfg(target_os = "windows")]
+static SHARE_ON: AtomicU64 = AtomicU64::new(0);
+
+/// Have frames captured on this graphics card (its LUID) handed over on it, as
+/// `surface`; `None`: every frame comes through memory, as `rgba`.
+#[cfg(target_os = "windows")]
+pub fn share_frames_on(luid: Option<u64>) {
+    SHARE_ON.store(luid.unwrap_or(0), Ordering::Relaxed);
+}
+
+/// See [`share_frames_on`].
+#[cfg(target_os = "windows")]
+pub(crate) fn shares_frames_on(luid: u64) -> bool {
+    luid != 0 && SHARE_ON.load(Ordering::Relaxed) == luid
+}
 
 struct Shown {
     frame: Option<Arc<PreviewFrame>>,
     producers: Vec<u64>,
 }
 
+struct Request {
+    at: Option<Instant>,
+    wake: Option<Wake>,
+    last_wake: Option<Instant>,
+}
+
 /// Ask for preview frames. Call every UI frame while the preview is on screen;
 /// producers stop shortly after the calls stop.
 pub fn request() {
-    *REQUESTED.lock().unwrap() = Some(Instant::now());
+    let mut req = REQUESTED.lock().unwrap();
+    req.at = Some(Instant::now());
+    req.wake = None;
+    WAKE_ENABLED.store(false, Ordering::Relaxed);
+}
+
+/// Ask the producer to wake the view when there is a new image.
+pub fn request_with_wake(wake: &Wake) {
+    let mut req = REQUESTED.lock().unwrap();
+    req.at = Some(Instant::now());
+    req.wake = Some(wake.clone());
+    WAKE_ENABLED.store(true, Ordering::Relaxed);
+}
+
+fn wake_view(audio: bool) {
+    let wake = {
+        let mut req = REQUESTED.lock().unwrap();
+        let now = Instant::now();
+        if req.at.is_none_or(|t| now.duration_since(t) >= Duration::from_secs(1)) {
+            req.wake = None;
+            WAKE_ENABLED.store(false, Ordering::Relaxed);
+            return;
+        }
+        if audio && req.last_wake.is_some_and(|t| now.duration_since(t) < Duration::from_millis(20)) {
+            return;
+        }
+        let Some(wake) = req.wake.clone() else { return };
+        req.last_wake = Some(now);
+        wake
+    };
+    wake();
+}
+
+pub(crate) fn wake_meters() {
+    if WAKE_ENABLED.load(Ordering::Relaxed) {
+        wake_view(true);
+    }
 }
 
 /// The newest preview frame, if there is one. Taking it lets the next one be
@@ -77,7 +139,7 @@ pub fn latest() -> Option<Arc<PreviewFrame>> {
 /// has taken the last frame.
 #[cfg_attr(not(any(target_os = "windows", target_os = "macos", target_os = "linux")), allow(dead_code))]
 pub(crate) fn wants_frame() -> bool {
-    TAKEN.load(Ordering::Acquire) && REQUESTED.lock().unwrap().is_some_and(|t| t.elapsed() < Duration::from_secs(1))
+    TAKEN.load(Ordering::Acquire) && REQUESTED.lock().unwrap().at.is_some_and(|t| t.elapsed() < Duration::from_secs(1))
 }
 
 #[cfg_attr(not(any(target_os = "windows", target_os = "macos", target_os = "linux")), allow(dead_code))]
@@ -103,7 +165,7 @@ pub(crate) fn publish(generation: u64, (width, height): (u32, u32), recorded: (u
         height,
         recorded,
         rgba,
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
         surface: None,
         seq: 0,
         waiting,
@@ -128,6 +190,8 @@ pub(crate) fn publish_frame(generation: u64, mut frame: PreviewFrame) -> Arc<Pre
     if shown.producers.last() == Some(&generation) {
         TAKEN.store(false, Ordering::Release);
         shown.frame = Some(frame.clone());
+        drop(shown);
+        wake_view(false);
     }
     frame
 }

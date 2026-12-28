@@ -120,6 +120,16 @@ impl App {
         self.make_room(&plan, gb);
     }
 
+    /// When [`Self::keep_under_limit`] looks next, for a window at rest to
+    /// wake for it.
+    #[cfg(windows)]
+    pub(crate) fn next_limit_check(&self) -> Option<Duration> {
+        self.settings.library_limit_gb?;
+        let left = self.limit.checked.map_or(EVERY, |t| EVERY.saturating_sub(t.elapsed()));
+        // Overdue only while it can't look (it's asking, or there are no clips).
+        Some(if left.is_zero() { EVERY } else { left })
+    }
+
     /// Free what `plan` says, saying so.
     fn make_room(&mut self, plan: &Plan, gb: u32) {
         if !plan.delete.is_empty() {

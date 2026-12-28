@@ -1,4 +1,5 @@
-# Release: run by hand (Actions → Release → Run workflow) on main.
+# Release: run by hand (Actions → Release → Run workflow) on main, or on beta
+# for a pre-release (vX.Y.Z-beta.N), which installed apps don't update to.
 #
 # 1. version: semantic-release reads the commits since the last tag (feat: →
 #    minor, fix: → patch, BREAKING CHANGE → major) and says what the next
@@ -218,8 +219,8 @@ jobs:
 
       # Tags the commit the builds used and publishes Releases/*. Checks the
       # version is still the one built (verifyReleaseCmd); semantic-release
-      # also refuses if main moved on meanwhile — run the workflow again then.
-      - run: git checkout -B main && npx semantic-release
+      # also refuses if the branch moved on meanwhile: run the workflow again then.
+      - run: git checkout -B "$GITHUB_REF_NAME" && npx semantic-release
         if: inputs.tag == ''
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

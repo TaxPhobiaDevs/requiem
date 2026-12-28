@@ -165,8 +165,17 @@ impl TrackMix {
         false
     }
 
+    fn trigger(kind: Kind, icon_only: bool) -> Btn<'static> {
+        let icon = egui_phosphor::regular::FADERS_HORIZONTAL;
+        if icon_only { Btn::icon(kind, icon) } else { Btn::new(kind, "Tracks").with_icon(icon) }.small()
+    }
+
+    pub(crate) fn button_width(ui: &egui::Ui) -> f32 {
+        Self::trigger(Kind::Ghost, false).width(ui)
+    }
+
     /// Tracks, in the player's bar, and its panel. What it asks for.
-    pub fn button(&mut self, ui: &mut egui::Ui, player: &Player, source: &Path) -> Asked {
+    pub fn button(&mut self, ui: &mut egui::Ui, player: &Player, source: &Path, icon_only: bool) -> Asked {
         let changed = self.changed();
         let kind = if changed { Kind::On } else { Kind::Ghost };
         let tip = match (self.rows.len(), changed) {
@@ -175,7 +184,7 @@ impl TrackMix {
             (_, false) => "Sound tracks: each sound's volume",
             (_, true) => "Sound tracks: set otherwise than the clip has them",
         };
-        let b = Btn::new(kind, "Tracks").with_icon(egui_phosphor::regular::FADERS_HORIZONTAL).small().id("viewer_tracks").tip(tip).show(ui);
+        let b = Self::trigger(kind, icon_only).id(("viewer_tracks", icon_only)).tip(tip).show(ui);
         if b.clicked() {
             self.open = !self.open;
         }
@@ -225,14 +234,15 @@ impl TrackMix {
     fn panel(&mut self, ui: &mut egui::Ui, asked: &mut Asked) {
         let p = theme::pal(ui);
         ui.set_width(380.0);
-        ui.label(theme::text(if self.rows.len() == 1 { "The clip's sound" } else { "Sound tracks" }, 13.5, W::Semibold).color(p.text));
+        ui.label(theme::text(if self.rows.len() == 1 { "The clip's sound" } else { "Sound tracks" }, theme::T_BODY, W::Semibold).color(p.text));
         ui.add_space(8.0);
         for (i, r) in self.rows.iter_mut().enumerate() {
             ui.horizontal(|ui| {
                 ui.set_height(28.0);
                 ui.spacing_mut().item_spacing.x = 6.0;
                 let (name, _) = ui.allocate_exact_size(egui::vec2(110.0, 22.0), egui::Sense::hover());
-                let job = ui_kit::single_line_job(&r.label, theme::font(13.0, W::Medium), if r.muted { p.text3 } else { p.text }, name.width());
+                let color = theme::fade(p.text, if r.muted { 0.55 } else { 1.0 });
+                let job = ui_kit::single_line_job(&r.label, theme::font(theme::T_BODY, W::Medium), color, name.width());
                 let g = ui.painter().layout_job(job);
                 ui.painter().galley(egui::pos2(name.left(), name.center().y - g.size().y / 2.0), g, p.text);
                 let why = r.baked.err();
@@ -260,16 +270,16 @@ impl TrackMix {
         ui.horizontal(|ui| {
             ui.set_height(22.0);
             let m = &self.master_meter;
-            ui.label(theme::text("Mix", 13.0, W::Semibold).color(p.text)).on_hover_text("What the clip plays and is shared with: every sound in it together");
+            ui.label(theme::text("Mix", theme::T_BODY, W::Semibold).color(p.text)).on_hover_text("What the clip plays and is shared with: every sound in it together");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(theme::text(m.readout(), 11.5, W::Medium).color(m.readout_color(ui.visuals()))).on_hover_text("The mix's loudest peak in the last few seconds (dB)");
+                ui.label(theme::text(m.readout(), theme::T_TINY, W::Medium).color(m.readout_color(ui.visuals()))).on_hover_text("The mix's loudest peak in the last few seconds (dB)");
             });
         });
         crate::meter::stereo(ui, egui::Id::new("viewer_mix_meter"), &self.master_meter, &crate::meter::Style { bar_h: 5.0, gap: 2.0, scale: true, dimmed: false });
         if self.master_meter.clipped() {
             ui.add_space(6.0);
             let it = if self.rows.len() == 1 { "it" } else { "the tracks" };
-            ui.add(egui::Label::new(theme::text(format!("Too loud: it distorts where the lights come on. Turn {it} down until they stay out."), 12.0, W::Medium).color(p.danger)).wrap());
+            ui.add(egui::Label::new(theme::text(format!("Too loud: it distorts where the lights come on. Turn {it} down until they stay out."), theme::T_SMALL, W::Medium).color(p.danger)).wrap());
         }
         ui.add_space(8.0);
         let changed = self.changed();

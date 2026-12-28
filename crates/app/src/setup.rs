@@ -53,7 +53,7 @@ impl App {
             }
             if !screen || !keys {
                 ui.add_space(10.0);
-                ui.add(egui::Label::new(theme::text("macOS may ask you to quit and reopen Requiem after you allow something.", 12.5, W::Regular).color(p.text3)).wrap());
+                ui.add(egui::Label::new(theme::text("macOS may ask you to quit and reopen Requiem after you allow something.", theme::T_SMALL, W::Regular).color(p.text3)).wrap());
             }
             ui_kit::dialog_buttons(ui, |ui| {
                 // Without Screen Recording there's nothing to start: the
@@ -173,10 +173,10 @@ impl App {
         let p = theme::pal(ui);
         let (title, why, action) = screen_words();
         let mut clicked = false;
-        egui::Frame::new().fill(p.raise).corner_radius(ui_kit::CARD_RADIUS).inner_margin(egui::Margin::symmetric(16, 14)).show(ui, |ui| {
+        let card = egui::Frame::new().fill(p.raise).corner_radius(ui_kit::CARD_RADIUS).inner_margin(egui::Margin::symmetric(16, 14)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             // The words take what the icon and the button leave.
-            let button = ui.painter().layout_no_wrap(action.to_owned(), theme::font(13.5, W::Medium), p.text).size().x + 32.0;
+            let button = ui.painter().layout_no_wrap(action.to_owned(), theme::font(theme::T_BODY, W::Medium), p.text).size().x + 32.0;
             let words = (ui.available_width() - 20.0 - 12.0 - 16.0 - button).max(160.0);
             // The icon beside the title; the button in the middle, top to
             // bottom.
@@ -186,8 +186,8 @@ impl App {
                 let block = ui
                     .allocate_ui_with_layout(egui::vec2(words, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
                         ui.spacing_mut().item_spacing.y = 2.0;
-                        ui.label(theme::text(&title, 14.0, W::Semibold).color(p.text));
-                        ui.add(egui::Label::new(theme::text(&why, 13.0, W::Regular).color(p.text2)).wrap());
+                        ui.label(theme::text(&title, theme::T_BODY, W::Semibold).color(p.text));
+                        ui.add(egui::Label::new(theme::text(&why, theme::T_BODY, W::Regular).color(p.text2)).wrap());
                     })
                     .response
                     .rect;
@@ -197,6 +197,7 @@ impl App {
                 });
             });
         });
+        ui_kit::group_edge(ui.painter(), card.response.rect);
         if clicked {
             Need::Screen.ask();
         }
@@ -210,14 +211,14 @@ impl App {
         let width = (rect.width() - 48.0).clamp(120.0, 420.0);
         let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(egui::Rect::from_center_size(rect.center(), egui::vec2(width, rect.height()))).layout(egui::Layout::top_down(egui::Align::Center)));
         // Centred top to bottom: what it takes, laid out once and measured.
-        let tall = 20.0 + 6.0 + 18.0 + 4.0 + inner.painter().layout(why.clone(), theme::font(13.0, W::Regular), p.text2, width).size().y + 14.0 + 30.0;
+        let tall = 20.0 + 6.0 + 18.0 + 4.0 + inner.painter().layout(why.clone(), theme::font(theme::T_BODY, W::Regular), p.text2, width).size().y + 14.0 + 30.0;
         inner.add_space(((rect.height() - tall) / 2.0).max(8.0));
         inner.spacing_mut().item_spacing.y = 0.0;
         inner.label(theme::text(icon::MONITOR, 20.0, W::Regular).color(p.warn));
         inner.add_space(6.0);
-        inner.label(theme::text(&title, 14.0, W::Semibold).color(p.text));
+        inner.label(theme::text(&title, theme::T_BODY, W::Semibold).color(p.text));
         inner.add_space(4.0);
-        inner.add(egui::Label::new(theme::text(&why, 13.0, W::Regular).color(p.text2)).wrap().halign(egui::Align::Center));
+        inner.add(egui::Label::new(theme::text(&why, theme::T_BODY, W::Regular).color(p.text2)).wrap().halign(egui::Align::Center));
         inner.add_space(14.0);
         if Btn::normal(action).show(&mut inner).clicked() {
             Need::Screen.ask();
@@ -306,27 +307,28 @@ fn app_of(exe: &std::path::Path) -> Option<String> {
 fn permission_row(ui: &mut egui::Ui, glyph: &str, title: &str, why: &str, allowed: bool) -> bool {
     let p = theme::pal(ui);
     let mut clicked = false;
-    egui::Frame::new().fill(p.raise).corner_radius(ui_kit::CARD_RADIUS).inner_margin(egui::Margin::same(14)).show(ui, |ui| {
+    let card = egui::Frame::new().fill(p.raise).corner_radius(ui_kit::CARD_RADIUS).inner_margin(egui::Margin::same(14)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal_top(|ui| {
             ui.label(theme::text(glyph, 20.0, W::Regular).color(p.text2));
             ui.add_space(6.0);
             ui.vertical(|ui| {
                 ui.horizontal(|ui| {
-                    ui.label(theme::text(title, 14.0, W::Semibold).color(p.text));
+                    ui.label(theme::text(title, theme::T_BODY, W::Semibold).color(p.text));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if allowed {
-                            ui.label(theme::text(format!("{}  Allowed", icon::CHECK), 13.0, W::Medium).color(p.text2));
+                            ui.label(theme::text(format!("{}  Allowed", icon::CHECK), theme::T_BODY, W::Medium).color(p.text2));
                         } else {
                             clicked = Btn::normal("Allow").small().show(ui).clicked();
                         }
                     });
                 });
                 ui.add_space(2.0);
-                ui.add(egui::Label::new(theme::text(why, 13.0, W::Regular).color(p.text2)).wrap());
+                ui.add(egui::Label::new(theme::text(why, theme::T_BODY, W::Regular).color(p.text2)).wrap());
             });
         });
     });
+    ui_kit::group_edge(ui.painter(), card.response.rect);
     clicked
 }
 
