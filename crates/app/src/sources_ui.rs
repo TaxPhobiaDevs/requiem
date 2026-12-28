@@ -2379,7 +2379,7 @@ impl App {
         let image = egui::ColorImage::new([f.width as usize, f.height as usize], pixels);
         match &mut self.sources_view.preview {
             Some((tex, seq)) => {
-                tex.set(image, egui::TextureOptions::LINEAR);
+                crate::ui_kit::refill(tex, image);
                 *seq = f.seq;
             }
             None => self.sources_view.preview = Some((ctx.load_texture("capture_preview", image, egui::TextureOptions::LINEAR), f.seq)),

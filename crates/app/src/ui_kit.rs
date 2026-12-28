@@ -90,6 +90,16 @@ pub const FIELD_W: f32 = 176.0;
 /// Above a heading that starts another part of a page.
 pub const SECTION_GAP: f32 = 28.0;
 
+/// Put `image` in `texture`. One of the size it has is written into it:
+/// `TextureHandle::set` has a new one made on the graphics card each time.
+pub fn refill(texture: &mut egui::TextureHandle, image: egui::ColorImage) {
+    if texture.size() == image.size {
+        texture.set_partial([0, 0], image, egui::TextureOptions::LINEAR);
+    } else {
+        texture.set(image, egui::TextureOptions::LINEAR);
+    }
+}
+
 /// Leave exactly `px` between what's above and what comes next (egui adds
 /// its item spacing between the two on top of any space added).
 pub fn gap(ui: &mut egui::Ui, px: f32) {
