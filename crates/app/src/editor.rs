@@ -984,7 +984,7 @@ impl Ready {
         let margin = frame.total_margin().sum();
         let edges = ui.ctx().content_rect().shrink2(Vec2::new(12.0, 0.0));
         let right = export.rect.right().min(edges.right());
-        let content_w = (right - edges.left() - margin.x - 12.0).clamp(crate::export_ui::MIN_WIDTH, crate::export_ui::WIDTH);
+        let content_w = (edges.width() - margin.x).clamp(crate::export_ui::MIN_WIDTH, crate::export_ui::WIDTH);
         let width = content_w + margin.x;
         let x = right.max(edges.left() + width);
         let top = export.rect.bottom() + 6.0;
