@@ -382,7 +382,7 @@ impl App {
             ui.set_min_height(HEAD_H);
             ui.add_space(0.0);
             if !title.is_empty() {
-                ui.label(theme::text(title, 20.0, W::Semibold).color(p.text));
+                ui.label(theme::text(title, theme::T_PAGE, W::Semibold).color(p.text));
                 ui.add_space(6.0);
             }
             // Folded only when all of it doesn't fit, as wide as it was last
@@ -449,7 +449,7 @@ impl App {
                             ui.spacing_mut().item_spacing.x = 10.0;
                             let icon_color = if t.error { p.danger } else { p.text2 };
                             ui.label(theme::ic(t.icon, 15.0).color(icon_color));
-                            ui.add(egui::Label::new(theme::text(&t.text, 13.5, W::Medium).color(p.text)).wrap_mode(egui::TextWrapMode::Extend));
+                            ui.add(egui::Label::new(theme::text(&t.text, theme::T_BODY, W::Medium).color(p.text)).wrap_mode(egui::TextWrapMode::Extend));
                             if let Some((label, a)) = &t.action {
                                 if Btn::normal(label.clone()).small().show(ui).clicked() {
                                     act = Some(a.clone());
@@ -540,8 +540,8 @@ impl App {
                     // ↑ and ↓ aren't in the app's text font (they showed as
                     // squares), so they're drawn with the icon font's arrows.
                     let keys = k.replace("Cmd", crate::shortcuts::cmd_name()).replace('↑', icon::ARROW_UP).replace('↓', icon::ARROW_DOWN);
-                    ui.label(theme::text(keys, 13.5, W::Semibold).color(p.text));
-                    ui.label(theme::text(*what, 13.5, W::Regular).color(p.text2));
+                    ui.label(theme::text(keys, theme::T_BODY, W::Semibold).color(p.text));
+                    ui.label(theme::text(*what, theme::T_BODY, W::Regular).color(p.text2));
                     ui.end_row();
                 }
             });
@@ -610,7 +610,10 @@ pub(crate) fn rail_cell(ui: &egui::Ui, r: Rect, id: egui::Id, glyph: &str, label
     }
     let color = theme::mix(theme::mix(p.text3, p.text, hv), p.text, sel);
     ui.painter().text(pill.center(), Align2::CENTER_CENTER, glyph, FontId::new(20.0, theme::fill_family()), color);
-    ui.painter().text(Pos2::new(r.center().x, pill.bottom() + 9.0), Align2::CENTER_CENTER, label, theme::font(11.0, W::Medium), color);
+    ui.painter().text(Pos2::new(r.center().x, pill.bottom() + 9.0), Align2::CENTER_CENTER, label, theme::font(theme::T_TINY, if chosen { W::Semibold } else { W::Medium }), color);
+    if ui.memory(|m| m.has_focus(id)) {
+        ui_kit::ring(ui.painter(), r, ui_kit::CARD_RADIUS);
+    }
 }
 
 /// How far back a clip reaches, short: "last 1 hr", "last 1 min 30 sec". In

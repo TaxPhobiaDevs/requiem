@@ -32,7 +32,7 @@ use crate::settings_ui::Pane;
 use crate::shell::{RAIL_W, link_words, reach};
 use crate::theme::{self, W, icon};
 use crate::ui_kit::{self, Btn, CONTROL_H, Item, Kind};
-use crate::{App, thumbs};
+use crate::{App, Page, thumbs};
 
 /// The bar's height: a title bar with controls in it on Windows 11; on macOS
 /// what its unified toolbar takes, which centres the traffic lights
@@ -59,8 +59,11 @@ const GAME_WORDS: f32 = 12.0;
 /// The recorder's box round its controls.
 const PILL_H: f32 = 34.0;
 const MORE_W: f32 = 26.0;
-/// A stop in it, with the gap after it.
+/// A stop in it, with the gap after it; Record too, once it's only its icon.
 const SQUARE: f32 = CONTROL_H + 2.0;
+/// The line between the stops and Record while neither has words: two
+/// small signs side by side, one starting and the others ending something.
+const DIVIDER: f32 = 5.0;
 /// Between the recorder and what's beside it.
 const GAP: f32 = 8.0;
 
@@ -327,6 +330,8 @@ struct Pill {
     /// End stream in words, in the plain stop's stead.
     end: f32,
     clip: f32,
+    /// The line between them and Record.
+    divider: f32,
 }
 
 /// One thing that's happening: its colour, and it in words, in a word, and
@@ -353,7 +358,7 @@ impl App {
 
         let doing = self.doing(p);
         let shown = self.shown_game(&ctx);
-        let title = ui.painter().layout_no_wrap(shown.name.clone(), theme::font(13.0, W::Semibold), p.text);
+        let title = ui.painter().layout_no_wrap(shown.name.clone(), theme::font(theme::T_BODY, W::Semibold), p.text);
         let states = state_lines(ui, p, &doing);
 
         let right = bar.right() - if OWN_BUTTONS { 3.0 * BUTTON_W + GAP } else { 10.0 };
@@ -382,7 +387,8 @@ impl App {
             let room = Rect::from_min_max(pos2(game.right() + GAP, bar.top()), pos2(pill.rect.left() - GAP, bar.bottom()));
             self.show_notes(ui, room, if fit.hints { full_notes } else { short_notes })
         });
-        self.recorder(ui, &pill, fit);
+        let quiet = theme::toggle(&ctx, Id::new("topbar_start_quiet"), self.start_steps_back(&ctx, full), theme::NORMAL);
+        self.recorder(ui, &pill, fit, quiet);
         #[cfg(not(target_os = "macos"))]
         let maximize = window_buttons(&ctx, bar);
         #[cfg(not(windows))]
@@ -555,7 +561,7 @@ impl App {
         if room > 8.0 {
             let x = at.right() + 10.0;
             let clip = ui.painter_at(Rect::from_min_max(pos2(x, rect.top()), pos2(x + room + 1.0, rect.bottom())));
-            let name = clip.layout_job(ui_kit::single_line_job(&shown.name, theme::font(13.0, W::Semibold), p.text, room));
+            let name = clip.layout_job(ui_kit::single_line_job(&shown.name, theme::font(theme::T_BODY, W::Semibold), p.text, room));
             clip.galley(pos2(x, cy - 7.5 - name.size().y / 2.0), name, p.text);
             // The longest line that fits; the last is cut.
             if let Some(line) = states.iter().find(|s| s.width <= room).or(states.last()) {
@@ -674,7 +680,7 @@ const UPDATE_RIGHT: f32 = 4.0;
 /// A note's words, a warning's bolder.
 fn note_words(ui: &egui::Ui, note: &Note) -> std::sync::Arc<egui::Galley> {
     let weight = if note.opens.is_some() { W::Semibold } else { W::Medium };
-    ui.painter().layout_no_wrap(note.text.clone(), theme::font(13.0, weight), note.color)
+    ui.painter().layout_no_wrap(note.text.clone(), theme::font(theme::T_BODY, weight), note.color)
 }
 
 // --- The recorder ---
@@ -701,6 +707,17 @@ impl App {
         }
     }
 
+    /// Whether Start clipping is a quiet button: something else is the thing
+    /// to do (the stop of what runs, a clip that's open, a dialog), or the
+    /// empty library has a Start clipping of its own. Save clip never is.
+    fn start_steps_back(&self, ctx: &egui::Context, clip_open: bool) -> bool {
+        if self.rec_state.clipping {
+            return false;
+        }
+        let empty_library = || self.page == Page::Clips && self.clips.is_empty() && self.saving == 0 && !self.renders.iter().any(|r| r.as_new);
+        self.loud() != Loud::Clip || clip_open || empty_library() || ctx.memory(|m| m.top_modal_layer().is_some())
+    }
+
     /// Save clip, or Start clipping: always there, always in words.
     fn clip_button(&self, keys: bool) -> Btn<'static> {
         let length = crate::settings_ui::length_words(self.settings.replay_seconds);
@@ -710,7 +727,7 @@ impl App {
             let hint = self.settings.shortcuts.whole_clip().and_then(|a| self.shortcut_keys(a));
             (btn.tip(with_keys(format!("Save the last {length}"), &hint)), hint)
         } else {
-            let btn = Btn::new(if self.loud() == Loud::Clip { Kind::Primary } else { Kind::Normal }, "Start clipping");
+            let btn = Btn::new(Kind::Primary, "Start clipping");
             let hint = self.shortcut_keys(A::ToggleBuffer);
             let what = if self.steam_pause.paused() {
                 "Steam is recording. Clip anyway: it stays on until Steam's next recording".to_owned()
@@ -730,8 +747,8 @@ impl App {
             (true, Loud::Record) => Kind::Stop,
             (true, _) => Kind::DangerText,
         };
-        let (glyph, word, what) = if on { (egui_phosphor::fill::STOP, "Stop recording", "Stop and save the recording") } else { (egui_phosphor::fill::CIRCLE, "Record", "Record until you stop") };
-        let btn = if words { Btn::new(kind, word).with_icon(glyph) } else { Btn::icon(kind, glyph) };
+        let (glyph, word, what) = if on { (egui_phosphor::fill::STOP, "Stop recording", "Stop recording and save it") } else { (egui_phosphor::fill::CIRCLE, "Record", "Record until you stop") };
+        let btn = if words { Btn::new(kind, word).with_icon(glyph) } else { Btn::icon(kind, glyph).exact_width(SQUARE) };
         btn.filled().tip(with_keys(what.to_owned(), &self.shortcut_keys(A::ToggleRecord)))
     }
 
@@ -745,7 +762,10 @@ impl App {
         let s = self.rec_state;
         let mut w = 4.0 + MORE_W + self.clip_button(keys).width(ui) + 2.0 + self.record_button(words).width(ui) + 2.0;
         if s.clipping {
-            w += CONTROL_H + 2.0;
+            w += SQUARE;
+        }
+        if !words && (s.clipping || s.streaming) {
+            w += DIVIDER;
         }
         if s.streaming {
             w += 2.0 + if words && self.loud() == Loud::Stream { self.end_button().width(ui) } else { CONTROL_H };
@@ -770,23 +790,31 @@ impl App {
         let end_words = self.end_in_words(fit);
         // Each opens from nothing, so what's beside it moves with it.
         let (stream, end, clip) = (on("stream", s.streaming && !end_words), on("end", end_words), on("clip", s.clipping));
+        let divider = on("divider", !fit.labels && (s.clipping || s.streaming));
         let (record_btn, clip_btn) = self.recorder_buttons(fit);
         let end_w = (self.end_button().width(ui) + 2.0) * end;
-        let width = 4.0 + SQUARE * (stream + clip) + end_w + record_btn.width(ui) + 2.0 + clip_btn.width(ui) + 2.0 + MORE_W;
-        Pill { rect: Rect::from_min_size(pos2(right - width, y - PILL_H / 2.0), vec2(width, PILL_H)), stream, end, clip }
+        let width = 4.0 + SQUARE * (stream + clip) + end_w + DIVIDER * divider + record_btn.width(ui) + 2.0 + clip_btn.width(ui) + 2.0 + MORE_W;
+        Pill { rect: Rect::from_min_size(pos2(right - width, y - PILL_H / 2.0), vec2(width, PILL_H)), stream, end, clip, divider }
     }
 
     /// The recorder in `pill`: a stop for the stream and for clipping,
-    /// Record, Save clip, and the ∨.
-    fn recorder(&mut self, ui: &mut egui::Ui, pill: &Pill, fit: Fit) {
+    /// Record, Save clip, and the ∨. `quiet`: how far Start clipping has
+    /// stepped back ([`App::start_steps_back`]).
+    fn recorder(&mut self, ui: &mut egui::Ui, pill: &Pill, fit: Fit, quiet: f32) {
         let p = theme::pal(ui);
         let s = self.rec_state;
         let end_words = self.end_in_words(fit);
-        let &Pill { rect: pill, stream: stream_t, end: end_t, clip: clip_t } = pill;
+        let &Pill { rect: pill, stream: stream_t, end: end_t, clip: clip_t, divider } = pill;
         let end = self.end_button();
         let (record, clip) = self.recorder_buttons(fit);
+        let clip = clip.quieted(quiet);
         let (end_w, record_w, clip_w) = ((end.width(ui) + 2.0) * end_t, record.width(ui), clip.width(ui));
-        ui.painter().rect_filled(pill, ui_kit::CARD_RADIUS, p.control);
+        if p.dark {
+            ui.painter().rect_filled(pill, ui_kit::CARD_RADIUS, p.control);
+        } else {
+            // On the bar's grey a grey box is lost: a lighter one, with an edge.
+            ui.painter().rect(pill, ui_kit::CARD_RADIUS, theme::fade(Color32::WHITE, 0.6), Stroke::new(1.0, p.line), egui::StrokeKind::Inside);
+        }
 
         let mut x = pill.left() + 2.0;
         let mut slot = |w: f32| {
@@ -802,6 +830,11 @@ impl App {
         }
         if end_t > 0.0 && show_button(ui, "end", slot(end_w), end) && s.streaming {
             self.end_stream();
+        }
+        if divider > 0.0 {
+            // As far from the stop before it as from Record's box.
+            let r = slot(DIVIDER * divider);
+            ui.painter().vline(r.center().x - 1.0, r.y_range().shrink(8.0), Stroke::new(1.0, theme::fade(p.line2, divider)));
         }
         if show_button(ui, "record", slot(record_w), record) {
             if s.recording { self.stop_recording() } else { self.start_recording() }
@@ -837,7 +870,8 @@ impl App {
             Mode::Record => ("Stop recording", self.shortcut_keys(A::ToggleRecord), p.rec),
             Mode::ReplayBuffer => ("Stop clipping", self.shortcut_keys(A::ToggleBuffer), p.rec),
         };
-        let resp = ui.interact(rect.intersect(slot), Id::new(("topbar_stop", what)), if enabled { Sense::click() } else { Sense::hover() });
+        // Its target takes the gap after it too.
+        let resp = ui.interact(slot, Id::new(("topbar_stop", what)), if enabled { Sense::click() } else { Sense::hover() });
         let hv = theme::toggle(ui.ctx(), resp.id.with("hv"), enabled && resp.hovered(), theme::FAST);
         let painter = ui.painter_at(slot);
         let alpha = t * if enabled || !self.rec_state.has(mode) { 1.0 } else { 0.4 };
@@ -846,7 +880,9 @@ impl App {
         // Its square has a touch of its colour, to tell two of them apart.
         let mark = if mode == Mode::Stream { theme::mix(p.text2, p.stream, 0.65) } else { p.text2 };
         painter.rect_filled(Rect::from_center_size(rect.center(), vec2(10.0, 10.0)), 2, theme::fade(theme::mix(mark, Color32::WHITE, hv), alpha));
-        ui_kit::focus_ring(ui, &resp, ui_kit::RADIUS);
+        if t >= 1.0 {
+            ui_kit::focus_ring(ui, &resp.clone().with_new_rect(rect), ui_kit::RADIUS);
+        }
         crate::demo::mark(ui.ctx(), || format!("button:{what}"), resp.rect);
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, what));
         let resp = if enabled { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp };
@@ -961,7 +997,6 @@ fn show_button(ui: &mut egui::Ui, name: &str, slot: Rect, btn: Btn<'_>) -> bool 
     // With room for the line round it.
     ui.set_clip_rect(slot.expand(2.0).intersect(ui.clip_rect()));
     let resp = btn.show(&mut ui);
-    ui_kit::focus_ring(&ui, &resp, ui_kit::RADIUS);
     resp.clicked()
 }
 
@@ -1021,7 +1056,7 @@ fn state_lines(ui: &egui::Ui, p: &theme::Pal, doing: &[Doing]) -> [StateLine; 3]
 }
 
 fn state_font() -> FontId {
-    theme::font(11.5, W::Medium)
+    theme::font(theme::T_TINY, W::Medium)
 }
 
 fn gap_after(words: &str) -> f32 {
@@ -1073,7 +1108,7 @@ fn window_buttons(ctx: &egui::Context, bar: Rect) -> Rect {
             let clicked = resp.clicked() || resp.drag_stopped_by(egui::PointerButton::Primary) && resp.contains_pointer();
             let pressed = resp.is_pointer_button_down_on();
             let hv = theme::toggle(ctx, resp.id.with("hv"), resp.contains_pointer(), theme::FAST * 0.6);
-            let quiet = if focused { p.text } else { p.text3 };
+            let quiet = if focused { p.text } else { theme::fade(p.text, 0.45) };
             let (fill, glyph) = if i == 2 {
                 let red = Color32::from_rgb(0xC4, 0x2B, 0x1C);
                 (theme::fade(red, hv * if pressed { 0.9 } else { 1.0 }), theme::mix(quiet, Color32::WHITE, hv))
@@ -1083,7 +1118,7 @@ fn window_buttons(ctx: &egui::Context, bar: Rect) -> Rect {
             ui.painter().rect_filled(r, 0, fill);
             window_glyph(ui.painter(), r.center(), i, maximized, glyph);
             if resp.has_focus() {
-                ui.painter().rect_stroke(r.shrink(3.0), 4, Stroke::new(1.5, p.text), egui::StrokeKind::Inside);
+                ui.painter().rect_stroke(r.shrink(3.0), 4, Stroke::new(2.0, p.text2), egui::StrokeKind::Inside);
             }
             resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, name));
             if clicked {
