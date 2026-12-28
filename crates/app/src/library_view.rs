@@ -1033,8 +1033,9 @@ impl App {
         }
         let selected = self.selection.paths.contains(&clip.path);
         let ctx = ui.ctx().clone();
-        let thumb = self.thumbs.get(&ctx, clip);
-        let tex = thumb.and_then(|t| t.texture.clone());
+        let visible = ui.is_rect_visible(thumb_rect);
+        let thumb = self.thumbs.request(&ctx, clip, visible);
+        let tex = thumb.filter(|_| visible).and_then(|t| t.texture.clone());
         let duration = thumb.and_then(|t| t.duration);
         let sel = theme::toggle(&ctx, resp.id.with("sel"), selected, theme::FAST);
         let render = self.renders.iter().find(|j| !j.as_new && j.source == clip.path).map(|j| j.progress());

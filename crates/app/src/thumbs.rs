@@ -118,16 +118,23 @@ impl Thumbs {
 
     /// The clip's preview, queuing generation on first request. `None` while loading.
     pub fn get(&mut self, ctx: &egui::Context, clip: &Clip) -> Option<&Thumb> {
+        self.request(ctx, clip, true)
+    }
+
+    /// Nearby clipped cards can warm the decoder without uploading a texture.
+    pub fn request(&mut self, ctx: &egui::Context, clip: &Clip, visible: bool) -> Option<&Thumb> {
         self.receive();
         let key = key(clip);
         if !self.ready.contains_key(&key) && self.pending.insert(key) {
             let _ = self.job_tx.send((key, clip.path.clone()));
         }
         let ready = self.ready.get_mut(&key)?;
-        ready.used = Instant::now();
-        ready.drawn = Some(ctx.cumulative_frame_nr());
-        if let Some(image) = ready.image.take() {
-            ready.thumb.texture = Some(ctx.load_texture(format!("thumb-{key}"), image, egui::TextureOptions::LINEAR));
+        if visible {
+            ready.used = Instant::now();
+            ready.drawn = Some(ctx.cumulative_frame_nr());
+            if let Some(image) = ready.image.take() {
+                ready.thumb.texture = Some(ctx.load_texture(format!("thumb-{key}"), image, egui::TextureOptions::LINEAR));
+            }
         }
         Some(&ready.thumb)
     }
