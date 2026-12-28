@@ -932,9 +932,9 @@ impl App {
         store::set_library(&settings.output_dir);
         let recovered = capture::output::recover_unfinished(&settings.output_dir);
         let saved_settings = settings.to_json();
-        let mut clips = clips::scan(&settings.output_dir);
+        let (mut clips, mut library_stamp) = clips::scan_with_stamp(&settings.output_dir);
         if store::restore_edit_dates(&clips) > 0 {
-            clips = clips::scan(&settings.output_dir);
+            (clips, library_stamp) = clips::scan_with_stamp(&settings.output_dir);
         }
         let mut collections = collections::Collections::load(&settings.output_dir);
         let folded = library::FoldedDays::load(&settings.output_dir);
@@ -1109,7 +1109,7 @@ impl App {
             library_version: 0,
             show_keys: None,
             last_poll: None,
-            library_stamp: Vec::new(),
+            library_stamp,
             library_filter: library::Filter::All,
             library_kind: library::ShowKind::All,
             collections,
@@ -1289,7 +1289,7 @@ impl App {
 
     fn refresh_clips(&mut self) {
         store::set_library(&self.settings.output_dir);
-        self.clips = clips::scan(&self.settings.output_dir);
+        (self.clips, self.library_stamp) = clips::scan_with_stamp(&self.settings.output_dir);
         self.library_version += 1;
         if self.collections.library() != self.settings.output_dir {
             self.collections = collections::Collections::load(&self.settings.output_dir);
@@ -2111,7 +2111,6 @@ impl App {
         // Rescanned only when a folder actually changed (cheap, no watcher thread).
         let stamp = clips::stamp(&self.settings.output_dir);
         if stamp != self.library_stamp {
-            self.library_stamp = stamp;
             self.refresh_clips();
         }
         laps.lap("library scan");

@@ -108,19 +108,40 @@ pub fn human_bytes(bytes: u64) -> String {
     }
 }
 
-/// The library's clips, newest first: the ones in `lib` itself and in its
-/// folders (one per game), one level deep. Missing dir → empty list (not an error).
+#[cfg(test)]
 pub fn scan(lib: &Path) -> Vec<Clip> {
+    scan_with_stamp(lib).0
+}
+
+/// The library's clips, newest first, from its root and one level of folders.
+/// Record each directory's time before reading it so the next poll sees
+/// changes that occurred during the scan.
+pub fn scan_with_stamp(lib: &Path) -> (Vec<Clip>, Vec<Option<SystemTime>>) {
     // Only edited clips have ids; skip reading metadata when nothing's been edited.
     let any_edits = lib.join(crate::store::DIR).is_dir();
     let mut ids = Ids::of(lib);
-    let mut clips = scan_dir(lib, lib, None, any_edits, &mut ids);
-    for folder in folders(lib) {
-        clips.extend(scan_dir(lib, &lib.join(&folder), Some(&folder), any_edits, &mut ids));
+    let root_time = modified(lib);
+    let mut folders = Vec::new();
+    let root = entries(lib).filter(|entry| {
+        if let Some(name) = game_folder(entry) {
+            folders.push(name);
+            return false;
+        }
+        true
+    });
+    let mut clips = scan_dir(lib, root, None, any_edits, &mut ids);
+    let mut stamps = Vec::with_capacity(folders.len());
+    for folder in folders {
+        let dir = lib.join(&folder);
+        let time = modified(&dir);
+        clips.extend(scan_dir(lib, entries(&dir), Some(&folder), any_edits, &mut ids));
+        stamps.push((folder, time));
     }
     ids.keep();
     clips.sort_by(|a, b| b.captured_at().cmp(&a.captured_at()));
-    clips
+    stamps.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    let stamp = std::iter::once(root_time).chain(stamps.into_iter().map(|(_, time)| time)).collect();
+    (clips, stamp)
 }
 
 /// Ids read from the clips' files ([`crate::store::read_id`]), by path, with
@@ -177,31 +198,36 @@ impl Ids {
 /// The library's folders, by name. Hidden ones (`.requiem`, the edits)
 /// aren't clips.
 pub fn folders(lib: &Path) -> Vec<String> {
-    let Ok(entries) = std::fs::read_dir(lib) else { return Vec::new() };
-    entries
-        .flatten()
-        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
-        .filter_map(|e| e.file_name().to_str().map(str::to_owned))
-        .filter(|name| !name.starts_with('.'))
-        .collect()
+    entries(lib).filter_map(|e| game_folder(&e)).collect()
+}
+
+fn entries(dir: &Path) -> impl Iterator<Item = std::fs::DirEntry> {
+    std::fs::read_dir(dir).into_iter().flatten().flatten()
+}
+
+fn game_folder(entry: &std::fs::DirEntry) -> Option<String> {
+    if !entry.file_type().is_ok_and(|t| t.is_dir()) {
+        return None;
+    }
+    let name = entry.file_name().into_string().ok()?;
+    (!name.starts_with('.')).then_some(name)
+}
+
+fn modified(path: &Path) -> Option<SystemTime> {
+    std::fs::metadata(path).and_then(|m| m.modified()).ok()
 }
 
 /// When the library or one of its folders last changed: adding, removing or
 /// renaming a clip in any of them changes this.
 pub fn stamp(lib: &Path) -> Vec<Option<SystemTime>> {
-    let mtime = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
     let mut names = folders(lib);
     names.sort();
-    std::iter::once(mtime(lib)).chain(names.iter().map(|n| mtime(&lib.join(n)))).collect()
+    std::iter::once(modified(lib)).chain(names.iter().map(|n| modified(&lib.join(n)))).collect()
 }
 
 /// The clips directly in `dir`, which is `lib` or its `folder`.
-fn scan_dir(lib: &Path, dir: &Path, folder: Option<&str>, any_edits: bool, ids: &mut Ids) -> Vec<Clip> {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return Vec::new();
-    };
+fn scan_dir(lib: &Path, entries: impl Iterator<Item = std::fs::DirEntry>, folder: Option<&str>, any_edits: bool, ids: &mut Ids) -> Vec<Clip> {
     entries
-        .flatten()
         .filter_map(|entry| {
             let path = entry.path();
             // Recordings are written to a hidden `.clip_….mp4` and only renamed when
