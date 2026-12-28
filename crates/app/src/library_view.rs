@@ -220,7 +220,7 @@ impl App {
                 // The places of the clips that light the panel (its first
                 // columns), drawn or not: those within the part of the grid
                 // its picture may cover (the view and a screen or so around it).
-                if open >= 1.0 {
+                if open >= 1.0 && !crate::perf_without("glass") {
                     // (One screen more than it covers: a picture made for the
                     // view at either end of what it covers has all its clips.)
                     let ahead = (view.1 - view.0) * (crate::glass::AHEAD * 2.0 + 1.0) + crate::glass::REACH;

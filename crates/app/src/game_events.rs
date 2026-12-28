@@ -116,6 +116,9 @@ pub struct Events {
 impl Events {
     pub fn new() -> Self {
         let events = Self { state: Default::default(), options: Default::default(), installed: Default::default() };
+        if crate::perf_without("services") || crate::perf_without("games") {
+            return events;
+        }
         let e = events.clone();
         std::thread::Builder::new().name("game state".into()).spawn(move || serve_gsi(&e)).expect("spawn game state thread");
         let e = events.clone();
@@ -128,6 +131,9 @@ impl Events {
     /// Which games name clips (`None`: none); cheap when unchanged. Puts the
     /// config files in CS2's and Dota 2's folders, or takes them out again.
     pub fn set_options(&self, options: Option<GameTitles>) {
+        if crate::perf_without("games") {
+            return;
+        }
         let valve = options.as_ref().map_or((false, false), |o| (o.cs2, o.dota2));
         {
             let mut current = self.options.lock().unwrap();

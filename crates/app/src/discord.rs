@@ -66,6 +66,9 @@ impl Presence {
     pub fn new() -> Self {
         let (tx, rx) = mpsc::channel();
         let connected = Arc::new(AtomicBool::new(false));
+        if crate::perf_without("services") || crate::perf_without("discord") {
+            return Self { tx, last: None, connected };
+        }
         let flag = connected.clone();
         std::thread::Builder::new()
             .name("discord".into())

@@ -115,7 +115,16 @@ pub fn section_head(ui: &mut egui::Ui, text: &str, first: bool, extra: impl FnOn
 
 /// Set the look for both themes. Called once at start-up.
 pub fn apply(ctx: &egui::Context) {
-    theme::install_fonts(ctx);
+    if crate::perf_without("text") {
+        let mut fonts = egui::FontDefinitions::default();
+        let fallback = fonts.families[&egui::FontFamily::Proportional].clone();
+        for family in [theme::family(theme::W::Medium), theme::family(theme::W::Semibold), theme::family(theme::W::Bold), theme::fill_family()] {
+            fonts.families.insert(family, fallback.clone());
+        }
+        ctx.set_fonts(fonts);
+    } else {
+        theme::install_fonts(ctx);
+    }
     for (theme, p) in [(egui::Theme::Dark, &theme::DARK), (egui::Theme::Light, &theme::LIGHT)] {
         ctx.style_mut_of(theme, |style| style_for(style, p));
     }

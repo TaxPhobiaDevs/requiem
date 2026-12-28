@@ -133,7 +133,9 @@ impl Shown {
     /// Draw it into `rect` (with the high-quality filter), cut to
     /// `painter`'s clip.
     pub fn paint(&self, painter: &egui::Painter, rect: egui::Rect) {
-        painter.add(egui_wgpu::Callback::new_paint_callback(rect, Draw(self.clone(), rect)));
+        if !crate::perf_without("callbacks") {
+            painter.add(egui_wgpu::Callback::new_paint_callback(rect, Draw(self.clone(), rect)));
+        }
     }
 
     /// Its colours, blurred very wide, over `cover` (clipped to `painter`'s
@@ -141,7 +143,9 @@ impl Shown {
     /// time it changes (see [`Glow`]); `id` keeps one stage's light apart
     /// from another's.
     pub fn paint_glow(&self, painter: &egui::Painter, cover: egui::Rect, id: egui::Id) {
-        painter.add(egui_wgpu::Callback::new_paint_callback(cover, Ambient(self.clone(), id)));
+        if !crate::perf_without("callbacks") {
+            painter.add(egui_wgpu::Callback::new_paint_callback(cover, Ambient(self.clone(), id)));
+        }
     }
 
     /// Where pass 1's output goes for drawing it at `place` (screen pixels:

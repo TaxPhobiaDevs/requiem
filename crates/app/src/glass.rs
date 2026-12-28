@@ -86,6 +86,9 @@ pub struct Tile {
 /// coordinates, top and bottom); the app's tiles cover [`AHEAD`] screens
 /// beyond it. Call where the card is drawn, after the grid.
 pub fn paint(ui: &mut egui::Ui, card: Rect, app: &mut App, view: (f32, f32)) {
+    if crate::perf_without("glass") {
+        return;
+    }
     let p = theme::pal(ui);
     let painter = ui.painter_at(card);
     painter.rect_filled(card, 8, p.raise);

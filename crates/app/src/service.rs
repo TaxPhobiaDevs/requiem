@@ -227,6 +227,9 @@ impl CaptureService {
     pub fn new(live: std::sync::Arc<capture::mixer::LiveAudio>) -> Self {
         let (cmd_tx, cmd_rx) = std::sync::mpsc::channel::<Cmd>();
         let (evt_tx, evt_rx) = std::sync::mpsc::channel::<Evt>();
+        if crate::perf_without("services") || crate::perf_without("capture-service") {
+            return Self { cmd_tx: Some(cmd_tx), evt_rx, thread: None, in_flight: InFlight::default() };
+        }
 
         let _ = STOP_HOOK.get_or_init(|| Mutex::new(None)).lock().map(|mut h| *h = Some(cmd_tx.clone()));
         // A demo recording clips nothing: its stand-in hands over prepared clips.
