@@ -58,6 +58,11 @@ pub use upload::{Uploads, can_upload};
 
 static RENDER: OnceLock<RenderState> = OnceLock::new();
 
+#[cfg(windows)]
+mod present_warmup;
+#[cfg(windows)]
+pub(crate) use present_warmup::PresentWarmup;
+
 /// Remember the app's renderer, at startup, and get the frame filter ready
 /// in the background: DirectX takes a while to compile its shaders, and done
 /// on the first draw that kept a clip's first picture black that long (the
@@ -65,15 +70,11 @@ static RENDER: OnceLock<RenderState> = OnceLock::new();
 pub fn init(state: Option<&RenderState>, ctx: &egui::Context) {
     let Some(s) = state else { return };
     let _ = RENDER.set(s.clone());
-    if crate::perf_without("frame-filter") {
-        return;
-    }
     let (s, ctx) = (s.clone(), ctx.clone());
     std::thread::Builder::new()
         .name("frame filter".into())
         .spawn(move || {
             let started = std::time::Instant::now();
-            log::debug!(target: "requiem::perf", "starting frame filter compilation");
             let scaler = Scaler::new(&s.device, s.target_format);
             s.renderer.write().callback_resources.insert(scaler);
             // A picture waiting for it is drawn now.
@@ -133,9 +134,7 @@ impl Shown {
     /// Draw it into `rect` (with the high-quality filter), cut to
     /// `painter`'s clip.
     pub fn paint(&self, painter: &egui::Painter, rect: egui::Rect) {
-        if !crate::perf_without("callbacks") {
-            painter.add(egui_wgpu::Callback::new_paint_callback(rect, Draw(self.clone(), rect)));
-        }
+        painter.add(egui_wgpu::Callback::new_paint_callback(rect, Draw(self.clone(), rect)));
     }
 
     /// Its colours, blurred very wide, over `cover` (clipped to `painter`'s
@@ -143,9 +142,7 @@ impl Shown {
     /// time it changes (see [`Glow`]); `id` keeps one stage's light apart
     /// from another's.
     pub fn paint_glow(&self, painter: &egui::Painter, cover: egui::Rect, id: egui::Id) {
-        if !crate::perf_without("callbacks") {
-            painter.add(egui_wgpu::Callback::new_paint_callback(cover, Ambient(self.clone(), id)));
-        }
+        painter.add(egui_wgpu::Callback::new_paint_callback(cover, Ambient(self.clone(), id)));
     }
 
     /// Where pass 1's output goes for drawing it at `place` (screen pixels:

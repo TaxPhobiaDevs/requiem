@@ -76,7 +76,7 @@ impl Thumbs {
         // starved.
         let workers = std::thread::available_parallelism().map_or(2, |n| n.get() / 3).clamp(2, 4);
         let job_rx = Arc::new(Mutex::new(job_rx));
-        for _ in 0..if crate::perf_without("thumbs") { 0 } else { workers } {
+        for _ in 0..workers {
             let (job_rx, done_tx, ctx) = (job_rx.clone(), done_tx.clone(), ctx.clone());
             std::thread::spawn(move || {
                 crate::video::lower_priority();

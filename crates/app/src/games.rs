@@ -90,9 +90,6 @@ impl Tracker {
     pub fn new() -> Self {
         let state: Arc<Mutex<State>> = Default::default();
         let tracker = Self { state, events: crate::game_events::Events::new() };
-        if crate::perf_without("services") || crate::perf_without("games") {
-            return tracker;
-        }
         let t = tracker.clone();
         std::thread::Builder::new()
             .name("games".into())

@@ -143,14 +143,6 @@ impl Updater {
             #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
             ready: None,
         }));
-        if crate::perf_without("services") || crate::perf_without("updates") {
-            return Self {
-                #[cfg(windows)]
-                manager: None,
-                shared,
-                check_now: None,
-            };
-        }
         #[cfg(windows)]
         {
             // Fails when not installed through the installer.

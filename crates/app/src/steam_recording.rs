@@ -94,9 +94,6 @@ struct Looks {
 impl Watcher {
     pub fn new() -> Self {
         let w = Self { state: Default::default(), looks: Default::default() };
-        if crate::perf_without("services") || crate::perf_without("steam") {
-            return w;
-        }
         let t = w.clone();
         std::thread::Builder::new()
             .name("steam recording".into())

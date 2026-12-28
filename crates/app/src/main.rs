@@ -264,8 +264,8 @@ fn main() -> eframe::Result<()> {
         .with_active(!(background && cfg!(windows)))
         .with_inner_size(size)
         .with_min_inner_size([560.0, 420.0])
-        .with_title("Requiem");
-    let viewport = if perf_without("icon") { viewport } else { viewport.with_icon(app_icon()) };
+        .with_title("Requiem")
+        .with_icon(app_icon());
     // The top bar stands in for the system's title bar (`topbar.rs`). macOS:
     // the window's content runs under its traffic lights. (Windows keeps the
     // window's frame: `window_frame.rs` takes its caption away.)
@@ -308,9 +308,15 @@ fn main() -> eframe::Result<()> {
                 shell::cloak(cc, true);
             }
             gpu_frames::init(cc.wgpu_render_state.as_ref(), &cc.egui_ctx);
+            #[cfg(windows)]
+            let mut present_warmup = None;
             match cc.wgpu_render_state.as_ref() {
                 Some(render) => {
                     let a = render.adapter.get_info();
+                    #[cfg(windows)]
+                    {
+                        present_warmup = gpu_frames::PresentWarmup::for_adapter(&a, &cc.egui_ctx);
+                    }
                     let driver = [a.driver.as_str(), a.driver_info.as_str()].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(" ");
                     let driver = if driver.is_empty() { String::new() } else { format!(", driver {driver}") };
                     log::info!(target: "requiem::system", "the window draws with {} ({:?}, {:?}{driver})", a.name, a.backend, a.device_type);
@@ -320,24 +326,15 @@ fn main() -> eframe::Result<()> {
             }
             // Before the window shows, so its caption is never seen.
             #[cfg(windows)]
-            if !perf_without("window-frame") {
-                window_frame::install(cc);
-            }
+            window_frame::install(cc);
             #[cfg(target_os = "macos")]
             shell::centre_window_buttons(cc);
-            if !perf_without("style") {
-                ui_kit::apply(&cc.egui_ctx);
-            }
-            if perf_without("new") {
-                struct Empty;
-                impl eframe::App for Empty {
-                    fn ui(&mut self, _: &mut egui::Ui, _: &mut eframe::Frame) {}
-                }
-                return Ok(Box::new(Empty) as Box<dyn eframe::App>);
-            }
+            ui_kit::apply(&cc.egui_ctx);
             log::debug!(target: "requiem::perf", "starting App::new");
             let app = App::new(cc.egui_ctx.clone(), instance, background, settings);
             log::debug!(target: "requiem::perf", "finished App::new");
+            #[cfg(windows)]
+            let app = App { present_warmup, ..app };
             Ok(Box::new(app))
         }),
     );
@@ -375,19 +372,6 @@ fn main() -> eframe::Result<()> {
 /// software one, "gl" draws on the GPU instead).
 fn wgpu_options() -> eframe::egui_wgpu::WgpuConfiguration {
     let mut options = eframe::egui_wgpu::WgpuConfiguration::default();
-    if let Ok(present) = std::env::var("REQUIEM_DEV_PRESENT") {
-        use eframe::wgpu::PresentMode;
-        let (mode, latency) = present.split_once(',').unwrap_or((&present, ""));
-        options.surface.present_mode = match mode {
-            "fifo" => PresentMode::Fifo,
-            "mailbox" => PresentMode::Mailbox,
-            "immediate" => PresentMode::Immediate,
-            "auto-no-vsync" => PresentMode::AutoNoVsync,
-            _ => options.surface.present_mode,
-        };
-        options.surface.desired_maximum_frame_latency = latency.parse().ok().or(options.surface.desired_maximum_frame_latency);
-        log::info!(target: "requiem::perf", "requested present mode {:?}, frame latency {:?}", options.surface.present_mode, options.surface.desired_maximum_frame_latency);
-    }
     // A hidden window (covered, minimized, or not shown yet) gets no frame to
     // draw into, and egui skips the frame and tries again at once: a page that
     // repaints continuously (Sources, with its meters and preview) spun at
@@ -421,13 +405,11 @@ fn wgpu_options() -> eframe::egui_wgpu::WgpuConfiguration {
         // on its way to the GPU (pictures, thumbnails), 64 MB and then 128 MB of
         // RAM, kept while anything in them is in use. Small blocks are enough
         // for what this app sends: ~150 MB less, drawing just as fast.
-        if !perf_without("memory-hints") {
-            let device = new.device_descriptor.clone();
-            new.device_descriptor = std::sync::Arc::new(move |adapter| eframe::wgpu::DeviceDescriptor {
-                memory_hints: eframe::wgpu::MemoryHints::MemoryUsage,
-                ..device(adapter)
-            });
-        }
+        let device = new.device_descriptor.clone();
+        new.device_descriptor = std::sync::Arc::new(move |adapter| eframe::wgpu::DeviceDescriptor {
+            memory_hints: eframe::wgpu::MemoryHints::MemoryUsage,
+            ..device(adapter)
+        });
     }
     options
 }
@@ -523,15 +505,6 @@ pub(crate) fn test_instance() -> bool {
         let k = k.to_string_lossy();
         ["REQUIEM_OPEN_", "REQUIEM_DEMO_", "REQUIEM_LIBRARY", "REQUIEM_SETTINGS"].iter().any(|p| k.starts_with(p))
     })
-}
-
-/// Isolate one startup or idle path at a time in a release build.
-/// REQUIEM_DEV_PERF_WITHOUT accepts comma-separated path names.
-pub(crate) fn perf_without(path: &str) -> bool {
-    static PATHS: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
-    PATHS.get_or_init(|| std::env::var("REQUIEM_DEV_PERF_WITHOUT").ok())
-        .as_deref()
-        .is_some_and(|paths| paths.split(',').any(|disabled| disabled == path))
 }
 
 /// Quit from outside the UI's loop (a signal; the tray while the window's
@@ -630,6 +603,8 @@ const TOAST_FOR: Duration = Duration::from_millis(3200);
 
 
 struct App {
+    #[cfg(windows)]
+    present_warmup: Option<gpu_frames::PresentWarmup>,
     pub(crate) page: Page,
     topbar: topbar::TopBar,
     rec_state: RecState,
@@ -914,10 +889,7 @@ impl App {
     /// `background`: started with the computer, for the tray. `settings`:
     /// as saved (`RecordSettings::load`).
     fn new(ctx: egui::Context, instance: Option<std::net::TcpListener>, background: bool, settings: RecordSettings) -> Self {
-        let services = !perf_without("services");
-        if !perf_without("text") {
-            add_symbol_font(&ctx);
-        }
+        add_symbol_font(&ctx);
         let screen_placement = std::sync::Arc::new(std::sync::Mutex::new(settings.screen_placement()));
         // egui keeps the window's frame in step (on Wayland, drawn by winit).
         ctx.set_theme(settings.theme.preference());
@@ -928,9 +900,7 @@ impl App {
             Ok("dark") => ctx.set_theme(egui::ThemePreference::Dark),
             _ => {}
         }
-        if services && !perf_without("sound") {
-            sound::preload(&settings.save_sound.sound);
-        }
+        sound::preload(&settings.save_sound.sound);
         store::set_library(&settings.output_dir);
         let recovered = capture::output::recover_unfinished(&settings.output_dir);
         let saved_settings = settings.to_json();
@@ -947,14 +917,10 @@ impl App {
         let service = CaptureService::new(live_audio.clone(), ctx.clone());
         let games = games::Tracker::new();
         let quick_save = service.quick_save(games.clone());
-        let hotkeys = if services && !perf_without("hotkeys") {
-            shortcuts::Registered::new(ctx.clone(), quick_save.clone()).map(|mut h| {
-                h.sync(&settings.shortcuts);
-                h
-            })
-        } else {
-            Err("shortcuts disabled for startup measurement".into())
-        };
+        let hotkeys = shortcuts::Registered::new(ctx.clone(), quick_save.clone()).map(|mut h| {
+            h.sync(&settings.shortcuts);
+            h
+        });
         let (render_tx, render_rx) = std::sync::mpsc::channel();
         let (mp3_tx, mp3_rx) = std::sync::mpsc::channel();
         let (copy_tx, copy_rx) = std::sync::mpsc::channel();
@@ -969,10 +935,10 @@ impl App {
         let (tray_tx, tray_rx) = std::sync::mpsc::channel();
         // Controls come in on the same port as later launches.
         let control = control::Control::new(ctx.clone(), std::sync::Arc::new(quick_save.clone()), live_audio.clone());
-        if services && !perf_without("control") && let Some(listener) = instance {
+        if let Some(listener) = instance {
             tray::serve(listener, &ctx, tray_tx.clone(), Some(control.door()));
         }
-        let tray = if perf_without("tray") { None } else { tray::Tray::new(&ctx, tray_tx, tray_rx, quick_save.clone()) };
+        let tray = tray::Tray::new(&ctx, tray_tx, tray_rx, quick_save.clone());
         // No tray icon to open it from: it shows after all.
         #[cfg(any(windows, target_os = "macos"))]
         let to_tray = background && tray.is_some();
@@ -984,6 +950,8 @@ impl App {
             shell::show_in_dock(true);
         }
         let mut app = Self {
+            #[cfg(windows)]
+            present_warmup: None,
             page: Page::Clips,
             rec_state: RecState::default(),
             rec_started: None,
@@ -998,7 +966,7 @@ impl App {
             saved_settings,
             persist_settings: !test_instance(),
             service,
-            voice: if services { voice::Voice::start(|| quick_save.clone(), live_audio.clone(), ctx.clone()) } else { None },
+            voice: voice::Voice::start(|| quick_save.clone(), live_audio.clone(), ctx.clone()),
             voice_review: Default::default(),
             topbar: Default::default(),
             quick_save,
@@ -1012,35 +980,25 @@ impl App {
             projector: None,
             reveal_clip: None,
             folded,
-            permission: if services && !perf_without("screens") { capture::screen_permission() } else { capture::Permission::Granted },
+            permission: capture::screen_permission(),
             ffmpeg_problem: {
                 let problem = std::sync::Arc::new(std::sync::OnceLock::new());
                 let (p, ctx) = (problem.clone(), ctx.clone());
-                if services && !perf_without("probe") {
-                    std::thread::spawn(move || {
-                        let found = media::problem();
-                        if found.is_some() {
-                            ctx.request_repaint();
-                        }
-                        let _ = p.set(found);
-                        // Trial codecs are opened off the window's thread.
-                        if !perf_without("av1-encode") {
-                            log::debug!(target: "requiem::perf", "starting AV1 capture encoder probe");
-                            capture::av1_support();
-                            log::debug!(target: "requiem::perf", "finished AV1 capture encoder probe");
-                        }
-                        media::check_av1();
-                        if !perf_without("av1-decode") {
-                            log::debug!(target: "requiem::perf", "starting AV1 decoder probe");
-                            capture::av1_decode_available();
-                            log::debug!(target: "requiem::perf", "finished AV1 decoder probe");
-                        }
+                std::thread::spawn(move || {
+                    let found = media::problem();
+                    if found.is_some() {
                         ctx.request_repaint();
-                    });
-                }
+                    }
+                    let _ = p.set(found);
+                    // Trial codecs are opened off the window's thread.
+                    capture::av1_support();
+                    media::check_av1();
+                    capture::av1_decode_available();
+                    ctx.request_repaint();
+                });
                 problem
             },
-            screens: if services && !perf_without("screens") { capture::list_screens() } else { Vec::new() },
+            screens: capture::list_screens(),
             frame_size: None,
             windowed_apps: Vec::new(),
             window_sound: std::collections::HashMap::new(),
@@ -1049,13 +1007,7 @@ impl App {
             started_sources: Vec::new(),
             capturing_replay: None,
             capturing_blend: None,
-            away_screen: std::sync::LazyLock::new(|| {
-                if perf_without("services") || perf_without("away") {
-                    std::sync::Arc::new(capture::StillImage { width: 1, height: 1, bgra: vec![0, 0, 0, 255] })
-                } else {
-                    away::screen()
-                }
-            }),
+            away_screen: std::sync::LazyLock::new(away::screen),
             webcam_placement: std::sync::Arc::new(std::sync::Mutex::new(capture::webcam::Placement::default_for(16.0 / 9.0, 16.0 / 9.0))),
             capture_layers: capture::layers::main_only(),
             screen_placement,
@@ -1063,7 +1015,7 @@ impl App {
             canvas: Default::default(),
             kept_cameras: Vec::new(),
             pending_switch: None,
-            audio: if services && !perf_without("audio") { capture::audio::list_audio_devices() } else { Default::default() },
+            audio: capture::audio::list_audio_devices(),
             live_audio,
             level_monitor: None,
             sources_warm: None,
@@ -1277,12 +1229,10 @@ impl App {
         }
         // Input Monitoring allowed: shortcuts work while a game holds the screen too.
         #[cfg(target_os = "macos")]
-        if services {
-            app.start_key_tap();
-        }
+        app.start_key_tap();
         // Never miss a moment: arm the buffer on launch (unless it can't work
         // yet, or the permissions screen is up: it starts when that closes).
-        if services && app.settings.auto_start_buffer && !open_sources && !open_review && !app.setup_open && app.permission != capture::Permission::Denied {
+        if app.settings.auto_start_buffer && !open_sources && !open_review && !app.setup_open && app.permission != capture::Permission::Denied {
             app.start_clipping_at_launch();
         }
         if demo::on() && demo::clipping_from_start() {
@@ -1714,9 +1664,6 @@ impl eframe::App for App {
             shell::show_in_dock(true);
         }
 
-        if perf_without("ui") {
-            return;
-        }
         self.navigate(&ctx);
         if let Some(action) = self.demo.as_mut().and_then(demo::Demo::take_action) {
             self.demo_action(action);
@@ -1738,7 +1685,7 @@ impl eframe::App for App {
         // still work); the top bar over them all.
         let full = matches!(self.page, Page::Edit | Page::View);
         #[cfg(windows)]
-        if !perf_without("window-frame") {
+        {
             window_frame::follow_look(frame, theme::pal(ui).dark);
             shell::keep_drawing_while_held(frame);
             // Pressing the bar to drag it closes a menu, as pressing
@@ -1887,6 +1834,14 @@ impl eframe::App for App {
         self.autoscroll.end(&ctx);
         ui_kit::lenient_clicks(&ctx);
         self.thumbs.finish_frame(ctx.cumulative_frame_nr());
+        #[cfg(windows)]
+        if let Some(warmup) = &self.present_warmup {
+            if warmup.is_complete() {
+                self.present_warmup = None;
+            } else if !self.in_tray && !self.cloaked && !self.quitting {
+                warmup.count_frame(ui);
+            }
+        }
         laps.lap("dialogs");
         laps.report();
 
@@ -2025,16 +1980,12 @@ impl eframe::App for App {
         self.start_in_tray(ctx, _frame);
         #[cfg(windows)]
         self.come_to_front(ctx, _frame);
-        if !perf_without("services") {
-            self.background(ctx);
-        }
+        self.background(ctx);
         self.pump_tray(ctx);
         // Once all of this frame's changes are in.
         self.tell_control();
         self.handle_close(ctx);
-        if !perf_without("services") {
-            self.every_second();
-        }
+        self.every_second();
         self.keep_open(ctx);
         self.schedule_poll(ctx);
     }
@@ -2050,9 +2001,6 @@ impl App {
     fn schedule_poll(&self, ctx: &egui::Context) {
         if !self.rec_state.idle() {
             ctx.request_repaint_after(Duration::from_millis(100));
-            return;
-        }
-        if perf_without("heartbeat") {
             return;
         }
         // These paths poll progress, follow another app, or retire decoders.
@@ -2127,7 +2075,7 @@ impl App {
         laps.lap("permission");
         // The notification handle avoids enumerating a quiet library on Windows.
         #[cfg(windows)]
-        let check_library = perf_without("library-watch") || self.library_watch.needs_check(&self.settings.output_dir);
+        let check_library = self.library_watch.needs_check(&self.settings.output_dir);
         #[cfg(not(windows))]
         let check_library = true;
         if check_library && clips::stamp(&self.settings.output_dir) != self.library_stamp {
@@ -2274,10 +2222,8 @@ impl App {
         self.pump_transfer();
         // Every frame, not just while the Sources page draws: leaving the page must
         // stop the meters' capture, or macOS keeps showing its recording indicator.
-        if !perf_without("preview") {
-            self.ensure_level_monitor();
-            self.ensure_video_preview();
-        }
+        self.ensure_level_monitor();
+        self.ensure_video_preview();
         self.sync_capture_video();
         self.sync_capture_sources();
         self.sync_capture_settings();
