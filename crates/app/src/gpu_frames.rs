@@ -58,6 +58,16 @@ pub use upload::{Uploads, can_upload};
 
 static RENDER: OnceLock<RenderState> = OnceLock::new();
 
+pub(crate) fn allocation_bytes() -> Option<(u64, u64)> {
+    let report = RENDER.get()?.device.generate_allocator_report()?;
+    Some((report.total_allocated_bytes, report.total_reserved_bytes))
+}
+
+#[cfg(windows)]
+mod present_warmup;
+#[cfg(windows)]
+pub(crate) use present_warmup::PresentWarmup;
+
 /// Remember the app's renderer, at startup, and get the frame filter ready
 /// in the background: DirectX takes a while to compile its shaders, and done
 /// on the first draw that kept a clip's first picture black that long (the

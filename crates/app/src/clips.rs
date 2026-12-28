@@ -108,19 +108,40 @@ pub fn human_bytes(bytes: u64) -> String {
     }
 }
 
-/// The library's clips, newest first: the ones in `lib` itself and in its
-/// folders (one per game), one level deep. Missing dir → empty list (not an error).
+#[cfg(test)]
 pub fn scan(lib: &Path) -> Vec<Clip> {
+    scan_with_stamp(lib).0
+}
+
+/// The library's clips, newest first, from its root and one level of folders.
+/// Record each directory's time before reading it so the next poll sees
+/// changes that occurred during the scan.
+pub fn scan_with_stamp(lib: &Path) -> (Vec<Clip>, Vec<Option<SystemTime>>) {
     // Only edited clips have ids; skip reading metadata when nothing's been edited.
     let any_edits = lib.join(crate::store::DIR).is_dir();
     let mut ids = Ids::of(lib);
-    let mut clips = scan_dir(lib, lib, None, any_edits, &mut ids);
-    for folder in folders(lib) {
-        clips.extend(scan_dir(lib, &lib.join(&folder), Some(&folder), any_edits, &mut ids));
+    let root_time = modified(lib);
+    let mut folders = Vec::new();
+    let root = entries(lib).filter(|entry| {
+        if let Some(name) = game_folder(entry) {
+            folders.push(name);
+            return false;
+        }
+        true
+    });
+    let mut clips = scan_dir(lib, root, None, any_edits, &mut ids);
+    let mut stamps = Vec::with_capacity(folders.len());
+    for folder in folders {
+        let dir = lib.join(&folder);
+        let time = modified(&dir);
+        clips.extend(scan_dir(lib, entries(&dir), Some(&folder), any_edits, &mut ids));
+        stamps.push((folder, time));
     }
     ids.keep();
     clips.sort_by(|a, b| b.captured_at().cmp(&a.captured_at()));
-    clips
+    stamps.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    let stamp = std::iter::once(root_time).chain(stamps.into_iter().map(|(_, time)| time)).collect();
+    (clips, stamp)
 }
 
 /// Ids read from the clips' files ([`crate::store::read_id`]), by path, with
@@ -177,31 +198,195 @@ impl Ids {
 /// The library's folders, by name. Hidden ones (`.requiem`, the edits)
 /// aren't clips.
 pub fn folders(lib: &Path) -> Vec<String> {
-    let Ok(entries) = std::fs::read_dir(lib) else { return Vec::new() };
-    entries
-        .flatten()
-        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
-        .filter_map(|e| e.file_name().to_str().map(str::to_owned))
-        .filter(|name| !name.starts_with('.'))
-        .collect()
+    entries(lib).filter_map(|e| game_folder(&e)).collect()
+}
+
+fn entries(dir: &Path) -> impl Iterator<Item = std::fs::DirEntry> {
+    std::fs::read_dir(dir).into_iter().flatten().flatten()
+}
+
+fn game_folder(entry: &std::fs::DirEntry) -> Option<String> {
+    if !entry.file_type().is_ok_and(|t| t.is_dir()) {
+        return None;
+    }
+    let name = entry.file_name().into_string().ok()?;
+    (!name.starts_with('.')).then_some(name)
+}
+
+fn modified(path: &Path) -> Option<SystemTime> {
+    std::fs::metadata(path).and_then(|m| m.modified()).ok()
 }
 
 /// When the library or one of its folders last changed: adding, removing or
 /// renaming a clip in any of them changes this.
 pub fn stamp(lib: &Path) -> Vec<Option<SystemTime>> {
-    let mtime = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
     let mut names = folders(lib);
     names.sort();
-    std::iter::once(mtime(lib)).chain(names.iter().map(|n| mtime(&lib.join(n)))).collect()
+    std::iter::once(modified(lib)).chain(names.iter().map(|n| modified(&lib.join(n)))).collect()
+}
+
+#[cfg(windows)]
+pub struct LibraryPoll {
+    update: std::sync::mpsc::Sender<(PathBuf, Vec<Option<SystemTime>>)>,
+    changed: std::sync::mpsc::Receiver<PathBuf>,
+}
+
+#[cfg(windows)]
+impl LibraryPoll {
+    pub fn start(ctx: egui::Context, mut path: PathBuf, mut previous: Vec<Option<SystemTime>>) -> Self {
+        use std::sync::mpsc::{self, RecvTimeoutError};
+        let (update, updates) = mpsc::channel();
+        let (changed, received) = mpsc::channel();
+        std::thread::Builder::new().name("library changes".into()).spawn(move || {
+            let mut watch = LibraryWatch::default();
+            loop {
+                match updates.recv_timeout(std::time::Duration::from_secs(1)) {
+                    Ok((next, stamp)) => (path, previous) = (next, stamp),
+                    Err(RecvTimeoutError::Disconnected) => break,
+                    Err(RecvTimeoutError::Timeout) => {
+                        if watch.needs_check(&path) {
+                            let next = stamp(&path);
+                            if next != previous {
+                                previous = next;
+                                if changed.send(path.clone()).is_err() {
+                                    break;
+                                }
+                                ctx.request_repaint();
+                            }
+                        }
+                    }
+                }
+            }
+        }).expect("spawn library watch");
+        Self { update, changed: received }
+    }
+
+    pub fn watched(&self, path: &Path, stamp: &[Option<SystemTime>]) {
+        let _ = self.update.send((path.to_owned(), stamp.to_vec()));
+    }
+
+    pub fn changed(&self, path: &Path) -> bool {
+        self.changed.try_iter().fold(false, |found, changed| found || changed == path)
+    }
+}
+
+/// Windows can tell the regular library poll that the directory tree is
+/// unchanged without enumerating every file. Other systems poll the stamp.
+#[cfg(windows)]
+#[derive(Default)]
+pub struct LibraryWatch {
+    path: PathBuf,
+    root_time: Option<SystemTime>,
+    notification: Option<DirNotification>,
+    last_check: Option<std::time::Instant>,
+}
+
+#[cfg(windows)]
+impl LibraryWatch {
+    pub fn needs_check(&mut self, lib: &Path) -> bool {
+        let root_time = modified(lib);
+        if self.path != lib || self.root_time != root_time {
+            self.path = lib.to_owned();
+            self.root_time = root_time;
+            self.notification = root_time.and_then(|_| DirNotification::open(lib));
+            self.last_check = Some(std::time::Instant::now());
+            return true;
+        }
+        let changed = match self.notification.as_ref().and_then(DirNotification::changed) {
+            Some(changed) => changed,
+            None => {
+                self.notification = None;
+                true
+            }
+        };
+        let now = std::time::Instant::now();
+        let due = self.last_check.is_none_or(|last| now.duration_since(last) >= std::time::Duration::from_secs(30));
+        if changed || due {
+            self.last_check = Some(now);
+        }
+        changed || due
+    }
+}
+
+#[cfg(windows)]
+struct DirNotification(windows::Win32::Foundation::HANDLE);
+
+#[cfg(windows)]
+impl DirNotification {
+    fn open(lib: &Path) -> Option<Self> {
+        use std::os::windows::ffi::OsStrExt;
+        use windows::Win32::Storage::FileSystem::{
+            FILE_NOTIFY_CHANGE_ATTRIBUTES, FILE_NOTIFY_CHANGE_DIR_NAME, FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE, FindFirstChangeNotificationW,
+        };
+        let path: Vec<u16> = std::path::absolute(lib).ok()?.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+        let path = windows::core::PCWSTR(path.as_ptr());
+        Self::fixed_volume(path)?;
+        let flags = FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_ATTRIBUTES;
+        // The UTF-16 buffer is NUL-terminated and lives through the call.
+        unsafe { FindFirstChangeNotificationW(path, true, flags) }.ok().map(Self)
+    }
+
+    fn fixed_volume(path: windows::core::PCWSTR) -> Option<()> {
+        use std::os::windows::ffi::OsStringExt;
+        use std::os::windows::io::AsRawHandle;
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows::Win32::Foundation::HANDLE;
+        use windows::Win32::Storage::FileSystem::{GetDriveTypeW, GetVolumeNameForVolumeMountPointW, GetVolumePathNameW};
+        use windows::Win32::System::IO::DeviceIoControl;
+        use windows::Win32::System::Ioctl::{IOCTL_STORAGE_GET_HOTPLUG_INFO, STORAGE_HOTPLUG_INFO};
+        use windows::Win32::System::WindowsProgramming::DRIVE_FIXED;
+        use windows::core::PCWSTR;
+
+        let mut root = [0; 260];
+        let mut volume = [0; 50];
+        // The volume API resolves mounted folders as well as drive roots.
+        unsafe {
+            GetVolumePathNameW(path, &mut root).ok()?;
+            let root = PCWSTR(root.as_ptr());
+            if GetDriveTypeW(root) != DRIVE_FIXED {
+                return None;
+            }
+            GetVolumeNameForVolumeMountPointW(root, &mut volume).ok()?;
+        }
+        // Some external SSDs report fixed media even though the device can be removed.
+        let len = volume.iter().position(|&c| c == 0)?;
+        let name = std::ffi::OsString::from_wide(volume.get(..len)?.strip_suffix(&[u16::from(b'\\')])?);
+        let handle = std::fs::OpenOptions::new().access_mode(0).open(name).ok()?;
+        let mut info = STORAGE_HOTPLUG_INFO::default();
+        let mut written = 0;
+        let size = size_of::<STORAGE_HOTPLUG_INFO>() as u32;
+        unsafe {
+            DeviceIoControl(HANDLE(handle.as_raw_handle()), IOCTL_STORAGE_GET_HOTPLUG_INFO, None, 0, Some((&mut info as *mut STORAGE_HOTPLUG_INFO).cast()), size, Some(&mut written), None).ok()?;
+        }
+        (written == size && !info.MediaRemovable && !info.MediaHotplug && !info.DeviceHotplug).then_some(())
+    }
+
+    fn changed(&self) -> Option<bool> {
+        use windows::Win32::Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT};
+        use windows::Win32::Storage::FileSystem::FindNextChangeNotification;
+        use windows::Win32::System::Threading::WaitForSingleObject;
+        // Re-arm before taking the snapshot so changes during it remain visible.
+        unsafe {
+            match WaitForSingleObject(self.0, 0) {
+                WAIT_TIMEOUT => Some(false),
+                WAIT_OBJECT_0 => FindNextChangeNotification(self.0).ok().map(|()| true),
+                _ => None,
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+impl Drop for DirNotification {
+    fn drop(&mut self) {
+        // This owns the handle. All checks on it are synchronous.
+        let _ = unsafe { windows::Win32::Storage::FileSystem::FindCloseChangeNotification(self.0) };
+    }
 }
 
 /// The clips directly in `dir`, which is `lib` or its `folder`.
-fn scan_dir(lib: &Path, dir: &Path, folder: Option<&str>, any_edits: bool, ids: &mut Ids) -> Vec<Clip> {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return Vec::new();
-    };
+fn scan_dir(lib: &Path, entries: impl Iterator<Item = std::fs::DirEntry>, folder: Option<&str>, any_edits: bool, ids: &mut Ids) -> Vec<Clip> {
     entries
-        .flatten()
         .filter_map(|entry| {
             let path = entry.path();
             // Recordings are written to a hidden `.clip_….mp4` and only renamed when

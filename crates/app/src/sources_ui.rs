@@ -171,6 +171,8 @@ pub(crate) struct SourcesView {
     apps: Vec<capture::Device>,
     /// The preview picture, and which frame it shows.
     preview: Option<(egui::TextureHandle, u64)>,
+    preview_wake: Option<capture::preview::Wake>,
+    recorded_size: Option<(u32, u32)>,
     /// macOS: the preview frame drawn straight from the GPU, and the frames
     /// opened for it (the capture's buffers, each opened once).
     #[cfg(target_os = "macos")]
@@ -365,6 +367,7 @@ impl App {
     }
     pub(crate) fn sources_page(&mut self, ui: &mut egui::Ui) {
         let now = Instant::now();
+        let profile = log::log_enabled!(target: "requiem::perf::sources", log::Level::Trace);
         // Opening the page: start the meters from silence. Their last state is
         // stale, and the peak held since the last read could be from minutes ago
         // (meters keep collecting while a recording runs).
@@ -381,13 +384,6 @@ impl App {
         }
         let dt = self.sources_view.last_frame.map_or(0.0, |t| (now - t).as_secs_f32()).min(0.2);
         self.sources_view.last_frame = Some(now);
-        // Meters and the preview move: keep repainting while this page is open,
-        // twice per frame of the preview (the recording's frame rate: once
-        // per frame missed some, the two not lining up), else about 60 times
-        // a second.
-        let every = if capture::preview::AVAILABLE { Duration::from_secs_f64(0.5 / self.settings.fps.max(1) as f64) } else { Duration::from_millis(16) };
-        crate::ui_kit::repaint_after(ui.ctx(), every);
-
         // Adjusting the camera, or a crop on all of a picture: a page of its
         // own, in Sources' place.
         if self.camera_panel.is_some() {
@@ -409,6 +405,7 @@ impl App {
         let top = 4.0;
         let page = egui::Rect::from_min_max(inner.min - egui::vec2(PAD, top), inner.max + egui::vec2(PAD, 0.0));
         let frame = self.pull_preview(ui.ctx());
+        let preview_ready = profile.then(Instant::now);
         let preview_aspect = frame.as_ref().map(|f| (f.width, f.height)).or_else(|| self.preview_size()).map_or(aspect, |(w, h)| w as f32 / h.max(1) as f32);
         let places = self.sections(ui.ctx(), page, preview_aspect);
         // A click anywhere nothing else takes it (the heading, the panel,
@@ -423,6 +420,9 @@ impl App {
         self.sources_head(&mut head_ui, places.scenes.is_some());
         let mut under = child(ui, egui::Rect::from_min_max(places.preview.min, page.max - egui::vec2(PAD, 0.0)));
         crate::ui_kit::arrive(&mut under, |ui| self.scene_editor(ui, &places, aspect, (frame.as_deref(), preview_aspect), now, dt));
+        if let Some(ready) = preview_ready {
+            log::trace!(target: "requiem::perf::sources", "preview and meter preparation {} us, Sources layout through editor {} us", (ready - now).as_micros(), ready.elapsed().as_micros());
+        }
         if let Some(scenes) = places.scenes {
             self.sources_panel(&mut child(ui, egui::Rect::from_min_max(scenes.min + egui::vec2(0.0, top), scenes.max)));
             crate::ui_kit::split_line(ui, scenes_line(), scenes.right_top(), scenes.right_bottom(), "Drag to resize the scenes. Double-click for their usual width.");
@@ -576,7 +576,11 @@ impl App {
     /// same picture (the page looks as it did straight away). Every frame
     /// the preview's shown (on the page, or on a monitor).
     pub(crate) fn pull_preview(&mut self, ctx: &egui::Context) -> Option<std::sync::Arc<capture::preview::PreviewFrame>> {
-        capture::preview::request();
+        let wake = self.sources_view.preview_wake.get_or_insert_with(|| {
+            let ctx = ctx.clone();
+            std::sync::Arc::new(move || ctx.request_repaint_after(Duration::from_micros(1)))
+        });
+        capture::preview::request_with_wake(wake);
         let setup = self.video_preview.as_ref().map(|(w, _)| w.clone());
         let frame = match capture::preview::latest() {
             Some(f) => {
@@ -587,6 +591,7 @@ impl App {
             }
             None => self.sources_view.last_preview.as_ref().filter(|(was, _)| Some(was) == setup.as_ref()).map(|(_, f)| f.clone()),
         };
+        self.sources_view.recorded_size = frame.as_ref().map(|f| f.recorded);
         self.update_preview_texture(ctx, frame.as_deref());
         frame
     }
@@ -608,7 +613,7 @@ impl App {
     /// The video's size and frame rate as recorded (as the last preview
     /// frame had it; before one, as it will be), for the heading.
     pub(crate) fn video_size_text(&self) -> String {
-        let size = self.sources_view.last_preview.as_ref().map(|(_, f)| f.recorded).or_else(|| capture::frame_size(&self.video_source(), self.settings.video_size()));
+        let size = self.sources_view.recorded_size.or_else(|| capture::frame_size(&self.video_source(), self.settings.video_size()));
         size.map_or_else(|| format!("{} fps", self.settings.fps), |(w, h)| format!("{w}×{h} · {} fps", self.settings.fps))
     }
 

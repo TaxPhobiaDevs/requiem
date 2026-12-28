@@ -293,6 +293,35 @@ impl Decoder {
         Self::open(path, width, None)
     }
 
+    /// Keep a thumbnail worker's device across clips. The decoder and its
+    /// surfaces still belong to one file and are dropped after its first frame.
+    pub fn open_thumbnail(path: &Path, width: u32, duration_from: fn(&[u8]) -> Option<f64>) -> Result<Self> {
+        thread_local! {
+            static THUMB_DEVICE: std::cell::RefCell<Option<Gpu>> = const { std::cell::RefCell::new(None) };
+        }
+        com_init();
+        mf_startup()?;
+        let gpu = THUMB_DEVICE.with(|device| {
+            let mut device = device.borrow_mut();
+            if let Some(gpu) = device.as_ref()
+                && unsafe { gpu.device.GetDeviceRemovedReason() }.is_ok()
+            {
+                return Ok::<_, anyhow::Error>(gpu.clone());
+            }
+            let gpu = Gpu::new()?;
+            *device = Some(gpu.clone());
+            Ok(gpu)
+        })?;
+        Self::open_on(path, width, Kept::Cpu, direct_wanted(), true, gpu, Some(duration_from))
+    }
+
+    pub fn thumbnail_duration(&self) -> Option<f64> {
+        match &self.src {
+            Source::Direct(stream) => stream.duration,
+            Source::Reader(_) => None,
+        }
+    }
+
     /// [`Self::open`], feeding the decoder directly; an error if the file
     /// can't be read that way.
     pub fn open_direct(path: &Path, width: u32, share_on: Option<u64>) -> Result<Self> {
@@ -335,6 +364,10 @@ impl Decoder {
             Kept::Shared { luid, .. } => Gpu::on_adapter(luid)?,
             Kept::Cpu | Kept::Own => Gpu::new()?,
         };
+        Self::open_on(path, width, kept, direct, low_latency, gpu, None)
+    }
+
+    fn open_on(path: &Path, width: u32, kept: Kept, direct: bool, low_latency: bool, gpu: Gpu, duration_from: Option<fn(&[u8]) -> Option<f64>>) -> Result<Self> {
         if let Kept::Shared { luid, .. } = kept
             && gpu.adapter_luid() != Some(luid)
         {
@@ -348,7 +381,7 @@ impl Decoder {
             manager.ResetDevice(&gpu.device, token)?;
 
             let direct = if direct {
-                match super::direct::Stream::open(path, &manager, low_latency) {
+                match super::direct::Stream::open(path, &manager, low_latency, duration_from) {
                     Ok(d) => Some(d),
                     Err(e) => {
                         log::debug!("decoder: through the file reader ({e:#})");

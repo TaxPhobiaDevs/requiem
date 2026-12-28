@@ -46,11 +46,12 @@ struct Ballistics {
     rms_db: f32,
     hold_db: f32,
     hold_at: Option<Instant>,
+    falling: bool,
 }
 
 impl Default for Ballistics {
     fn default() -> Self {
-        Self { level_db: SILENCE_DB, rms_db: SILENCE_DB, hold_db: SILENCE_DB, hold_at: None }
+        Self { level_db: SILENCE_DB, rms_db: SILENCE_DB, hold_db: SILENCE_DB, hold_at: None, falling: false }
     }
 }
 
@@ -61,6 +62,7 @@ impl Ballistics {
         // RMS already averages over the frame; a light smoothing keeps it steady.
         let r = to_db(rms);
         self.rms_db = if r > self.rms_db { r } else { (self.rms_db - FALL_DB_PER_S * dt).max(r) };
+        self.falling = self.level_db > FLOOR_DB.max(db) || self.rms_db > FLOOR_DB.max(r);
         if db >= self.hold_db || self.hold_at.is_none_or(|t| now - t > PEAK_HOLD) {
             self.hold_db = db;
             self.hold_at = Some(now);
@@ -217,6 +219,9 @@ pub fn stereo(ui: &mut egui::Ui, id: egui::Id, state: &MeterState, style: &Style
 /// at once, and the page was drawn on every display refresh (up to 540
 /// times a second) for the light's 3.6 s.
 fn redraw_lights(ctx: &egui::Context, state: &MeterState) {
+    if state.ch.iter().any(|channel| channel.falling) {
+        crate::ui_kit::repaint_after(ctx, Duration::from_millis(16));
+    }
     if let Some(next) = state.light_changes_in() {
         crate::ui_kit::repaint_after(ctx, next);
     }

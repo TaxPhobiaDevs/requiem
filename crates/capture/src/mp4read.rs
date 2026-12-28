@@ -60,10 +60,16 @@ pub struct Index {
 
 impl Index {
     /// The video track of `path`.
+    #[cfg(any(not(windows), test))]
     pub fn read(path: &Path) -> Result<Self> {
         let mut f = File::open(path)?;
+        Self::read_file(&mut f, |_| {})
+    }
+
+    pub(crate) fn read_file(f: &mut File, inspect: impl FnOnce(&[u8])) -> Result<Self> {
         let len = f.metadata()?.len();
-        let moov = find_top(&mut f, len, b"moov")?.context("no moov box (a fragmented or unfinished file?)")?;
+        let moov = find_top(f, len, b"moov")?.context("no moov box (a fragmented or unfinished file?)")?;
+        inspect(&moov);
         for trak in children(&moov, b"trak") {
             let Some(mdia) = child(trak, b"mdia") else { continue };
             let Some(hdlr) = child(mdia, b"hdlr") else { continue };
@@ -226,8 +232,13 @@ pub(crate) struct Blocks {
 }
 
 impl Blocks {
+    #[cfg(any(not(windows), test))]
     pub(crate) fn open(path: &Path) -> Result<Self> {
         let file = File::open(path)?;
+        Self::from_file(path, file)
+    }
+
+    pub(crate) fn from_file(path: &Path, file: File) -> Result<Self> {
         let len = file.metadata()?.len();
         Ok(Self { path: path.to_path_buf(), file, len, block: Vec::new(), at: 0, ahead: false, next: None, other: None })
     }

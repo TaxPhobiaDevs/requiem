@@ -464,6 +464,10 @@ fn dev_scroll(ctx: &egui::Context, id: &str) -> Option<f32> {
         return None;
     }
     let t = ((ctx.input(|i| i.time) - from) / secs) as f32;
+    if t < 0.0 {
+        repaint_after(ctx, std::time::Duration::from_secs_f64((*from - ctx.input(|i| i.time)).max(0.0)));
+        return None;
+    }
     if !(0.0..=1.0).contains(&t) {
         return None;
     }

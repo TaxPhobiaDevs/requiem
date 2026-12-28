@@ -344,6 +344,7 @@ impl Muxer {
                 self.file.flush()?;
             }
             Mode::Plain { samples } => {
+                log::debug!(target: "capture::perf", "replay MP4 index started");
                 // Chunks are runs of one track, in arrival order (= time order).
                 let mut runs: Vec<(usize, u32, u64)> = Vec::new(); // (track, count, bytes)
                 for (track, data) in &samples {
@@ -374,6 +375,7 @@ impl Muxer {
                 let moov_len = self.moov(false).len() as u64;
                 place(&mut self.tracks, ftyp.len() as u64 + moov_len + header);
                 let moov = self.moov(false);
+                log::debug!(target: "capture::perf", "replay MP4 index finished ({} bytes); payload write started", moov.len());
                 self.write(&ftyp)?;
                 self.write(&moov)?;
                 self.write_mdat_header(data_len)?;
@@ -381,9 +383,12 @@ impl Muxer {
                     self.file.write_all(data)?;
                 }
                 self.file.flush()?;
+                log::debug!(target: "capture::perf", "replay MP4 buffered write finished");
             }
         }
+        log::debug!(target: "capture::perf", "MP4 durability sync started");
         self.file.get_ref().sync_all()?;
+        log::debug!(target: "capture::perf", "MP4 durability sync finished");
         Ok(())
     }
 

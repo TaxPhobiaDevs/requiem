@@ -54,11 +54,19 @@ impl App {
         let empty_library = self.clips.is_empty() && placeholders == 0 && new_renders.is_empty();
         // What's shown: worked out again only when something it's made of
         // changed (see `library_grid`), not every frame.
-        let today_folded = self.folded.contains(&chrono::Local::now().date_naive());
+        let now = chrono::Local::now();
+        let today = now.date_naive();
+        #[cfg(windows)]
+        if let Some(midnight) = today.succ_opt().and_then(|d| d.and_hms_opt(0, 0, 0)).and_then(|t| t.and_local_timezone(chrono::Local).earliest())
+            && let Ok(wait) = (midnight - now).to_std()
+        {
+            ui_kit::repaint_after(ui.ctx(), wait);
+        }
+        let today_folded = self.folded.contains(&today);
         let live = placeholders > 0 || !new_renders.is_empty();
         if live && today_folded && self.library_query.trim().is_empty() {
             // New cards (a recording, a clip being saved) belong to today: it opens.
-            self.folded.set(chrono::Local::now().date_naive(), false);
+            self.folded.set(today, false);
         }
         self.update_shown();
         let render_dests: Vec<PathBuf> = self.renders.iter().map(|r| r.dest.clone()).collect();
@@ -233,7 +241,7 @@ impl App {
                         if let GridItem::Clip(ci) = self.shown.groups[gi].items[i] {
                             let c = &self.clips[ci];
                             let rect = Rect::from_min_size(Pos2::new(off.x, place.cards + off.y), vec2(m.card.x, m.card.x * 9.0 / 16.0));
-                            let small = self.thumbs.small(&ctx, c);
+                            let small = self.thumbs.small(c);
                             tiles.push(crate::glass::Tile { rect, path: c.path.clone(), small });
                         }
                     }
@@ -1014,10 +1022,15 @@ impl App {
         }
         let hovered = ui.rect_contains_pointer(rect) && !ui.ctx().is_being_dragged(resp.id);
         let is_new = self.last_saved.as_ref().is_some_and(|(path, at)| *path == clip.path && at.elapsed() < NEW_FOR) && !self.seen_new.contains(&clip.path);
+        #[cfg(windows)]
+        if is_new && let Some((_, at)) = self.last_saved.as_ref() {
+            ui_kit::repaint_after(ui.ctx(), NEW_FOR.saturating_sub(at.elapsed()));
+        }
         let selected = self.selection.paths.contains(&clip.path);
         let ctx = ui.ctx().clone();
-        let thumb = self.thumbs.get(&ctx, clip);
-        let tex = thumb.and_then(|t| t.texture.clone());
+        let visible = ui.is_rect_visible(thumb_rect);
+        let thumb = self.thumbs.request(&ctx, clip, visible);
+        let tex = thumb.filter(|_| visible).and_then(|t| t.texture.clone());
         let duration = thumb.and_then(|t| t.duration);
         let sel = theme::toggle(&ctx, resp.id.with("sel"), selected, theme::FAST);
         let render = self.renders.iter().find(|j| !j.as_new && j.source == clip.path).map(|j| j.progress());

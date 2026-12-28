@@ -409,7 +409,7 @@ impl Session {
         let layout = Layout {
             spec: Spec { width, height, fps: s.fps, audio_titles: titles, audio_bitrate: AUDIO_BITRATE, comment: String::new(), mov, reorder: 0 },
         };
-        let writer = Writer::new(layout, roles.clone(), s.fps);
+        let writer = Writer::with_clip_clock(layout, roles.clone(), s.fps, clock.clone());
         let writer_tx = writer.tx.clone();
 
         let mut session = Self {
