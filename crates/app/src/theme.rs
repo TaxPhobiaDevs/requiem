@@ -12,6 +12,7 @@
 //!   hover. Depth comes from tone; hairlines only separate rows in a group.
 //! - **Type**: Hanken Grotesk, whose digits are all the same width, so
 //!   timecodes don't jitter as they count (egui can't turn on tabular figures).
+//!   In five sizes, [`T_TINY`] to [`T_PAGE`].
 //! - **Icons**: Phosphor. Outline in controls, filled for the rail's places.
 //! - **Motion**: short and eased out. Things that change size slide to it,
 //!   things that appear fade and rise a little, hover fades in.
@@ -131,7 +132,7 @@ pub const LIGHT: Pal = Pal {
     raise2: rgb(0xF2F3F5),
     control: rgb(0xE4E5E9),
     control_h: rgb(0xD8DADF),
-    sel: rgb(0xFFFFFF),
+    sel: rgba(0x101218, 0.06),
     seg_on: rgb(0xFFFFFF),
     line: rgba(0x101218, 0.08),
     line2: rgba(0x101218, 0.14),
@@ -144,7 +145,7 @@ pub const LIGHT: Pal = Pal {
     rec: rgb(0xE0362F),
     stream: rgb(0x7C3AED),
     warn: rgb(0x8A5A0A),
-    danger: rgb(0xC93636),
+    danger: rgb(0xB92E2E),
     danger_fill: rgb(0xC93636),
     well: rgb(0xF3F4F6),
     stage: rgb(0x0A0A0B),
