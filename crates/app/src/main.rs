@@ -546,9 +546,9 @@ pub(crate) fn app_icon() -> egui::IconData {
     #[cfg(not(any(windows, target_os = "macos")))]
     let png = include_bytes!("../assets/glyph-icon/256.png");
     // Windows: as the .exe's icon has it at the sizes a window's icon is
-    // shown (the taskbar's, 24-48 px): the glyph on its own dark ground.
+    // shown (the taskbar's, 24-48 px).
     #[cfg(windows)]
-    let png = include_bytes!("../assets/tray/glyph-64.png");
+    let png = include_bytes!("../assets/glyph-icon/64.png");
     #[cfg(target_os = "macos")]
     let png = include_bytes!("../assets/icon-1024.png");
     let img = image::load_from_memory_with_format(png, image::ImageFormat::Png)
