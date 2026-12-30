@@ -44,6 +44,8 @@ pub enum SourceKind {
     /// One application (and its helper processes), by bundle id on macOS,
     /// executable name (`Discord.exe`) on Windows, or program name
     /// (`Discord`, or `Game.exe` for one running in Wine/Proton) on Linux.
+    /// `pid:N:name` is only the one with that process id (see
+    /// [`crate::running::instance`]); empty, none (a game source with no game).
     App { bundle_id: String },
     /// A video source's sound: the video layer whose `sound` is `id` (the
     /// source's own) plays its file's sound into it as it plays (see
@@ -64,6 +66,7 @@ impl SourceKind {
                 format!("everything the computer plays{apps}{out}")
             }
             SourceKind::Output { device } => format!("output device {device}"),
+            SourceKind::App { bundle_id } if bundle_id.is_empty() => "no app (no game open)".to_owned(),
             SourceKind::App { bundle_id } => format!("app {bundle_id}"),
             SourceKind::Video { .. } => "a video source's sound".to_owned(),
         }
@@ -734,9 +737,10 @@ impl AudioCapture {
     /// Capture `sources` from now on, without stopping anything: one not
     /// captured yet starts (it isn't waited for: a mic can take seconds to
     /// open), one captured that isn't among them stops, its feed taking no
-    /// more sound, and a microphone given another device switches to it (as
-    /// [`Self::set_mic`]). Anything else about one captured already (where
-    /// it goes, which apps it leaves out) stays as it started. The sources
+    /// more sound, a microphone given another device switches to it (as
+    /// [`Self::set_mic`]), and an app source given another program (the
+    /// game's, following the game) takes that one. Anything else about one
+    /// captured already (where it goes) stays as it started. The sources
     /// added, with their feeds, and those taken out, for the mixer.
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     pub(crate) fn set_sources(&mut self, sources: &[AudioSource], live: &LiveAudio) -> (Vec<(AudioSource, Arc<SourceFeed>)>, Vec<AudioSource>) {
@@ -752,7 +756,6 @@ impl AudioCapture {
             self.stop_one(source, feed);
         }
         let mut added = Vec::new();
-        #[cfg_attr(not(any(target_os = "windows", target_os = "linux")), allow(unused_mut))]
         let mut set_anew = false;
         for source in sources {
             match self.captured.iter().position(|(s, _)| s.id == source.id) {
@@ -763,6 +766,24 @@ impl AudioCapture {
                         && self.set_mic(&source.id, device)
                     {
                         self.captured[at].0.kind = source.kind.clone();
+                    }
+                    // The same track, another program into it.
+                    if self.captured[at].0.kind != source.kind
+                        && matches!((&self.captured[at].0.kind, &source.kind), (SourceKind::App { .. }, SourceKind::App { .. }))
+                    {
+                        let feed = self.captured[at].1.clone();
+                        if let Some(system) = self.system.as_mut() {
+                            #[cfg(any(target_os = "windows", target_os = "linux"))]
+                            {
+                                let _ = feed;
+                                system.update(source.clone());
+                            }
+                            // Added again under its id, it takes the old one's place.
+                            #[cfg(target_os = "macos")]
+                            system.add(source.clone(), feed, live.channel(&source.id));
+                            self.captured[at].0.kind = source.kind.clone();
+                            set_anew = true;
+                        }
                     }
                     // A desktop leaving out other apps or programs, an
                     // output source given another device: the same track,

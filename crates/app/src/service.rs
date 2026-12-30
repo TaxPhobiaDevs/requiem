@@ -88,6 +88,45 @@ pub struct QuickSave {
     marking: Arc<Mutex<Option<crate::settings::SaveSound>>>,
     /// Where screenshots can be taken: how.
     shot: Arc<Mutex<Option<ShotArmed>>>,
+    /// While capturing with a Game sound source: what to keep on the game.
+    game_sound: Arc<Mutex<Option<GameSound>>>,
+}
+
+/// The sources of a running capture, some of them the game's: sent again when
+/// the game changes, from the games thread, as the app's own frames can stop
+/// while its window is hidden (Linux).
+#[derive(Clone, PartialEq)]
+pub struct GameSound {
+    pub sources: Vec<capture::sources::AudioSource>,
+    /// Which of them follow the game, by id.
+    pub games: Vec<String>,
+    /// The apps that are sources of their own.
+    pub apps: Vec<String>,
+}
+
+/// The program a Game source records: the game being played (`active`, its id
+/// among the games open), or nothing (empty) with none, or when it has a
+/// source of its own in `apps`.
+pub fn game_app(active: Option<&str>, apps: &[String]) -> String {
+    let Some(game) = active else { return String::new() };
+    // Without "pid:N:", which says which of several games of one program.
+    let program = game.strip_prefix("pid:").and_then(|rest| rest.split_once(':')).map_or(game, |(_, app)| app);
+    if apps.iter().any(|a| crate::settings::same_app(a, program)) { String::new() } else { game.to_owned() }
+}
+
+impl GameSound {
+    /// Point its Game sources at `active`. Whether that changed anything.
+    fn follow(&mut self, active: Option<&str>) -> bool {
+        let wanted = capture::sources::SourceKind::App { bundle_id: game_app(active, &self.apps) };
+        let mut changed = false;
+        for source in self.sources.iter_mut().filter(|s| self.games.contains(&s.id)) {
+            if source.kind != wanted {
+                source.kind = wanted.clone();
+                changed = true;
+            }
+        }
+        changed
+    }
 }
 
 /// How a screenshot is taken: of what, into which library, as what.
@@ -118,6 +157,25 @@ impl QuickSave {
             && *armed != to
         {
             *armed = to;
+        }
+    }
+
+    /// Kept up to date by the app, every frame.
+    pub fn arm_game_sound(&self, to: Option<GameSound>) {
+        if let Ok(mut armed) = self.game_sound.lock()
+            && *armed != to
+        {
+            *armed = to;
+        }
+    }
+
+    /// The game being played is now `active`: the capture's game sound follows
+    /// it.
+    pub fn follow_game(&self, active: Option<&str>) {
+        let Ok(mut armed) = self.game_sound.lock() else { return };
+        let Some(sound) = armed.as_mut() else { return };
+        if sound.follow(active) {
+            let _ = self.tx.send(Cmd::SetSources(sound.sources.clone()));
         }
     }
 
@@ -352,7 +410,7 @@ impl CaptureService {
     /// A way to save a clip from another thread (a shortcut's).
     pub fn quick_save(&self, games: crate::games::Tracker) -> QuickSave {
         let tx = self.cmd_tx.clone().expect("the capture thread runs while the service lives");
-        QuickSave { tx, games, armed: Default::default(), marking: Default::default(), shot: Default::default() }
+        QuickSave { tx, games, armed: Default::default(), marking: Default::default(), shot: Default::default(), game_sound: Default::default() }
     }
 
     /// Save the last `secs` as a clip (all that's kept for `None`).

@@ -1,14 +1,14 @@
 //! What the tray icon says about capture.
 //!
-//! - Idle: the glyph as it is.
-//! - Clipping (the replay buffer is on): the arc green. Recording: red.
-//!   Streaming: purple (the app's own colours: `theme.rs`). The dot under it
-//!   stays white. Windows and Linux show these as ready-made images, one per
-//!   state and size trays use (`assets/tray/`, made by `scripts/icons.sh`).
+//! - Idle: the mark alone, on nothing: white on a dark taskbar and near black on
+//!   a light one (Windows), a warm grey where the bar's colour can't be known
+//!   (Linux).
+//! - Clipping (the replay buffer is on): green. Recording: red. Streaming:
+//!   purple. Windows and Linux show these as ready-made images, one per state
+//!   and size trays use (`assets/tray/`, made by `scripts/icons.sh`).
 //! - macOS: idle, a template image, which macOS tints to suit the menu bar,
-//!   as its own icons. Capturing, the arc in the state's colour and
-//!   the dot in the bar's own colour (black on a light bar, white on a dark
-//!   one), redrawn by macOS when the bar changes (`tray.rs`).
+//!   as its own icons. Capturing, the mark in the state's colour, redrawn by
+//!   macOS when the bar changes (`tray.rs`).
 
 #[cfg(any(target_os = "macos", test))]
 use image::{Rgba, RgbaImage};
@@ -48,9 +48,10 @@ impl Status {
 }
 
 /// The glyph's PNGs for `status`, at the sizes trays show (16, 20, 24, 28,
-/// 32, 40, 48 and 64 px).
+/// 32, 40, 48 and 64 px). `light_bar`: the bar is light (Windows; Linux's
+/// idle one reads on both).
 #[cfg(any(windows, target_os = "linux"))]
-pub fn glyph_pngs(status: Status) -> [&'static [u8]; 8] {
+pub fn glyph_pngs(status: Status, light_bar: bool) -> [&'static [u8]; 8] {
     macro_rules! sizes {
         ($name:literal) => {
             [
@@ -66,6 +67,8 @@ pub fn glyph_pngs(status: Status) -> [&'static [u8]; 8] {
         };
     }
     match status {
+        Status::Idle if cfg!(target_os = "linux") => sizes!("glyph-any"),
+        Status::Idle if light_bar => sizes!("glyph-light"),
         Status::Idle => sizes!("glyph"),
         Status::Clipping => sizes!("clipping"),
         Status::Recording => sizes!("recording"),
@@ -73,34 +76,21 @@ pub fn glyph_pngs(status: Status) -> [&'static [u8]; 8] {
     }
 }
 
-/// macOS, while capturing: the glyph with its arc in `status`'s
-/// colour and the dot in the bar's own (black on a light bar, white on a
-/// dark one), as on Windows. `glyph` and `dot` are masks (their alpha
-/// counts): the whole glyph and the dot alone. `dark_bar` picks the app's
-/// dark-look colours, else its light-look ones, which keep their contrast on
-/// a light bar (`theme.rs`).
+/// macOS, while capturing: the mark in `status`'s colour. `glyph` is a mask
+/// (its alpha counts). `dark_bar` picks the app's dark-look colours, else its
+/// light-look ones, which keep their contrast on a light bar (`theme.rs`).
 #[cfg(any(target_os = "macos", test))]
-pub fn mac_coloured(glyph: &RgbaImage, dot: &RgbaImage, status: Status, dark_bar: bool) -> RgbaImage {
+pub fn mac_coloured(glyph: &RgbaImage, status: Status, dark_bar: bool) -> RgbaImage {
     let pal = if dark_bar { &crate::theme::DARK } else { &crate::theme::LIGHT };
-    let arc = match status {
+    let colour = match status {
         Status::Idle => return glyph.clone(),
         Status::Clipping => pal.live,
         Status::Recording => pal.rec,
         Status::Streaming => pal.stream,
     };
-    let arc = [arc.r(), arc.g(), arc.b()].map(f32::from);
-    let fg = if dark_bar { [255.0; 3] } else { [0.0; 3] };
-    let mut img = RgbaImage::new(glyph.width(), glyph.height());
-    for (x, y, p) in img.enumerate_pixels_mut() {
-        let a = glyph.get_pixel(x, y)[3];
-        if a == 0 {
-            continue;
-        }
-        // How much of what's here is the dot (a gap keeps the two apart, so
-        // this is 0 or 1 but at their soft edges).
-        let d = (f32::from(dot.get_pixel(x, y)[3]) / f32::from(a)).min(1.0);
-        let c = |i: usize| (arc[i] * (1.0 - d) + fg[i] * d).round() as u8;
-        *p = Rgba([c(0), c(1), c(2), a]);
+    let mut img = glyph.clone();
+    for p in img.pixels_mut().filter(|p| p[3] > 0) {
+        *p = Rgba([colour.r(), colour.g(), colour.b(), p[3]]);
     }
     img
 }
@@ -118,38 +108,40 @@ mod tests {
         assert_eq!(Status::of(true, false, true), Status::Streaming);
     }
 
-    /// Every state has its images at every size, the size they say, with the
-    /// arc in the state's colour and the dot still white.
+    /// Every state has its images at every size, the size they say, in its
+    /// colour, on nothing.
     #[cfg(any(windows, target_os = "linux"))]
     #[test]
     fn state_images_are_there() {
-        let want = [(Status::Clipping, [0x3D, 0xD6, 0x8C]), (Status::Recording, [0xFF, 0x50, 0x50]), (Status::Streaming, [0xA9, 0x70, 0xFF])];
-        for (status, rgb) in want {
-            for (png, size) in glyph_pngs(status).iter().zip([16, 20, 24, 28, 32, 40, 48, 64]) {
-                let img = image::load_from_memory(png).unwrap().to_rgba8();
-                assert_eq!(img.dimensions(), (size, size), "{status:?}");
-                let near = |p: &Rgba<u8>| p[3] == 255 && (0..3).all(|i| p[i].abs_diff(rgb[i]) <= 3);
-                assert!(img.pixels().filter(|p| near(p)).count() > (size * size / 12) as usize, "{status:?} at {size}: too little {rgb:?}");
-                assert!(img.pixels().any(|p| p[3] == 255 && p.0[..3] == [255, 255, 255]), "{status:?} at {size}: no white dot");
+        for light in [false, true] {
+            let idle = match () {
+                _ if cfg!(target_os = "linux") => [0x9A, 0x85, 0x80],
+                _ if light => [0x1F, 0x1F, 0x1F],
+                _ => [0xFF, 0xFF, 0xFF],
+            };
+            let want = [(Status::Idle, idle), (Status::Clipping, [0x1D, 0xB8, 0x74]), (Status::Recording, [0xF0, 0x44, 0x3F]), (Status::Streaming, [0x9B, 0x5C, 0xF6])];
+            for (status, rgb) in want {
+                for (png, size) in glyph_pngs(status, light).iter().zip([16, 20, 24, 28, 32, 40, 48, 64]) {
+                    let img = image::load_from_memory(png).unwrap().to_rgba8();
+                    assert_eq!(img.dimensions(), (size, size), "{status:?}");
+                    let near = |p: &Rgba<u8>| p[3] == 255 && (0..3).all(|i| p[i].abs_diff(rgb[i]) <= 3);
+                    assert!(img.pixels().filter(|p| near(p)).count() > (size * size / 5) as usize, "{status:?} at {size}: too little {rgb:?}");
+                    assert_eq!(img.get_pixel(0, size - 1)[3], 0, "{status:?} at {size}: not transparent");
+                }
             }
         }
     }
 
-    /// macOS: the arc in the state's colour, the dot in the bar's.
+    /// macOS: the mark in the state's colour, its shape kept.
     #[test]
     fn mac_states_are_coloured() {
-        let load = |png: &[u8]| image::load_from_memory(png).unwrap().to_rgba8();
-        let glyph = load(include_bytes!("../assets/tray-mac.png"));
-        let dot = load(include_bytes!("../assets/tray-mac-dot.png"));
-        assert_eq!(glyph.dimensions(), dot.dimensions());
+        let glyph = image::load_from_memory(include_bytes!("../assets/tray-mac.png")).unwrap().to_rgba8();
         for dark in [false, true] {
             let pal = if dark { &crate::theme::DARK } else { &crate::theme::LIGHT };
-            let fg = if dark { [255; 3] } else { [0; 3] };
             for (status, c) in [(Status::Clipping, pal.live), (Status::Recording, pal.rec), (Status::Streaming, pal.stream)] {
-                let img = mac_coloured(&glyph, &dot, status, dark);
-                let solid = |rgb: [u8; 3]| img.pixels().filter(|p| p[3] == 255 && p.0[..3] == rgb).count();
-                assert!(solid([c.r(), c.g(), c.b()]) > 100, "{status:?} dark {dark}: too little arc colour");
-                assert!(solid(fg) > 60, "{status:?} dark {dark}: too little dot");
+                let img = mac_coloured(&glyph, status, dark);
+                let solid = img.pixels().filter(|p| p[3] == 255 && p.0[..3] == [c.r(), c.g(), c.b()]).count();
+                assert!(solid > 200, "{status:?} dark {dark}: too little colour");
                 assert!(img.pixels().zip(glyph.pixels()).all(|(a, b)| a[3] == b[3]), "{status:?}: shape changed");
             }
         }

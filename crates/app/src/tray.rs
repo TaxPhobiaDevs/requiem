@@ -55,23 +55,27 @@ struct Inner {
     buffering: std::cell::Cell<Option<bool>>,
     /// What the icon shows now.
     status: std::cell::Cell<Status>,
+    /// Whether the taskbar is light, and when that was last read.
+    #[cfg(windows)]
+    light: std::cell::Cell<bool>,
+    #[cfg(windows)]
+    looked: std::cell::Cell<std::time::Instant>,
     /// macOS: opens the window when the app's opened again while it's
     /// running (see `mac::Reopen`); kept here, as macOS doesn't keep it.
     #[cfg(target_os = "macos")]
     _reopen: Option<objc2::rc::Retained<mac::Reopen>>,
 }
 
-/// The tray / menu bar icon for `status`: the logo's glyph alone, as the
-/// bar's other icons are (the app icon, with its dark plate, looked small and
-/// boxed in there); while capturing, its arc in the state's colour
+/// The tray / menu bar icon for `status`: the logo's glyph alone on nothing, as
+/// the bar's other icons are; while capturing, in the state's colour
 /// (`tray_badge`). Made from its SVG by `scripts/icons.sh`. macOS: idle only
 /// (shown as a template image); capturing, `mac_icon` draws it.
 #[cfg(any(windows, target_os = "macos"))]
-fn tray_image(status: Status) -> Option<tray_icon::Icon> {
+fn tray_image(status: Status, light_bar: bool) -> Option<tray_icon::Icon> {
     // macOS: 18 points high on a 2x display; macOS sizes it to the bar.
     #[cfg(target_os = "macos")]
     let img = {
-        let _ = status;
+        let _ = (status, light_bar);
         image::load_from_memory_with_format(include_bytes!("../assets/tray-mac.png"), image::ImageFormat::Png).ok()?.to_rgba8()
     };
     // Windows: drawn at exactly the size the tray shows it at, which depends
@@ -86,10 +90,39 @@ fn tray_image(status: Status) -> Option<tray_icon::Icon> {
         // The size asked for, else the next bigger one (scaled down a little,
         // which stays smooth), else the biggest.
         let at = SIZES.iter().position(|s| *s >= want).unwrap_or(SIZES.len() - 1);
-        image::load_from_memory_with_format(crate::tray_badge::glyph_pngs(status)[at], image::ImageFormat::Png).ok()?.to_rgba8()
+        image::load_from_memory_with_format(crate::tray_badge::glyph_pngs(status, light_bar)[at], image::ImageFormat::Png).ok()?.to_rgba8()
     };
     let (w, h) = img.dimensions();
     tray_icon::Icon::from_rgba(img.into_raw(), w, h).ok()
+}
+
+/// Whether Windows draws the taskbar, and so the tray, light.
+#[cfg(windows)]
+fn light_taskbar() -> bool {
+    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
+    use windows::core::w;
+    let (mut value, mut size) = (0u32, 4u32);
+    let key = w!(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+    // SAFETY: a DWORD's worth of room, as `size` says.
+    let read = unsafe { RegGetValueW(HKEY_CURRENT_USER, key, w!("SystemUsesLightTheme"), RRF_RT_REG_DWORD, None, Some((&mut value as *mut u32).cast()), Some(&mut size)) };
+    read.is_ok() && value == 1
+}
+
+#[cfg(windows)]
+impl Inner {
+    /// Read the taskbar's look again, at most every 2 s: whether it changed.
+    fn read_taskbar(&self) -> bool {
+        if self.looked.get().elapsed() < std::time::Duration::from_secs(2) {
+            return false;
+        }
+        self.looked.set(std::time::Instant::now());
+        let light = light_taskbar();
+        let changed = self.light.replace(light) != light;
+        if changed {
+            log::info!("tray: the taskbar is now {}", if light { "light" } else { "dark" });
+        }
+        changed
+    }
 }
 
 impl Tray {
@@ -111,7 +144,11 @@ impl Tray {
             let quit = MenuItem::new("Quit Requiem", true, None);
             let menu = Menu::new();
             menu.append_items(&[&open, &PredefinedMenuItem::separator(), &save, &buffer, &PredefinedMenuItem::separator(), &quit]).ok()?;
-            let image = tray_image(Status::Idle)?;
+            #[cfg(windows)]
+            let light = light_taskbar();
+            #[cfg(not(windows))]
+            let light = false;
+            let image = tray_image(Status::Idle, light)?;
             // macOS: a template image, tinted by macOS to suit the menu bar
             // (white on a dark one, black on a light one), as its own icons.
             let built = TrayIconBuilder::new()
@@ -151,6 +188,10 @@ impl Tray {
                     _icon: tray,
                     save,
                     buffer,
+                    #[cfg(windows)]
+                    light: std::cell::Cell::new(light),
+                    #[cfg(windows)]
+                    looked: std::cell::Cell::new(std::time::Instant::now()),
                     buffering: Default::default(),
                     status: std::cell::Cell::new(Status::Idle),
                     #[cfg(target_os = "macos")]
@@ -185,11 +226,15 @@ impl Tray {
                 i.save.set_enabled(buffering);
                 i.buffer.set_text(if buffering { "Stop clipping" } else { "Start clipping" });
             }
-            if i.status.replace(status) != status {
-                #[cfg(windows)]
-                if let Some(icon) = tray_image(status) {
-                    let _ = i._icon.set_icon(Some(icon));
-                }
+            let changed = i.status.replace(status) != status;
+            // Read first: it's due whether or not the status changed.
+            #[cfg(windows)]
+            if (i.read_taskbar() || changed)
+                && let Some(icon) = tray_image(status, i.light.get())
+            {
+                let _ = i._icon.set_icon(Some(icon));
+            }
+            if changed {
                 #[cfg(target_os = "macos")]
                 mac_icon::show(&i._icon, status);
                 let _ = i._icon.set_tooltip(Some(status.tooltip()));
@@ -211,7 +256,7 @@ impl Tray {
 /// macOS's menu bar icon. Idle, the glyph as a template image, which macOS
 /// tints to suit the bar (black on a light one, white on a dark one), as its
 /// own icons. Capturing, in colour as on Windows, which a template can't be:
-/// the arc in the state's colour, the dot in the bar's. The bar
+/// the mark in the state's colour. The bar
 /// can be light or dark whatever the system's look is (it follows the
 /// wallpaper), so the image is one macOS draws itself each time the bar's
 /// look changes (a drawing handler), picking the one for that look.
@@ -228,7 +273,8 @@ mod mac_icon {
     pub fn show(tray: &tray_icon::TrayIcon, status: Status) {
         if status == Status::Idle {
             // Its `set_icon` drops the template flag: this keeps it.
-            if let Some(icon) = super::tray_image(status) {
+            // A template image: the bar's look is macOS's to follow.
+            if let Some(icon) = super::tray_image(status, false) {
                 let _ = tray.set_icon_with_as_template(Some(icon), true);
             }
             return;
@@ -244,9 +290,8 @@ mod mac_icon {
     fn coloured(status: Status) -> Option<Retained<NSImage>> {
         let load = |png: &[u8]| image::load_from_memory_with_format(png, image::ImageFormat::Png).ok().map(|i| i.to_rgba8());
         let glyph = load(include_bytes!("../assets/tray-mac.png"))?;
-        let dot = load(include_bytes!("../assets/tray-mac-dot.png"))?;
         let ns_image = |dark: bool| {
-            let img = crate::tray_badge::mac_coloured(&glyph, &dot, status, dark);
+            let img = crate::tray_badge::mac_coloured(&glyph, status, dark);
             let mut png = Vec::new();
             img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).ok()?;
             NSImage::initWithData(NSImage::alloc(), &NSData::from_vec(png))
@@ -461,7 +506,7 @@ mod linux {
         // show (16-64 px), for the tray to pick from; ARGB32 in network byte
         // order as StatusNotifierItem wants it.
         let icons = [super::Status::Idle, super::Status::Clipping, super::Status::Recording, super::Status::Streaming].map(|status| {
-            crate::tray_badge::glyph_pngs(status)
+            crate::tray_badge::glyph_pngs(status, false)
                 .iter()
                 .filter_map(|png| image::load_from_memory_with_format(png, image::ImageFormat::Png).ok())
                 .map(|img| {

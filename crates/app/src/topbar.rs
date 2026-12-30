@@ -184,35 +184,29 @@ impl Zones {
 const MARK_24: &str = include_str!("../assets/glyph-24.svg");
 const MARK_ANY: &str = include_str!("../assets/glyph.svg");
 
-/// The mark at one size in pixels: the arc and the dot, white, to be tinted.
+/// The mark at one size in pixels, white, to be tinted.
 struct Mark {
     px: usize,
-    hold: egui::TextureHandle,
-    moment: egui::TextureHandle,
+    texture: egui::TextureHandle,
 }
 
 impl Mark {
     fn new(ctx: &egui::Context, px: usize) -> Self {
-        let (hold, moment) = mark_shapes(px);
-        let texture = |name: &str, shape: &[Pos2]| {
-            let pixels = coverage(shape, px).into_iter().map(Color32::from_white_alpha).collect();
-            ctx.load_texture(format!("mark-{name}-{px}"), egui::ColorImage::new([px, px], pixels), egui::TextureOptions::NEAREST)
-        };
-        Self { px, hold: texture("hold", &hold), moment: texture("moment", &moment) }
+        let pixels = coverage(&mark_shape(px), px).into_iter().map(Color32::from_white_alpha).collect();
+        let texture = ctx.load_texture(format!("mark-{px}"), egui::ColorImage::new([px, px], pixels), egui::TextureOptions::NEAREST);
+        Self { px, texture }
     }
 }
 
-/// The arc's and the dot's outlines, in pixels, for a mark `px` a side.
-fn mark_shapes(px: usize) -> (Vec<Pos2>, Vec<Pos2>) {
+/// The mark's outlines (the frame, and the spark cut out of it), in
+/// pixels, for a mark `px` a side.
+fn mark_shape(px: usize) -> Vec<Vec<Pos2>> {
     let size = px as f32;
     // The small drawing sits on its own pixels; the other fills all but a
     // pixel at each side (it has 4 of its 64 clear).
     let (svg, scale, from, to) = if px < 28 { (MARK_24, size / 24.0, 0.0, 0.0) } else { (MARK_ANY, (size - 2.0) / 56.0, 4.0, 1.0) };
     let place = |p: Pos2| pos2((p.x - from) * scale + to, (p.y - from) * scale + to);
-    let number = |name: &str| attr(svg, "moment", name).parse::<f32>().unwrap_or(0.0);
-    let (centre, r) = (pos2(number("cx"), number("cy")), number("r"));
-    let dot = (0..64).map(|i| place(centre + r * egui::Vec2::angled(std::f32::consts::TAU * i as f32 / 64.0))).collect();
-    (outline(attr(svg, "hold", "d")).into_iter().map(place).collect(), dot)
+    outline(attr(svg, "mark", "d")).into_iter().map(|shape| shape.into_iter().map(place).collect()).collect()
 }
 
 /// Attribute `name` of the element `id` in `svg`.
@@ -222,17 +216,22 @@ fn attr<'a>(svg: &'a str, id: &str, name: &str) -> &'a str {
     of.split_once(&format!(" {name}=\"")).and_then(|(_, rest)| rest.split_once('"')).map_or("", |(value, _)| value)
 }
 
-/// An SVG path's outline as straight lines. Only what the mark is drawn
-/// with: `M`, `V`, `H`, `C` and `Z`, all absolute.
-fn outline(d: &str) -> Vec<Pos2> {
-    let mut out: Vec<Pos2> = Vec::new();
+/// An SVG path's outlines as straight lines, one for each `M`. Only what the
+/// mark is drawn with: `M`, `L`, `V`, `H`, `C` and `Z`, all absolute.
+fn outline(d: &str) -> Vec<Vec<Pos2>> {
+    let mut shapes: Vec<Vec<Pos2>> = Vec::new();
     for part in d.split_inclusive(|c: char| c.is_ascii_alphabetic()).collect::<Vec<_>>().windows(2) {
         // Each piece ends with the next command's letter.
         let command = part[0].chars().last().unwrap_or('Z');
         let n: Vec<f32> = part[1].trim_end_matches(|c: char| c.is_ascii_alphabetic()).split([' ', ',']).filter_map(|n| n.parse().ok()).collect();
+        if let ('M', &[x, y]) = (command, n.as_slice()) {
+            shapes.push(vec![pos2(x, y)]);
+            continue;
+        }
+        let Some(out) = shapes.last_mut() else { continue };
         let at = out.last().copied().unwrap_or(Pos2::ZERO);
         match (command, n.as_slice()) {
-            ('M', &[x, y]) => out.push(pos2(x, y)),
+            ('L', &[x, y]) => out.push(pos2(x, y)),
             ('V', &[y]) => out.push(pos2(at.x, y)),
             ('H', &[x]) => out.push(pos2(x, at.y)),
             ('C', n) => {
@@ -245,18 +244,20 @@ fn outline(d: &str) -> Vec<Pos2> {
             _ => {}
         }
     }
-    out
+    shapes
 }
 
-/// How much of each pixel of a square `px` a side `shape` covers.
-fn coverage(shape: &[Pos2], px: usize) -> Vec<u8> {
+/// How much of each pixel of a square `px` a side `shapes` cover: one inside
+/// another is a hole in it (even-odd).
+fn coverage(shapes: &[Vec<Pos2>], px: usize) -> Vec<u8> {
     const ROWS: usize = 8;
     let mut sums = vec![0.0f32; px * px];
     for row in 0..px * ROWS {
         let y = (row as f32 + 0.5) / ROWS as f32;
-        let mut cuts: Vec<f32> = (0..shape.len())
-            .filter_map(|i| {
-                let (a, b) = (shape[i], shape[(i + 1) % shape.len()]);
+        let mut cuts: Vec<f32> = shapes
+            .iter()
+            .flat_map(|shape| (0..shape.len()).map(move |i| (shape[i], shape[(i + 1) % shape.len()])))
+            .filter_map(|(a, b)| {
                 ((a.y <= y) != (b.y <= y)).then(|| a.x + (b.x - a.x) * (y - a.y) / (b.y - a.y))
             })
             .collect();
@@ -511,8 +512,8 @@ impl App {
         ui.painter_at(bar).add(mesh);
     }
 
-    /// The mark, on whole pixels: the arc in the colour of what runs, the
-    /// dot in the text's.
+    /// The mark, on whole pixels, in the colour of what runs, else the
+    /// text's.
     fn paint_mark(&mut self, ui: &egui::Ui, bar: Rect) {
         let p = theme::pal(ui);
         let ppp = ui.ctx().pixels_per_point();
@@ -523,16 +524,15 @@ impl App {
         let Some(mark) = &self.topbar.mark else { return };
         let state = self.rec_state;
         let on = |name: &str, on: bool| theme::toggle(ui.ctx(), Id::new(("topbar_mark", name)), on, theme::SLOW);
-        let mut arc = theme::mix(p.text, p.live, on("live", state.clipping));
-        arc = theme::mix(arc, p.rec, on("rec", state.recording));
-        arc = theme::mix(arc, p.stream, on("stream", state.streaming));
+        let mut ink = theme::mix(p.text, p.live, on("live", state.clipping));
+        ink = theme::mix(ink, p.rec, on("rec", state.recording));
+        ink = theme::mix(ink, p.stream, on("stream", state.streaming));
         let side = px as f32 / ppp;
         let at = pos2(bar.left() + MARK_X, bar.center().y) - vec2(side, side) / 2.0;
         let at = pos2((at.x * ppp).round() / ppp, (at.y * ppp).round() / ppp);
         let rect = Rect::from_min_size(at, vec2(side, side));
         let whole = Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0));
-        ui.painter().image(mark.hold.id(), rect, whole, arc);
-        ui.painter().image(mark.moment.id(), rect, whole, p.text);
+        ui.painter().image(mark.texture.id(), rect, whole, ink);
     }
 
     /// The game now, and its menu. `words`: the room for its words.
@@ -1370,16 +1370,14 @@ mod tests {
         assert!(!fit(414.0, Needs { notes: 100.0, ..n }).notes);
     }
 
-    /// Both drawings of the mark are read whole: the arc stands on its left
-    /// and is open on the right, the dot fills under it.
+    /// The mark is read whole: two corners cut, two rounded, the spark a hole.
     #[test]
     fn mark_drawn() {
         for px in [24, 30, 36, 48] {
-            let (hold, moment) = mark_shapes(px);
-            let (arc, dot) = (coverage(&hold, px), coverage(&moment, px));
-            let at = |of: &[u8], x: f32, y: f32| of[(y * px as f32) as usize * px + (x * px as f32) as usize];
-            assert_eq!((at(&arc, 0.15, 0.8), at(&arc, 0.8, 0.8), at(&arc, 0.5, 0.12)), (255, 0, 255), "{px}");
-            assert_eq!((at(&dot, 0.6, 0.77), at(&dot, 0.15, 0.8)), (255, 0), "{px}");
+            let drawn = coverage(&mark_shape(px), px);
+            let at = |x: f32, y: f32| drawn[(y * px as f32) as usize * px + (x * px as f32) as usize];
+            assert_eq!((at(0.25, 0.75), at(0.75, 0.25), at(0.1, 0.1)), (255, 255, 0), "{px}");
+            assert_eq!(at(0.5, 0.5), 0, "{px}: the spark is filled");
         }
     }
 

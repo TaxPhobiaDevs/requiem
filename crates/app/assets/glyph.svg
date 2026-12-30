@@ -1,17 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 64 64" fill="#fff">
-  <!-- Requiem's mark: a fermata, the sign that holds a note past its end,
-       whose arc comes down on the left to stand as an r. The arc is the app
-       holding on (it takes the state's colour in the tray), the dot is the
-       moment it holds.
-       Drawn on a 64 grid, 4 clear all round. The stem is 14 wide and the
-       crown 12.5, as level strokes look heavier than upright ones; the arc
-       thins to 4.75 at its open end, as an engraved fermata does; the dot
-       goes 0.25 below the line the stem stands on, to look level with it.
-       `ground`, the arch the mark fills, is only drawn where the bar behind
-       can be of any colour: dark, under the mark.
-       From 28 px up. Smaller, glyph-16, glyph-20 and glyph-24 are drawn on
-       the pixels. All the icons are made by scripts/icons.sh. -->
-  <path id="ground" fill="none" d="M4 60V32C4 14 15.5 4 32.5 4C49.5 4 60 15.5 60 36V60Z"/>
-  <path id="hold" d="M4 60V32C4 14 15.5 4 32.5 4C49.5 4 60 15.5 60 36H55.25C51.5 22.5 44.5 16.5 34.5 16.5C24 16.5 18 23 18 35V60Z"/>
-  <circle id="moment" cx="38" cy="49.5" r="10.75"/>
+  <!-- Requiem's mark: a spark cut out of a frame with two corners cut and two
+       rounded, the moment worth keeping. One path, only M L H V C Z (topbar.rs
+       reads it). All the icons are made from it by scripts/icons.sh. -->
+  <path id="mark" fill-rule="evenodd" d="M24 4H46C54 4 60 10 60 18V40L40 60H18C10 60 4 54 4 46V24Z M39 14L26 27L14 30L26 36L25 50L38 37L50 34L38 28Z"/>
 </svg>

@@ -4,27 +4,29 @@
 # ///
 """Make Requiem's icons from the mark's SVGs. Run it with scripts/icons.sh.
 
-The mark has two parts, by id: `hold`, the arc and its stem, and `moment`, the
-dot; `ground` is the arch they fill. glyph.svg is the mark; glyph-16, glyph-20 and glyph-24 are the same drawn
-on the pixels of those sizes.
+The mark is one path, `mark`: a spark cut out of a cut-cornered frame.
+glyph.svg is the mark; glyph-16, glyph-20 and glyph-24 are the same drawn on the
+pixels of those sizes.
 
 What's made from them, each at the pixel size it's shown at, so the system
 never scales one (that made them blurred):
-- The tray on Windows and Linux (tray/STATE-N.png): white on a dark ground, its
-  own arch and a pixel more, so it reads on a light bar as well as a dark one. While capturing, `hold` is
-  in the state's colour (theme.rs: live, rec, stream) and the dot stays white.
+- The tray on Windows and Linux (tray/STATE-N.png): the mark alone, everything
+  round it and its spark transparent. Idle, white for a dark taskbar (glyph),
+  near black for a light one (glyph-light), and a warm grey where the bar's
+  colour can't be known, Linux's (glyph-any); while capturing, in the state's
+  colour: between theme.rs's dark and light ones, so it reads on both bars.
 - The app icon (glyph-icon/N.png): the window's, and those of Linux's icon
-  theme. The same up to 32 px, where the mark needs all the room; bigger, on
-  a plate. PNG, not SVG: the small sizes have drawings of their own.
-- icon.ico, for Windows: the same, but on its own ground up to 64 px, as the
-  taskbar shows it at 24 to 48 and the window's icon there is tray/glyph-64.png.
-- macOS's menu bar (tray-mac.png): the mark alone, 32 px with 2 px clear.
-  Shown as a template image, which macOS tints. While capturing the app colours
-  it (tray_badge.rs) and needs to know which part is the dot: tray-mac-dot.png.
+  theme. The mark in peach on a plum plate. PNG, not SVG: the small sizes have
+  drawings of their own.
+- icon.ico, for Windows: the same.
+- macOS's menu bar (tray-mac.png): the mark alone, 36 px with 2 px clear.
+  Shown as a template image, which macOS tints; while capturing the app colours
+  it (tray_badge.rs).
 - macOS's app icon: icon-mac.svg, the mark on Apple's plate, icon-1024.png and
   requiem.icns from it.
 - The empty library page (glyph.png): 512 px in the middle of a 768 canvas,
   tinted by the theme.
+- Discord's art asset (discord-logo.png): the plate, edge to edge.
 """
 
 import io
@@ -36,30 +38,32 @@ import resvg_py
 from PIL import Image
 
 ASSETS = Path(__file__).resolve().parent.parent / "crates/app/assets"
-SVG = "{http://www.w3.org/2000/svg}"
 WHITE = "#ffffff"
-BLACK = "#000000"
-STATES = {"glyph": WHITE, "clipping": "#3DD68C", "recording": "#FF5050", "streaming": "#A970FF"}
+PEACH = "#ffc6aa"
+# The plate's plum, lighter at the top.
+PLATE = ("#3e2832", "#241920")
+STATES = {
+    "glyph": WHITE,
+    "glyph-light": "#1f1f1f",
+    "glyph-any": "#9a8580",
+    "clipping": "#1DB874",
+    "recording": "#F0443F",
+    "streaming": "#9B5CF6",
+}
 TRAY_SIZES = (16, 20, 24, 28, 32, 40, 48, 64)
 APP_SIZES = (16, 22, 24, 32, 48, 64, 96, 128, 192, 256)
 ICO_SIZES = (16, 20, 24, 32, 40, 48, 64, 128, 256)
-# Where the mark is in glyph.svg: (4, 4) to (60, 60).
+# Where the mark is in glyph.svg: a 56 square at (4, 4).
 START, SPAN = 4, 56
 
 
-def parts(name: str) -> dict[str, tuple[str, str]]:
-    """Each part of a mark's SVG, by id: its element's name and attributes."""
-    out = {}
-    for el in ET.parse(ASSETS / name).getroot():
-        if "id" in el.attrib:
-            attrs = " ".join(f'{k}="{v}"' for k, v in el.attrib.items() if k != "id")
-            out[el.attrib["id"]] = (el.tag.removeprefix(SVG), attrs)
-    assert set(out) == {"ground", "hold", "moment"}, name
-    return out
+def path(name: str) -> str:
+    """The `d` of a mark's SVG."""
+    return next(el.attrib["d"] for el in ET.parse(ASSETS / name).getroot() if el.attrib.get("id") == "mark")
 
 
-BIG = parts("glyph.svg")
-SMALL = {n: parts(f"glyph-{n}.svg") for n in (16, 20, 24)}
+BIG = path("glyph.svg")
+SMALL = {n: path(f"glyph-{n}.svg") for n in (16, 20, 24)}
 
 
 def png(svg: str, size: int) -> bytes:
@@ -70,63 +74,69 @@ def canvas(size: float, body: str) -> str:
     return f'<svg xmlns="http://www.w3.org/2000/svg" width="{size}" height="{size}" viewBox="0 0 {size} {size}">{body}</svg>'
 
 
-def draw(mark: dict, at: float, scale: float, hold: str | None = WHITE, moment: str | None = WHITE, ground: float = 0) -> str:
-    """The mark moved by `at` and scaled. A part whose colour is None is left
-    out; `ground`: how far the dark ground reaches past the mark, if any."""
-    body = ""
-    if ground:
-        d = mark["ground"][1]
-        body += f'<g stroke="{BLACK}" stroke-width="{2 * ground / scale}" stroke-linejoin="round"><path {d} style="fill:{BLACK}"/></g>'
-    for name, colour in (("hold", hold), ("moment", moment)):
-        if colour:
-            tag, attrs = mark[name]
-            body += f'<{tag} {attrs} fill="{colour}"/>'
-    return f'<g transform="translate({at} {at}) scale({scale})">{body}</g>'
+def draw(d: str, at: float, scale: float, colour: str) -> str:
+    """The mark moved by `at` and scaled."""
+    return f'<g transform="translate({at} {at}) scale({scale})"><path fill-rule="evenodd" fill="{colour}" d="{d}"/></g>'
 
 
-def fitted(size: float, margin: float, **look) -> str:
+def fitted(size: float, margin: float, colour: str = WHITE) -> str:
     """glyph.svg filling `size` but for `margin` all round."""
     scale = (size - 2 * margin) / SPAN
-    return draw(BIG, margin - START * scale, scale, **look)
+    return draw(BIG, margin - START * scale, scale, colour)
 
 
-def grounded(size: int, hold: str = WHITE) -> bytes:
-    """The mark on its own ground, for a bar of any colour."""
+def alone(size: int, colour: str) -> bytes:
+    """The mark on nothing, for a bar."""
     drawn = max((n for n in SMALL if n <= size), default=16)
     if size - drawn <= 2:
-        body = draw(SMALL[drawn], (size - drawn) / 2, 1, hold=hold, ground=1)
+        body = draw(SMALL[drawn], (size - drawn) // 2, 1, colour)
     else:
-        # 2 px clear puts the stem, a quarter of the mark, on whole pixels.
-        body = fitted(size, 2, hold=hold, ground=min(2, size / 28))
+        body = fitted(size, round(size / 16), colour)
     return png(canvas(size, body), size)
 
 
-def plated(size: int) -> bytes:
+def gradient() -> str:
+    top, bottom = PLATE
+    return f'<defs><linearGradient id="plate" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="{top}"/><stop offset="1" stop-color="{bottom}"/></linearGradient></defs>'
+
+
+def plated(size: int, edge: int | None = None, rounded: float = 0.225) -> bytes:
     """The mark on a plate that nearly fills the icon."""
-    edge = round(size / 32)
+    edge = round(size / 32) if edge is None else edge
     side = size - 2 * edge
-    plate = f'<rect x="{edge}" y="{edge}" width="{side}" height="{side}" rx="{side * 0.225}"/>'
-    margin = round(size * 0.215)
-    return png(canvas(size, plate + fitted(size, margin)), size)
+    plate = f'<rect x="{edge}" y="{edge}" width="{side}" height="{side}" rx="{side * rounded}" fill="url(#plate)"/>'
+    # A faint rim, to hold the plate off a dark background. Not on small ones,
+    # nor edge to edge.
+    if size >= 48 and rounded:
+        line = size / 64
+        inner = side - line
+        plate += f'<rect x="{edge + line / 2}" y="{edge + line / 2}" width="{inner}" height="{inner}" rx="{side * rounded - line / 2}" fill="none" stroke="{PEACH}" stroke-opacity="0.23" stroke-width="{line}"/>'
+    # Small, the mark needs all the room there is.
+    margin = size * (0.12 if size <= 32 else 0.2)
+    return png(canvas(size, gradient() + plate + fitted(size, margin, PEACH)), size)
 
 
 def mac_svg() -> str:
-    mark = "\n  ".join(f'<{tag} id="{name}" {attrs}/>' for name, (tag, attrs) in BIG.items() if name != "ground")
-    # 480 of the plate's 824, and 6 up: the open right side leaves the mark's
-    # weight low.
-    scale = 480 / SPAN
+    # 500 of the plate's 824.
+    scale = 500 / SPAN
     x = 512 - 32 * scale
+    top, bottom = PLATE
     return f"""<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
   <!-- Made by scripts/icons.sh from glyph.svg: change that one.
        Apple's icon grid: an 824 plate, 100 in, corners of 185.4, a soft shadow. -->
   <defs>
+    <linearGradient id="plate" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="{top}"/>
+      <stop offset="1" stop-color="{bottom}"/>
+    </linearGradient>
     <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%">
       <feDropShadow dx="0" dy="10" stdDeviation="10" flood-color="#000" flood-opacity="0.3"/>
     </filter>
   </defs>
-  <rect x="100" y="100" width="824" height="824" rx="185.4" fill="#000" filter="url(#shadow)"/>
-  <g transform="translate({x:.3f} {x - 6:.3f}) scale({scale:.5f})" fill="#fff">
-  {mark}
+  <rect x="100" y="100" width="824" height="824" rx="185.4" fill="url(#plate)" filter="url(#shadow)"/>
+  <rect x="106" y="106" width="812" height="812" rx="179.4" fill="none" stroke="{PEACH}" stroke-opacity="0.23" stroke-width="12"/>
+  <g transform="translate({x:.3f} {x:.3f}) scale({scale:.5f})">
+    <path id="mark" fill="{PEACH}" fill-rule="evenodd" d="{BIG}"/>
   </g>
 </svg>
 """
@@ -181,17 +191,17 @@ def main() -> None:
 
     for state, colour in STATES.items():
         for size in TRAY_SIZES:
-            write(f"tray/{state}-{size}.png", grounded(size, colour))
+            write(f"tray/{state}-{size}.png", alone(size, colour))
     for size in APP_SIZES:
-        write(f"glyph-icon/{size}.png", grounded(size) if size <= 32 else plated(size))
-    write("icon.ico", ico([(size, grounded(size) if size <= 64 else plated(size)) for size in ICO_SIZES]))
+        write(f"glyph-icon/{size}.png", plated(size))
+    write("icon.ico", ico([(size, plated(size)) for size in ICO_SIZES]))
     write("tray-mac.png", png(canvas(36, fitted(36, 2)), 36))
-    write("tray-mac-dot.png", png(canvas(36, fitted(36, 2, hold=None)), 36))
-    write("glyph.png", png(canvas(768, draw(BIG, 128, 8)), 768))
+    write("glyph.png", png(canvas(768, draw(BIG, 128, 8, WHITE)), 768))
     mac = mac_svg()
     write("icon-mac.svg", mac.encode())
     write("icon-1024.png", png(mac, 1024))
     write("requiem.icns", icns(mac))
+    write("discord-logo.png", plated(1024, edge=0, rounded=0))
     print("icons made")
 
 

@@ -78,10 +78,14 @@ pub struct Details {
     pub marks: Vec<Duration>,
 }
 
+/// Told the active game's id when it changes, on the games thread.
+type OnChange = Box<dyn Fn(Option<&str>) + Send>;
+
 /// The games thread's latest snapshot and capture history.
 #[derive(Clone)]
 pub struct Tracker {
     state: Arc<Mutex<State>>,
+    on_change: Arc<Mutex<Option<OnChange>>>,
     /// What happens in the games that report it, for clip names.
     pub events: crate::game_events::Events,
 }
@@ -89,17 +93,26 @@ pub struct Tracker {
 impl Tracker {
     pub fn new(ctx: egui::Context) -> Self {
         let state: Arc<Mutex<State>> = Default::default();
-        let tracker = Self { state, events: crate::game_events::Events::new() };
+        let tracker = Self { state, on_change: Default::default(), events: crate::game_events::Events::new() };
         let t = tracker.clone();
         std::thread::Builder::new()
             .name("games".into())
             .spawn(move || {
                 let mut detector = detection::Detector::default();
+                let mut was = None;
                 loop {
                     let start = std::time::Instant::now();
                     let apps = t.state.lock().unwrap().apps.clone();
                     let poll = detector.poll(&apps);
                     if sample(&t, poll) {
+                        ctx.request_repaint();
+                    }
+                    let active = t.active().map(|g| g.id);
+                    if active != was {
+                        if let Some(on_change) = t.on_change.lock().unwrap().as_ref() {
+                            on_change(active.as_deref());
+                        }
+                        was = active;
                         ctx.request_repaint();
                     }
                     std::thread::sleep(Duration::from_secs(1).saturating_sub(start.elapsed()));
@@ -128,6 +141,12 @@ impl Tracker {
         if s.apps != apps {
             s.apps = apps.to_vec();
         }
+    }
+
+    /// Call `f` with the active game's id each time it changes, on the games
+    /// thread.
+    pub fn on_change(&self, f: impl Fn(Option<&str>) + Send + 'static) {
+        *self.on_change.lock().unwrap() = Some(Box::new(f));
     }
 
     pub fn active(&self) -> Option<OpenGame> {

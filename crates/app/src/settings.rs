@@ -1194,9 +1194,113 @@ pub enum SourceKind {
     /// One application, by bundle id (macOS) / executable (Windows). `app_name`
     /// is what to call it while it isn't running.
     App { bundle_id: String, app_name: String },
+    /// The game being played (the top bar's), and only its sound: it follows
+    /// the game, and is silent while there's none.
+    Game,
     /// A video source's sound (the source `key`): there while the video is,
     /// and its sound's on (see `App::sync_video_sounds`).
     Video { key: u64 },
+}
+
+/// What of the computer's sound goes into clips, as the sound's menu says
+/// it. Not kept: read off the sources that are on ([`computer_sound`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ComputerSound {
+    Everything,
+    GameAndDiscord,
+    Game,
+}
+
+impl ComputerSound {
+    pub const ALL: [ComputerSound; 3] = [ComputerSound::Everything, ComputerSound::GameAndDiscord, ComputerSound::Game];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ComputerSound::Everything => "Everything",
+            ComputerSound::GameAndDiscord => "Game and Discord",
+            ComputerSound::Game => "Game only",
+        }
+    }
+
+    pub fn tip(self) -> &'static str {
+        match self {
+            ComputerSound::Everything => "Every sound your computer plays",
+            ComputerSound::GameAndDiscord => "The game you're playing and Discord, and any app you add. Nothing else",
+            ComputerSound::Game => "The game you're playing, and any app you add. Nothing else",
+        }
+    }
+}
+
+/// Whether an app source's id is Discord's (or Vesktop, a Discord client).
+pub fn is_discord(app: &str) -> bool {
+    let app = app.to_ascii_lowercase();
+    let app = app.strip_suffix(".exe").unwrap_or(&app);
+    ["discord", "discordptb", "discordcanary", "vesktop", "com.hnc.discord", "com.hnc.discordptb", "com.hnc.discordcanary", "dev.vencord.vesktop"].contains(&app)
+}
+
+/// Captured at all: on, and going somewhere.
+fn heard(s: &AudioSourceCfg) -> bool {
+    s.enabled && (s.in_mix || s.own_track)
+}
+
+fn discord_source(s: &AudioSourceCfg) -> bool {
+    matches!(&s.kind, SourceKind::App { bundle_id, .. } if is_discord(bundle_id))
+}
+
+/// What of the computer's sound `sources` record; `None` for a mix of the
+/// person's own that isn't one of the three.
+pub fn computer_sound(sources: &[AudioSourceCfg]) -> Option<ComputerSound> {
+    let any = |of: fn(&AudioSourceCfg) -> bool| sources.iter().any(|s| heard(s) && of(s));
+    let all = any(|s| matches!(s.kind, SourceKind::Desktop { .. } | SourceKind::Output { .. }));
+    match (all, any(|s| s.kind == SourceKind::Game)) {
+        (true, false) => Some(ComputerSound::Everything),
+        (false, true) if any(discord_source) => Some(ComputerSound::GameAndDiscord),
+        (false, true) => Some(ComputerSound::Game),
+        _ => None,
+    }
+}
+
+/// Turn the desktop's, the game's and Discord's sources on or off for `mode`,
+/// adding one that's missing (`discord`: its id and name, for a new one).
+/// Every other source stays as it is; one turned off keeps its settings.
+pub fn set_computer_sound(sources: &mut Vec<AudioSourceCfg>, mode: ComputerSound, discord: (&str, &str)) {
+    fn turn_on(s: &mut AudioSourceCfg) {
+        s.enabled = true;
+        if !s.in_mix && !s.own_track {
+            (s.in_mix, s.own_track) = (true, true);
+        }
+    }
+    let everything = mode == ComputerSound::Everything;
+    let with_discord = mode == ComputerSound::GameAndDiscord;
+    let has_output = sources.iter().any(|s| heard(s) && matches!(s.kind, SourceKind::Output { .. }));
+    for s in sources.iter_mut() {
+        let on = match s.kind {
+            // An output device's records everything already.
+            SourceKind::Desktop { .. } => everything && !has_output,
+            SourceKind::Output { .. } => everything && heard(s),
+            SourceKind::Game => !everything,
+            _ if discord_source(s) => with_discord,
+            _ => continue,
+        };
+        if on {
+            turn_on(s);
+        } else {
+            s.enabled = false;
+        }
+    }
+    if everything {
+        if !has_output && !sources.iter().any(|s| matches!(s.kind, SourceKind::Desktop { .. })) {
+            sources.push(AudioSourceCfg::new("Desktop", SourceKind::Desktop { exclude_apps: true, leave_out: Vec::new() }));
+        }
+        return;
+    }
+    if !sources.iter().any(|s| s.kind == SourceKind::Game) {
+        sources.push(AudioSourceCfg::new("Game", SourceKind::Game));
+    }
+    if with_discord && !sources.iter().any(discord_source) {
+        let (id, name) = discord;
+        sources.push(AudioSourceCfg::new(name, SourceKind::App { bundle_id: id.to_owned(), app_name: name.to_owned() }));
+    }
 }
 
 /// A program a desktop source leaves out.
@@ -5060,6 +5164,30 @@ mod scene_tests {
     /// A desktop saved before programs could be left out reads as leaving
     /// none out, and saves the same; one leaving some out, and an output
     /// device's source, come back as they were.
+    #[test]
+    fn computer_sound_modes() {
+        use ComputerSound::*;
+        let mut sources = default_sources();
+        sources.push(AudioSourceCfg::new("Spotify", SourceKind::App { bundle_id: "Spotify.exe".into(), app_name: "Spotify".into() }));
+        assert_eq!(computer_sound(&sources), Some(Everything));
+        let on = |sources: &[AudioSourceCfg]| sources.iter().filter(|s| heard(s)).map(|s| s.name.clone()).collect::<Vec<_>>();
+        for (mode, names) in [
+            (GameAndDiscord, vec!["Microphone", "Spotify", "Game", "Discord"]),
+            (Game, vec!["Microphone", "Spotify", "Game"]),
+            (Everything, vec!["Microphone", "Desktop", "Spotify"]),
+            (GameAndDiscord, vec!["Microphone", "Spotify", "Game", "Discord"]),
+        ] {
+            set_computer_sound(&mut sources, mode, ("Discord.exe", "Discord"));
+            assert_eq!(computer_sound(&sources), Some(mode), "{mode:?}");
+            assert_eq!(on(&sources), names, "{mode:?}");
+        }
+        // Each added once, and kept while off.
+        assert_eq!(sources.len(), 5);
+        let desktop = sources.iter_mut().find(|s| matches!(s.kind, SourceKind::Desktop { .. })).unwrap();
+        desktop.enabled = true;
+        assert_eq!(computer_sound(&sources), None, "a mix of one's own");
+    }
+
     #[test]
     fn programs_left_out_and_output_sources_are_kept() {
         let old: SourceKind = serde_json::from_str(r#"{"type":"desktop","exclude_apps":true}"#).unwrap();

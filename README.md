@@ -52,6 +52,7 @@ On macOS, the first launch asks for **Screen & System Audio Recording** and **In
 - **Go live** on Twitch, YouTube, Kick or a server of your own, several at once, beside clipping and recording.
 - **Hardware encoding** of H.264, or AV1 where the machine can.
 - **Sound as sources.** Microphone, desktop sound or single apps, each in the clip's sound, on its own track, or both.
+- **Only the sound you want.** Record everything the computer plays, or only the game you're playing, with Discord if you like, plus any app you add.
 - **Webcams**, images, text, videos and web pages on top of the picture.
 - **Screenshots.**
 
