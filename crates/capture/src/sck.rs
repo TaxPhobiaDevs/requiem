@@ -908,7 +908,13 @@ fn sync_taps(taps: &mut [Tap]) {
         };
         let apps: Vec<Retained<SCRunningApplication>> = running
             .iter()
-            .filter(|(bundle, _)| wanted.iter().any(|w| belongs_to(bundle, w)))
+            .filter(|(bundle, app)| {
+                wanted.iter().any(|w| {
+                    let (pid, id) = crate::running::split(w);
+                    // Empty (no game open) isn't an app without a bundle id.
+                    !id.is_empty() && pid.is_none_or(|p| p == unsafe { app.processID() } as u32) && belongs_to(bundle, id)
+                })
+            })
             .map(|(_, app)| app.clone())
             .collect();
         let mut pids: Vec<i32> = apps.iter().map(|a| unsafe { a.processID() }).collect();

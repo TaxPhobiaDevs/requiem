@@ -71,6 +71,7 @@ struct App {
     /// program, whatever name its sound goes by (`wine64-preloader`, or the
     /// game's product name).
     program: Option<String>,
+    pid: Option<u32>,
 }
 
 impl App {
@@ -84,11 +85,12 @@ impl App {
         let id = if hosted { name.or(binary)? } else { binary? };
         let pid = props.get(*pw::keys::APP_PROCESS_ID).and_then(|p| p.parse().ok());
         let program = pid.and_then(super::focus::program_of).and_then(|p| Some(p.file_name()?.to_string_lossy().into_owned()));
-        Some(Self { id: id.to_owned(), name: name.unwrap_or(id).to_owned(), program })
+        Some(Self { id: id.to_owned(), name: name.unwrap_or(id).to_owned(), program, pid })
     }
 
     fn is(&self, id: &str) -> bool {
-        self.id.eq_ignore_ascii_case(id) || self.name.eq_ignore_ascii_case(id) || self.program.as_deref().is_some_and(|p| p.eq_ignore_ascii_case(id))
+        let (pid, id) = crate::running::split(id);
+        pid.is_none_or(|p| self.pid == Some(p)) && (self.id.eq_ignore_ascii_case(id) || self.name.eq_ignore_ascii_case(id) || self.program.as_deref().is_some_and(|p| p.eq_ignore_ascii_case(id)))
     }
 }
 
@@ -880,7 +882,7 @@ mod tests {
     }
 
     fn app(id: &str, name: &str) -> App {
-        App { id: id.into(), name: name.into(), program: None }
+        App { id: id.into(), name: name.into(), program: None, pid: None }
     }
 
     /// A desktop leaves out the programs it's told to, by file or own name

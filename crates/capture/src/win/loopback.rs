@@ -522,6 +522,10 @@ fn sync_taps(taps: &mut [Tap], start: fn(Target, Arc<SourceFeed>) -> Result<Stre
                     }
                     tap.failed.clear();
                     tap.channel.set_status(SourceStatus::WaitingForApp);
+                    if bundle_id.is_empty() {
+                        log_change(tap, "waiting: no game open".to_owned());
+                        continue;
+                    }
                     // Names like it, in case it runs under another one.
                     let stem = bundle_id.trim_end_matches(".exe").to_lowercase();
                     let mut alike: Vec<&str> = tree.iter().map(|p| p.exe.as_str()).filter(|e| !stem.is_empty() && e.to_lowercase().contains(&stem)).collect();
@@ -703,7 +707,7 @@ fn desktop_plan(tree: &ProcessTree, sessions: &[u32], own: u32, out: &[String]) 
     // Requiem's whole tree, as an exclude stream leaves out: a web page
     // shown in the video plays from a child of ours.
     let ours = |pid: u32| pid == own || tree.ancestors(pid).any(|a| a.pid == own);
-    let any_running = tree.iter().any(|p| out.iter().any(|exe| p.exe.eq_ignore_ascii_case(exe)));
+    let any_running = tree.iter().any(|p| out.iter().any(|exe| crate::running::matches(exe, p.pid, &p.exe)));
     if !any_running {
         let recorded = sessions.iter().copied().filter(|&pid| !ours(pid)).collect();
         return DesktopPlan { targets: vec![Target::Exclude(own)], recorded };

@@ -440,6 +440,11 @@ pub(crate) struct Process {
     pub exe: String,
 }
 
+/// Whether `p` is `app`: a program's name, or `pid:N:name` for one instance.
+fn runs(p: &Process, app: &str) -> bool {
+    crate::running::matches(app, p.pid, &p.exe)
+}
+
 /// Every running process.
 pub(crate) fn processes() -> Vec<Process> {
     let mut out = Vec::new();
@@ -496,7 +501,8 @@ impl ProcessTree {
     /// Whether `pid` is `exe` or was started (directly or not) by it — what a
     /// process-tree capture of that app would include.
     pub(crate) fn belongs_to(&self, pid: u32, exe: &str) -> bool {
-        self.get(pid).is_some_and(|p| p.exe.eq_ignore_ascii_case(exe)) || self.ancestors(pid).any(|p| p.exe.eq_ignore_ascii_case(exe))
+        let is = |p: &_| runs(p, exe);
+        self.get(pid).is_some_and(is) || self.ancestors(pid).any(is)
     }
 
     /// The top processes of an app: those running `exe` whose parent isn't
@@ -504,8 +510,8 @@ impl ProcessTree {
     pub(crate) fn roots_of(&self, exe: &str) -> Vec<u32> {
         let mut roots: Vec<u32> = self
             .iter()
-            .filter(|p| p.exe.eq_ignore_ascii_case(exe))
-            .filter(|p| !self.ancestors(p.pid).any(|a| a.exe.eq_ignore_ascii_case(exe)))
+            .filter(|p| runs(p, exe))
+            .filter(|p| !self.ancestors(p.pid).any(|a| runs(a, exe)))
             .map(|p| p.pid)
             .collect();
         roots.sort_unstable();

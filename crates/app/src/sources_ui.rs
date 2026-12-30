@@ -20,7 +20,7 @@ use egui::{Color32, Sense};
 use crate::App;
 use crate::canvas_ui::Selected;
 use crate::meter::{self, MeterState};
-use crate::settings::{AudioSourceCfg, CaptureApp, CaptureTarget, LeftOut, SourceKind};
+use crate::settings::{AudioSourceCfg, CaptureApp, CaptureTarget, ComputerSound, LeftOut, SourceKind};
 
 /// Fader range in dB.
 pub(crate) const FADER_MIN_DB: f32 = -60.0;
@@ -342,6 +342,7 @@ fn sound_icon(s: &AudioSourceCfg) -> &'static str {
         SourceKind::Output { .. } => icon::SPEAKER_SIMPLE_HIGH,
         SourceKind::App { app_name, .. } if app_name.to_lowercase().contains("discord") => icon::DISCORD_LOGO,
         SourceKind::App { .. } => icon::APP_WINDOW,
+        SourceKind::Game => icon::GAME_CONTROLLER,
         SourceKind::Video { .. } => icon::FILM_STRIP,
     }
 }
@@ -568,7 +569,7 @@ impl App {
     /// How tall the sound is with all of it showing: its head, then the
     /// clip mix's row and each source's (or the line saying there's none).
     fn sound_height(&self) -> f32 {
-        let head = PAD_TOP + SECTION_HEAD + HEAD_GAP;
+        let head = PAD_TOP + SECTION_HEAD + HEAD_GAP + SOUND_MODE_H + HEAD_GAP;
         if self.settings.sound_layout == crate::settings::SoundLayout::Strips {
             return head + STRIP_H + STRIP_BAR + 4.0;
         }
@@ -1104,6 +1105,78 @@ impl App {
             });
         });
         ui.add_space(HEAD_GAP);
+        self.computer_sound_row(ui);
+    }
+
+    /// Under the heading: what of the computer's sound goes into clips, one
+    /// of [`ComputerSound`]'s or a mix of the person's own, and an app to
+    /// record besides.
+    fn computer_sound_row(&mut self, ui: &mut egui::Ui) {
+        use crate::theme::{self, W};
+        use crate::ui_kit::Item;
+        let pal = theme::pal(ui);
+        let can_change = self.rec_state.idle() || capture::SOURCES_WHILE_CAPTURING;
+        let now = crate::settings::computer_sound(&self.settings.audio_sources);
+        let mut picked = None;
+        ui.horizontal(|ui| {
+            ui.set_height(SOUND_MODE_H);
+            ui.spacing_mut().item_spacing.x = 8.0;
+            ui.add_space(10.0);
+            ui.label(theme::text("From the computer", theme::T_SMALL, W::Regular).color(pal.text3));
+            let r = crate::ui_kit::select(ui, now.map_or("Custom mix", ComputerSound::label), 170.0);
+            crate::demo::mark(ui.ctx(), || "button:From the computer".into(), r.rect);
+            if r.clicked() {
+                self.sources_view.apps = capture::list_apps();
+            }
+            crate::ui_kit::menu_popup(&r, false, 230.0, |ui| {
+                for mode in ComputerSound::ALL {
+                    if Item::new(mode.label()).check(now == Some(mode)).enabled(can_change).tip(mode.tip()).show(ui).clicked() {
+                        picked = Some(mode);
+                    }
+                }
+                crate::ui_kit::menu_sep(ui);
+                crate::ui_kit::submenu(ui, Item::new("Add an app").icon(egui_phosphor::regular::PLUS).enabled(can_change), |ui| self.app_items(ui));
+            });
+        });
+        ui.add_space(HEAD_GAP);
+        if let Some(mode) = picked {
+            self.set_computer_sound(mode);
+        }
+    }
+
+    fn set_computer_sound(&mut self, mode: ComputerSound) {
+        // Discord as it runs now (its test builds and Vesktop have names of
+        // their own), else as it's usually called.
+        let apps = capture::list_apps();
+        let discord = apps.iter().find(|a| crate::settings::is_discord(&a.id)).map_or(DISCORD, |a| (a.id.as_str(), "Discord"));
+        crate::settings::set_computer_sound(&mut self.settings.audio_sources, mode, discord);
+        log::info!("sound from the computer: {}", mode.label());
+    }
+
+    /// The running apps, each to be added as a sound source of its own.
+    fn app_items(&mut self, ui: &mut egui::Ui) {
+        use crate::ui_kit::Item;
+        crate::ui_kit::menu_head(ui, "One app on its own: a game, Discord, music");
+        let taken: Vec<String> = self.settings.audio_sources.iter().filter_map(|s| match &s.kind {
+            SourceKind::App { bundle_id, .. } => Some(bundle_id.clone()),
+            _ => None,
+        }).collect();
+        egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+            for app in self.sources_view.apps.clone() {
+                let already = taken.iter().any(|t| crate::settings::same_app(t, &app.id));
+                let tex = self.app_icons.get(ui.ctx(), &app.id).map(|t| t.id());
+                let item = Item::new(app.name.clone()).image(tex).enabled(!already);
+                let item = if already { item.tip("Already added") } else { item };
+                if item.show(ui).clicked() {
+                    let s = AudioSourceCfg::new(&app.name, SourceKind::App { bundle_id: app.id.clone(), app_name: app.name.clone() });
+                    self.settings.audio_sources.push(s);
+                }
+            }
+        });
+        if self.sources_view.apps.is_empty() {
+            // PipeWire only knows apps by their sound.
+            crate::ui_kit::menu_head(ui, if cfg!(target_os = "linux") { "No apps are playing sound. Start one, then look again." } else { "No apps found." });
+        }
     }
 
     /// The preset's sound, the same in every scene, as strips side by side
@@ -1276,7 +1349,7 @@ impl App {
             ui.painter().text(lead.center(), Align2::CENTER_CENTER, glyph, FontId::proportional(16.0), dim(pal.text2));
         }
         // What's wrong with it: a mark in its top corner, its words on hover.
-        if let Some((text, color)) = status_text(channel.status()).filter(|_| on) {
+        if let Some((text, color)) = status_text(&self.settings.audio_sources[i].kind, channel.status()).filter(|_| on) {
             let r = egui::Rect::from_center_size(pos2(rect.right() - 12.0, rect.top() + 14.0), vec2(16.0, 16.0));
             ui.painter().text(r.center(), Align2::CENTER_CENTER, egui_phosphor::regular::WARNING, FontId::proportional(13.0), color(pal));
             ui.interact(r, resp.id.with("problem"), Sense::hover()).on_hover_text(text);
@@ -1397,7 +1470,7 @@ impl App {
         // What's wrong with it, on its row: a mark after its name (its words
         // on hover), the name a little shorter for it; the fader keeps its
         // length.
-        let problem = status_text(channel.status()).filter(|_| on);
+        let problem = status_text(&self.settings.audio_sources[i].kind, channel.status()).filter(|_| on);
         let mark_room = if problem.is_some() { 22.0 } else { 0.0 };
         let name_job = crate::ui_kit::single_line_job(&s.name, theme::font(theme::T_BODY, W::Medium), dim(if s.muted { pal.text2 } else { pal.text }), name_w - 8.0 - mark_room);
         let g = ui.painter().layout_job(name_job);
@@ -1454,7 +1527,7 @@ impl App {
         use egui_phosphor::regular as icon;
         let locked = (!self.rec_state.idle()).then(|| self.stop_first());
         let fixed = locked.as_ref().filter(|_| !capture::SOURCES_WHILE_CAPTURING);
-        let has_app_sources = self.settings.audio_sources.iter().any(|s| matches!(s.kind, SourceKind::App { .. }));
+        let has_app_sources = self.settings.audio_sources.iter().any(|s| matches!(s.kind, SourceKind::App { .. } | SourceKind::Game));
         let n = self.settings.audio_sources.len();
         let mut action = None;
         // Its settings, but in their dialog (whose ⋯ this is); its name, in
@@ -1579,29 +1652,13 @@ impl App {
                 new_mic = Some(s.id.clone());
                 self.settings.audio_sources.push(s);
             }
-            crate::ui_kit::submenu(ui, Item::new("App").icon(icon::APP_WINDOW), |ui| {
-                crate::ui_kit::menu_head(ui, "One app on its own: a game, Discord, music");
-                let taken: Vec<String> = self.settings.audio_sources.iter().filter_map(|s| match &s.kind {
-                    SourceKind::App { bundle_id, .. } => Some(bundle_id.clone()),
-                    _ => None,
-                }).collect();
-                egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
-                    for app in self.sources_view.apps.clone() {
-                        let already = taken.iter().any(|t| crate::settings::same_app(t, &app.id));
-                        let tex = self.app_icons.get(ui.ctx(), &app.id).map(|t| t.id());
-                        let item = Item::new(app.name.clone()).image(tex).enabled(!already);
-                        let item = if already { item.tip("Already added") } else { item };
-                        if item.show(ui).clicked() {
-                            let s = AudioSourceCfg::new(&app.name, SourceKind::App { bundle_id: app.id.clone(), app_name: app.name.clone() });
-                            self.settings.audio_sources.push(s);
-                        }
-                    }
-                });
-                if self.sources_view.apps.is_empty() {
-                    // PipeWire only knows apps by their sound.
-                    crate::ui_kit::menu_head(ui, if cfg!(target_os = "linux") { "No apps are playing sound. Start one, then look again." } else { "No apps found." });
-                }
-            });
+            crate::ui_kit::submenu(ui, Item::new("App").icon(icon::APP_WINDOW), |ui| self.app_items(ui));
+            let has_game = self.settings.audio_sources.iter().any(|s| s.kind == SourceKind::Game);
+            let item = Item::new("Game sound").icon(icon::GAME_CONTROLLER).enabled(!has_game);
+            let item = if has_game { item.tip("Already added") } else { item.tip("The game you're playing, whichever it is, and only that") };
+            if item.show(ui).clicked() {
+                self.settings.audio_sources.push(AudioSourceCfg::new("Game", SourceKind::Game));
+            }
             let has_desktop = self.settings.audio_sources.iter().any(|s| matches!(s.kind, SourceKind::Desktop { .. }));
             let item = Item::new("Desktop sound").icon(icon::SPEAKER_HIFI).enabled(!has_desktop);
             let item = if has_desktop { item.tip("Already added") } else { item.tip("Everything your computer plays") };
@@ -1660,7 +1717,7 @@ impl App {
         });
         let leave_out_locked = locked.clone().filter(|_| !live_kind);
         let note = self.added_note(&self.settings.audio_sources[i]);
-        let has_app_sources = self.settings.audio_sources.iter().any(|s| matches!(s.kind, SourceKind::App { .. }));
+        let has_app_sources = self.settings.audio_sources.iter().any(|s| matches!(s.kind, SourceKind::App { .. } | SourceKind::Game));
         let channel = self.live_audio.channel(id);
         let listening = self.listening.as_ref().filter(|l| l.source == id).map(|l| (l.monitor.latency_ms(), l.monitor.output_error()));
         let meters = self.sources_view.meters.get(id).cloned().unwrap_or_default();
@@ -1729,6 +1786,7 @@ impl App {
             SourceKind::Desktop { .. } => "Everything your computer plays".to_owned(),
             SourceKind::Output { device } => format!("Everything that plays on {}, mixed", output_name(&self.audio, device)),
             SourceKind::App { app_name, .. } => format!("Only {app_name}"),
+            SourceKind::Game => "Only the game you're playing".to_owned(),
             SourceKind::Microphone { .. } => "Microphone".to_owned(),
             SourceKind::Video { .. } => "A video's sound, as it plays".to_owned(),
         };
@@ -1736,7 +1794,7 @@ impl App {
             ui.add_space(26.0);
             ui.label(theme::text(what, theme::T_SMALL, W::Regular).color(pal.text3));
         });
-        if let Some((t, c)) = status_text(channel.status()).filter(|_| source.enabled) {
+        if let Some((t, c)) = status_text(&source.kind, channel.status()).filter(|_| source.enabled) {
             ui.horizontal(|ui| {
                 ui.add_space(26.0);
                 ui.add(egui::Label::new(theme::text(t, theme::T_SMALL, W::Regular).color(c(pal))).wrap());
@@ -1811,6 +1869,12 @@ impl App {
                 SourceKind::App { app_name, bundle_id } => {
                     l.row(Row::new("App").note(bundle_id), |ui| {
                         ui.label(theme::text(app_name, theme::T_BODY, W::Regular).color(pal.text2));
+                    });
+                }
+                SourceKind::Game => {
+                    let game = self.games.active().map_or_else(|| "No game open".to_owned(), |g| g.game.name);
+                    l.row(Row::new("Game").note("The one the top bar shows"), |ui| {
+                        ui.label(theme::text(game, theme::T_BODY, W::Regular).color(pal.text2));
                     });
                 }
                 SourceKind::Video { .. } => {}
@@ -3252,7 +3316,7 @@ fn heard_twice(sources: &[AudioSourceCfg], i: usize) -> Option<&'static str> {
     let on = |f: fn(&SourceKind) -> bool| sources.iter().enumerate().any(|(k, s)| k != i && s.enabled && (s.in_mix || s.own_track) && f(&s.kind));
     match &sources[i].kind {
         SourceKind::Output { .. } if on(|k| matches!(k, SourceKind::Desktop { .. })) => Some("Desktop sound records this too, so it's heard twice in clips. Turn one of them off."),
-        SourceKind::Output { .. } if on(|k| matches!(k, SourceKind::App { .. })) => Some("Apps added on their own are in this too, so they're heard twice in clips."),
+        SourceKind::Output { .. } if on(|k| matches!(k, SourceKind::App { .. } | SourceKind::Game)) => Some("Apps added on their own are in this too, so they're heard twice in clips."),
         SourceKind::Output { .. } if on(|k| matches!(k, SourceKind::Output { .. })) => Some("Another output device source is on: if it's the same device, it's heard twice in clips."),
         SourceKind::Desktop { .. } if on(|k| matches!(k, SourceKind::Output { .. })) => Some("An output device source records what plays there too, so it's heard twice in clips. Turn one of them off."),
         _ => None,
@@ -3309,13 +3373,26 @@ fn truncate_to(ui: &egui::Ui, text: &str, width: f32) -> String {
 
 /// A source's state when it isn't simply live: waiting for its app, or
 /// unavailable.
-fn status_text(status: SourceStatus) -> Option<(&'static str, fn(&crate::theme::Pal) -> Color32)> {
+fn status_text(kind: &SourceKind, status: SourceStatus) -> Option<(&'static str, fn(&crate::theme::Pal) -> Color32)> {
     match status {
         SourceStatus::Live | SourceStatus::Off => None,
+        SourceStatus::WaitingForApp if *kind == SourceKind::Game => Some((if cfg!(target_os = "linux") { "Starts when a game plays sound" } else { "Starts when a game opens" }, |p| p.text3)),
         SourceStatus::WaitingForApp => Some((if cfg!(target_os = "linux") { "Starts when the app plays sound" } else { "Starts when the app opens" }, |p| p.text3)),
         SourceStatus::Unavailable => Some(("Not connected, or couldn't be opened", |p| p.warn)),
     }
 }
+
+/// The row under the sound's heading, saying what it takes of the computer.
+const SOUND_MODE_H: f32 = 28.0;
+
+/// Discord's id and name for a source of it, when it isn't running to say.
+const DISCORD: (&str, &str) = if cfg!(target_os = "windows") {
+    ("Discord.exe", "Discord")
+} else if cfg!(target_os = "macos") {
+    ("com.hnc.Discord", "Discord")
+} else {
+    ("Discord", "Discord")
+};
 
 /// How tall a row of the games and apps' list is.
 pub(crate) const GROUP_ROW_H: f32 = 42.0;

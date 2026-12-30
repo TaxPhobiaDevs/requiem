@@ -931,6 +931,8 @@ impl App {
         let service = CaptureService::new(live_audio.clone(), ctx.clone());
         let games = games::Tracker::new(ctx.clone());
         let quick_save = service.quick_save(games.clone());
+        let follow = quick_save.clone();
+        games.on_change(move |game| follow.follow_game(game));
         let hotkeys = shortcuts::Registered::new(ctx.clone(), quick_save.clone()).map(|mut h| {
             h.sync(&settings.shortcuts);
             h
@@ -1633,6 +1635,7 @@ impl App {
                 },
                 SourceKind::Output { device } => Cap::Output { device: device.clone() },
                 SourceKind::App { bundle_id, .. } => Cap::App { bundle_id: bundle_id.clone() },
+                SourceKind::Game => Cap::App { bundle_id: service::game_app(self.games.active().as_ref().map(|g| g.id.as_str()), &self.own_apps()) },
                 SourceKind::Video { .. } if capture::layers::VIDEO => Cap::Video { id: s.id.clone() },
                 SourceKind::Video { .. } => continue,
             };
@@ -1642,6 +1645,30 @@ impl App {
             out.push(AudioSource { id: s.id.clone(), name: s.name.clone(), kind, in_mix: s.in_mix, own_track: s.own_track });
         }
         out
+    }
+
+    /// The apps that are sources of their own and on: the game's sound leaves
+    /// one of them to its source.
+    fn own_apps(&self) -> Vec<String> {
+        self.settings
+            .audio_sources
+            .iter()
+            .filter(|s| s.enabled && (s.in_mix || s.own_track))
+            .filter_map(|s| match &s.kind {
+                SourceKind::App { bundle_id, .. } => Some(bundle_id.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// What the games thread needs to keep a running capture's game sound on
+    /// the game: its sources, and which of them are the game's.
+    fn game_sound(&self) -> Option<service::GameSound> {
+        if self.rec_state.idle() || !capture::SOURCES_WHILE_CAPTURING {
+            return None;
+        }
+        let games: Vec<String> = self.settings.audio_sources.iter().filter(|s| s.kind == SourceKind::Game).map(|s| s.id.clone()).collect();
+        (!games.is_empty()).then(|| service::GameSound { sources: self.capturing_sources.clone(), games, apps: self.own_apps() })
     }
 }
 
@@ -2276,6 +2303,7 @@ impl App {
             sound: self.settings.save_sound.clone(),
         });
         self.quick_save.arm(armed);
+        self.quick_save.arm_game_sound(self.game_sound());
         let marking = (self.rec_state.recording && self.recording_shortcut.is_none()).then(|| self.settings.save_sound.clone());
         self.quick_save.arm_marking(marking);
         let shot = (capture::SCREENSHOTS && self.recording_shortcut.is_none() && self.demo.is_none()).then(|| self.shot_armed());

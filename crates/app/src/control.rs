@@ -528,6 +528,7 @@ fn sound_kind(kind: &SourceKind) -> &'static str {
         SourceKind::Desktop { .. } => "desktop",
         SourceKind::Output { .. } => "output",
         SourceKind::App { .. } => "app",
+        SourceKind::Game => "game",
         SourceKind::Video { .. } => "video",
     }
 }

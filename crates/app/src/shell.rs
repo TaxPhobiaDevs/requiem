@@ -361,6 +361,7 @@ impl App {
                 crate::settings::SourceKind::Desktop { .. } => "desktop".into(),
                 crate::settings::SourceKind::Output { .. } => "output".into(),
                 crate::settings::SourceKind::App { app_name, .. } => app_name.clone(),
+                crate::settings::SourceKind::Game => "game".into(),
                 crate::settings::SourceKind::Video { .. } => "video".into(),
             });
         }
