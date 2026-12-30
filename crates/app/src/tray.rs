@@ -273,7 +273,8 @@ mod mac_icon {
     pub fn show(tray: &tray_icon::TrayIcon, status: Status) {
         if status == Status::Idle {
             // Its `set_icon` drops the template flag: this keeps it.
-            if let Some(icon) = super::tray_image(status) {
+            // A template image: the bar's look is macOS's to follow.
+            if let Some(icon) = super::tray_image(status, false) {
                 let _ = tray.set_icon_with_as_template(Some(icon), true);
             }
             return;
