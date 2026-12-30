@@ -1,5 +1,5 @@
 {
- "time": "2026-12-29T04:53:44Z",
+ "time": "2026-12-30T03:42:23Z",
  "releases": {
   "v1.0.0-beta.1": {
    "published": "2026-12-28T23:21:31Z",
@@ -16,7 +16,7 @@
     "Requiem-web-engine-linux-x64-156.0.26.tar.xz": 1,
     "Requiem-web-engine-linux-x64-156.0.26.tar.xz.sha256": 1,
     "Requiem-win-Portable.zip": 1,
-    "Requiem-win-Setup.exe": 1
+    "Requiem-win-Setup.exe": 2
    },
    "ids": {
     "assets.win.json": 961466812,
