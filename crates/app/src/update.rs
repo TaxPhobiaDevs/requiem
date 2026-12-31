@@ -6,8 +6,8 @@
 //! you quit — nothing ever interrupts a game or a recording. Once one is
 //! downloaded, an "Update ready" button offers to restart into it now.
 //!
-//! On Linux there's no installer: the release tarball, unpacked anywhere the
-//! user can write to, updates its own folder the same way
+//! On Linux there's no installer: the AppImage, or the release tarball
+//! unpacked anywhere the user can write to, updates itself the same way
 //! (`crate::update_linux`). On macOS the app in Applications is replaced by
 //! the release's, once it's checked to be signed with Requiem's
 //! certificate, or only what's inside it when the account can't write to
@@ -121,7 +121,8 @@ struct Shared {
     /// The downloaded update.
     #[cfg(windows)]
     ready: Option<velopack::VelopackAsset>,
-    /// The downloaded update, unpacked (Linux), or the new app (macOS).
+    /// The downloaded update: the new AppImage or unpacked folder (Linux), or
+    /// the new app (macOS).
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     ready: Option<std::path::PathBuf>,
 }
@@ -130,7 +131,7 @@ struct Shared {
 /// the new version after.
 #[cfg(windows)]
 static QUEUED: Mutex<Option<(velopack::UpdateManager, velopack::VelopackAsset, bool)>> = Mutex::new(None);
-/// On Linux: the unpacked update, the folder it replaces, and whether to
+/// On Linux: the downloaded update, what it replaces, and whether to
 /// restart. On macOS: the new app, the one it replaces, and the same.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 static QUEUED: Mutex<Option<(std::path::PathBuf, std::path::PathBuf, bool)>> = Mutex::new(None);
@@ -169,23 +170,23 @@ impl Updater {
         }
         #[cfg(target_os = "linux")]
         {
-            let check_now = crate::update_linux::install_dir().map(|dir| {
+            let check_now = crate::update_linux::install_path().map(|install| {
                 {
                     let mut s = shared.lock().unwrap();
                     s.status = Status::Idle;
-                    if !crate::update_linux::writable(&dir) {
-                        s.status = Status::Failed(format!("Can't update here: {} isn't yours to write to", dir.display()));
-                    } else if let Some((unpacked, version)) = crate::update_linux::pending(&dir) {
+                    if !crate::update_linux::writable(&install) {
+                        s.status = Status::Failed(format!("Can't update here: {} isn't yours to write to", install.display()));
+                    } else if let Some((ready, version)) = crate::update_linux::pending(&install) {
                         // Downloaded last time, but the app didn't quit normally.
                         s.status = Status::Ready(version);
-                        s.ready = Some(unpacked);
+                        s.ready = Some(ready);
                     }
                 }
                 let (tx, rx) = mpsc::channel();
                 let shared = shared.clone();
                 std::thread::Builder::new()
                     .name("updates".into())
-                    .spawn(move || run_linux(dir, shared, rx, ctx))
+                    .spawn(move || run_linux(install, shared, rx, ctx))
                     .expect("spawn update thread");
                 tx
             });
@@ -264,10 +265,10 @@ impl Updater {
         #[cfg(target_os = "linux")]
         {
             let s = self.shared.lock().unwrap();
-            if let (Some(unpacked), Some(dir)) = (&s.ready, crate::update_linux::install_dir()) {
+            if let (Some(ready), Some(install)) = (&s.ready, crate::update_linux::install_path()) {
                 let mut queued = QUEUED.lock().unwrap();
                 let restart = restart || queued.as_ref().is_some_and(|(_, _, r)| *r);
-                *queued = Some((unpacked.clone(), dir, restart));
+                *queued = Some((ready.clone(), install, restart));
                 return true;
             }
         }
@@ -298,8 +299,8 @@ pub fn apply_queued() {
         }
     }
     #[cfg(target_os = "linux")]
-    if let Some((unpacked, dir, restart)) = QUEUED.lock().ok().and_then(|mut q| q.take())
-        && let Err(e) = crate::update_linux::apply(&unpacked, &dir, restart)
+    if let Some((ready, install, restart)) = QUEUED.lock().ok().and_then(|mut q| q.take())
+        && let Err(e) = crate::update_linux::apply(&ready, &install, restart)
     {
         log::error!("couldn't install the update: {e:#}");
     }
@@ -388,9 +389,10 @@ fn run(m: velopack::UpdateManager, shared: Arc<Mutex<Shared>>, check_now: mpsc::
     }
 }
 
-/// The background thread on Linux: like [`run`], with the release tarball.
+/// The background thread on Linux: like [`run`], with the release's AppImage
+/// or tarball.
 #[cfg(target_os = "linux")]
-fn run_linux(dir: std::path::PathBuf, shared: Arc<Mutex<Shared>>, check_now: mpsc::Receiver<()>, ctx: egui::Context) {
+fn run_linux(install: std::path::PathBuf, shared: Arc<Mutex<Shared>>, check_now: mpsc::Receiver<()>, ctx: egui::Context) {
     let set = |status: Status| {
         shared.lock().unwrap().status = status;
         ctx.request_repaint();
@@ -410,13 +412,13 @@ fn run_linux(dir: std::path::PathBuf, shared: Arc<Mutex<Shared>>, check_now: mps
                 continue;
             }
         }
-        if !crate::update_linux::writable(&dir) {
-            set(Status::Failed(format!("Can't update here: {} isn't yours to write to", dir.display())));
+        if !crate::update_linux::writable(&install) {
+            set(Status::Failed(format!("Can't update here: {} isn't yours to write to", install.display())));
             continue;
         }
         set(Status::Checking);
         let current = env!("CARGO_PKG_VERSION");
-        let release = match crate::update_linux::check(current) {
+        let release = match crate::update_linux::check(current, &install) {
             Ok(Some(r)) => {
                 log::info!("update check: {} is out, downloading it", r.version);
                 r
@@ -434,12 +436,12 @@ fn run_linux(dir: std::path::PathBuf, shared: Arc<Mutex<Shared>>, check_now: mps
             }
         };
         set(Status::Downloading(0));
-        let result = crate::update_linux::download(&release, &dir, |p| set(Status::Downloading(p)));
+        let result = crate::update_linux::download(&release, &install, |p| set(Status::Downloading(p)));
         match result {
-            Ok(unpacked) => {
+            Ok(ready) => {
                 let mut s = shared.lock().unwrap();
                 s.status = Status::Ready(release.version.clone());
-                s.ready = Some(unpacked);
+                s.ready = Some(ready);
                 ctx.request_repaint();
             }
             Err(e) => {

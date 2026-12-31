@@ -58,6 +58,8 @@ class WhatCounts(unittest.TestCase):
     def test_every_file_of_a_release_is_known(self):
         self.assertEqual([n for n in V080 if stats.platform_of(n) is None and not stats.left_out(n)], [])
         self.assertFalse(stats.left_out("Requiem-linux-x64.AppImage"))
+        files = {"Requiem-linux-x64.AppImage": 5, "Requiem-linux-x64.AppImage.sha256": 2}
+        self.assertEqual(stats.installs(files)["linux"], 3)
 
 
 class Merge(unittest.TestCase):

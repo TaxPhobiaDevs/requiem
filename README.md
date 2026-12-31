@@ -24,7 +24,17 @@ Requiem is based on [HasteClip](https://github.com/HasteClip/hasteclip) by Kaill
 
 ## Status
 
-There is no release yet: [build it from source](#building-from-source). Once there is one, the app checks only [this repository's releases](https://github.com/TaxPhobiaDevs/requiem/releases) for updates, installs them when you quit, and can be told not to in *Settings → App*.
+Download the [latest release](https://github.com/TaxPhobiaDevs/requiem/releases/latest):
+
+| System | File | First launch |
+|---|---|---|
+| Windows | `Requiem-win-Setup.exe` (or the portable zip) | Not code signed: SmartScreen warns. *More info*, then *Run anyway*. |
+| macOS 13+ (Apple Silicon) | `Requiem-mac-arm64.dmg` | Drag it to Applications. Not notarised: allow it in *System Settings → Privacy & Security*. |
+| Linux (x86_64, glibc 2.39+) | `Requiem-linux-x64.AppImage` | Make it executable and run it. ffmpeg is included. |
+
+On Linux there is also `Requiem-linux-x64.tar.gz`, to unpack and run with `./requiem`. Use it on KDE Plasma older than 6.8: there, Plasma gives its direct screen and window capture only to an app at a fixed path, which an AppImage isn't, so the AppImage records through the desktop portal and follows X11 windows only.
+
+The app checks only [this repository's releases](https://github.com/TaxPhobiaDevs/requiem/releases) for updates, installs them when you quit, and can be told not to in *Settings → App*.
 
 Requiem keeps its own settings, cache and library, apart from those of the project it is based on, and does not read them.
 
@@ -80,13 +90,13 @@ On macOS, the first launch asks for **Screen & System Audio Recording** and **In
 | Drag clips out, system share sheet | ✅ | ✅ | Drag out on Wayland (no share sheet) |
 | Frame blending | ✅ | ✅ | ✅ |
 | Go live (streaming) | ✅ | ✅ | ✅ |
-| Automatic updates (once there are releases) | ✅ | ✅ | ✅ |
+| Automatic updates | ✅ | ✅ | ✅ |
 | Screenshots | ✅ | ✅ | ✅ |
 | Game capture for fullscreen games | Not needed | ✅ | Not needed |
 
 **Games and apps on Linux:** every window on KDE Plasma, on X11 desktops, and on Sway and other desktops with the ext window capture protocols (Sway 1.11 and later). On GNOME, the windows of X11 apps, which includes games run through Proton or Wine; GNOME doesn't let apps follow its native Wayland windows, so record the whole screen for those.
 
-**Web pages on Linux** are drawn by Chromium's engine ([CEF](https://bitbucket.org/chromiumembedded/cef), the one OBS uses), on your graphics card where it can. It isn't part of the download: the first time you add a web page, Requiem downloads it once from its releases (about 107 MB). It keeps it in `~/.local/share/requiem`. There are no releases yet, so for now unpack an engine yourself and point the app at it with `REQUIEM_WEB_ENGINE_DIR=<folder>`.
+**Web pages on Linux** are drawn by Chromium's engine ([CEF](https://bitbucket.org/chromiumembedded/cef), the one OBS uses), on your graphics card where it can. It isn't part of the download: the first time you add a web page, Requiem downloads it once from its releases (about 107 MB). It keeps it in `~/.local/share/requiem`. A build of your own can use an engine you unpack yourself, with `REQUIEM_WEB_ENGINE_DIR=<folder>`.
 
 **Encoders:** VideoToolbox on macOS. NVENC, AMF or Quick Sync through Media Foundation on Windows. NVENC or VA-API through ffmpeg on Linux, with x264 when there's no GPU encoder. A stream gets an encoder of its own (on Linux, always ffmpeg's).
 
@@ -130,7 +140,7 @@ Releases are cut by hand: run *Actions → Release → Run workflow* on `main`, 
 |---|---|---|
 | Windows | `scripts/release.ps1`, with [Velopack](https://velopack.io), ffmpeg and OBS Studio's game capture hook | `Requiem-win-Setup.exe`, a portable zip and the update packages |
 | macOS | `scripts/release-mac.sh` | `Requiem-mac-arm64.dmg`, and `Requiem-mac-arm64.zip` with its `.sha256` for updates |
-| Linux | `scripts/release-linux.sh` | `Requiem-linux-x64.tar.gz` with its `.sha256`, and the web page engine |
+| Linux | `scripts/release-linux.sh` | `Requiem-linux-x64.AppImage` and `Requiem-linux-x64.tar.gz`, each with its `.sha256`, and the web page engine |
 
 Before the first release, the repository needs:
 

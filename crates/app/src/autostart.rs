@@ -6,6 +6,12 @@
 //! either way. The switch reads and writes that entry itself, so it always
 //! shows what's really set, and nothing changes unless it's flipped.
 
+// What the entry starts: on Linux, the AppImage when run from one.
+#[cfg(target_os = "linux")]
+use crate::update_linux::program;
+#[cfg(not(target_os = "linux"))]
+use std::env::current_exe as program;
+
 /// The launch argument for starting with the computer: in the tray, unless
 /// it's set to open its window then.
 pub const BACKGROUND: &str = "--background";
@@ -28,7 +34,7 @@ pub fn is_on() -> bool {
 
 /// Start with the computer, or not.
 pub fn set(on: bool) -> Result<(), String> {
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let exe = program().map_err(|e| e.to_string())?;
     // Only turning it off is allowed from a copy that isn't the installed app.
     if on && let Some(why) = not_installed(&exe) {
         return Err(why.into());
@@ -61,7 +67,7 @@ fn not_installed(exe: &std::path::Path) -> Option<&'static str> {
 /// build of your own, a Mac app opened from its disk image), so the
 /// installed one does it the first time it's opened.
 pub fn new_install() -> bool {
-    let Ok(exe) = std::env::current_exe() else { return true };
+    let Ok(exe) = program() else { return true };
     if let Some(why) = not_installed(&exe) {
         log::info!("Not starting with the computer yet: {why}");
         return false;

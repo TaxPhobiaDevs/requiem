@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# Builds the Linux release into Releases/: Requiem-linux-x64.tar.gz, the app
-# with its desktop entry and icon, and its checksum (.sha256, for the app's
-# updater). Unpack it anywhere and run ./requiem; on
-# first launch it adds itself to the desktop's apps (linux_desktop.rs).
-# ffmpeg is included, so there's nothing else to install.
+# Builds the Linux release into Releases/: Requiem-linux-x64.AppImage, one
+# file to make executable and run, and Requiem-linux-x64.tar.gz, the same app
+# unpacked with its desktop entry and icon (run ./requiem), each with its
+# checksum (.sha256, for the app's updater). On first launch the app adds
+# itself to the desktop's apps (linux_desktop.rs). ffmpeg is included, so
+# there's nothing else to install.
 # Beside it, the web page engine (Requiem-web-engine-linux-x64-<cef>.tar.xz
 # and its .sha256), which the app fetches the first time a web page is shown.
 #
@@ -111,6 +112,36 @@ tar -C "$work" -czf "$out/$name.tar.gz" "$name"
 # The app's updater checks the download against this before installing it.
 (cd "$out" && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
 echo "built $out/$name.tar.gz"
+
+# The AppImage: the same files, in usr/bin so the app finds ffmpeg and lib/
+# beside itself, with the entry and icon at the root, where AppImages have
+# them. appimagetool and the runtime it prepends, pinned by checksum; the
+# runtime is static, so it doesn't need libfuse2.
+appimagetool="$work/appimagetool.AppImage"
+curl -fsSL "https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage" -o "$appimagetool"
+echo "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  $appimagetool" | sha256sum -c --status \
+    || { echo "appimagetool download has the wrong checksum" >&2; exit 1; }
+chmod +x "$appimagetool"
+runtime="$work/appimage-runtime"
+curl -fsSL "https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64" -o "$runtime"
+echo "2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d  $runtime" | sha256sum -c --status \
+    || { echo "AppImage runtime download has the wrong checksum" >&2; exit 1; }
+# A new folder each time: nothing from an earlier build goes in.
+appdir="$(mktemp -d "$work/AppDir.XXXXXX")"
+chmod 755 "$appdir"
+mkdir -p "$appdir/usr/bin"
+cp -a "$stage/requiem" "$stage/ffmpeg" "$stage/ffprobe" "$stage/lib" "$stage/ffmpeg-LICENSE.txt" "$appdir/usr/bin/"
+cp "$stage/io.github.taxphobiadevs.Requiem.desktop" "$stage/io.github.taxphobiadevs.Requiem.png" "$appdir/"
+ln -s io.github.taxphobiadevs.Requiem.png "$appdir/.DirIcon"
+# A script, not a link to the binary: run through a link, the process is named
+# AppRun instead of requiem.
+printf '#!/bin/sh\nexec "$(dirname "$0")/usr/bin/requiem" "$@"\n' > "$appdir/AppRun"
+chmod +x "$appdir/AppRun"
+# Extracted to run: CI's runners have no FUSE.
+ARCH=x86_64 "$appimagetool" --appimage-extract-and-run --no-appstream \
+    --runtime-file "$runtime" "$appdir" "$out/$name.AppImage"
+(cd "$out" && sha256sum "$name.AppImage" > "$name.AppImage.sha256")
+echo "built $out/$name.AppImage"
 
 # The web page engine: Chromium, through CEF, which the app fetches from the
 # release the first time a web page is shown (crates/capture/src/linux/web_engine.rs),
