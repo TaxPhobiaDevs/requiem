@@ -133,7 +133,10 @@ mkdir -p "$appdir/usr/bin"
 cp -a "$stage/requiem" "$stage/ffmpeg" "$stage/ffprobe" "$stage/lib" "$stage/ffmpeg-LICENSE.txt" "$appdir/usr/bin/"
 cp "$stage/io.github.taxphobiadevs.Requiem.desktop" "$stage/io.github.taxphobiadevs.Requiem.png" "$appdir/"
 ln -s io.github.taxphobiadevs.Requiem.png "$appdir/.DirIcon"
-ln -s usr/bin/requiem "$appdir/AppRun"
+# A script, not a link to the binary: run through a link, the process is named
+# AppRun instead of requiem.
+printf '#!/bin/sh\nexec "$(dirname "$0")/usr/bin/requiem" "$@"\n' > "$appdir/AppRun"
+chmod +x "$appdir/AppRun"
 # Extracted to run: CI's runners have no FUSE.
 ARCH=x86_64 "$appimagetool" --appimage-extract-and-run --no-appstream \
     --runtime-file "$runtime" "$appdir" "$out/$name.AppImage"
