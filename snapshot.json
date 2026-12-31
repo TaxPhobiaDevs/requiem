@@ -1,6 +1,43 @@
 {
- "time": "2026-12-30T03:42:23Z",
+ "time": "2026-12-31T03:50:33Z",
  "releases": {
+  "v0.1.0": {
+   "published": "2026-12-31T02:30:38Z",
+   "files": {
+    "assets.win.json": 1,
+    "RELEASES": 1,
+    "releases.win.json": 3,
+    "Requiem-0.1.0-full.nupkg": 1,
+    "Requiem-linux-x64.AppImage": 2,
+    "Requiem-linux-x64.AppImage.sha256": 2,
+    "Requiem-linux-x64.tar.gz": 1,
+    "Requiem-linux-x64.tar.gz.sha256": 2,
+    "Requiem-mac-arm64.dmg": 2,
+    "Requiem-mac-arm64.zip": 1,
+    "Requiem-mac-arm64.zip.sha256": 2,
+    "Requiem-web-engine-linux-x64-156.0.26.tar.xz": 1,
+    "Requiem-web-engine-linux-x64-156.0.26.tar.xz.sha256": 2,
+    "Requiem-win-Portable.zip": 1,
+    "Requiem-win-Setup.exe": 3
+   },
+   "ids": {
+    "assets.win.json": 975456070,
+    "RELEASES": 975455151,
+    "releases.win.json": 975456123,
+    "Requiem-0.1.0-full.nupkg": 975455148,
+    "Requiem-linux-x64.AppImage": 975455135,
+    "Requiem-linux-x64.AppImage.sha256": 975455137,
+    "Requiem-linux-x64.tar.gz": 975455174,
+    "Requiem-linux-x64.tar.gz.sha256": 975455271,
+    "Requiem-mac-arm64.dmg": 975455283,
+    "Requiem-mac-arm64.zip": 975455393,
+    "Requiem-mac-arm64.zip.sha256": 975455816,
+    "Requiem-web-engine-linux-x64-156.0.26.tar.xz": 975455922,
+    "Requiem-web-engine-linux-x64-156.0.26.tar.xz.sha256": 975455961,
+    "Requiem-win-Portable.zip": 975455963,
+    "Requiem-win-Setup.exe": 975456018
+   }
+  },
   "v1.0.0-beta.1": {
    "published": "2026-12-28T23:21:31Z",
    "files": {

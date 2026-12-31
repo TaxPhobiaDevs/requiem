@@ -15,7 +15,7 @@ Only the files people install from are counted:
 |---|---|---|
 | Windows | `Requiem-win-Setup.exe`, `Requiem-win-Portable.zip` | update checks (`releases.win.json`), updates (`.nupkg`) |
 | macOS | `Requiem-mac-arm64.dmg`, and the `.zip`'s downloads beyond its `.sha256`'s | updates (the `.zip` and its `.sha256`) |
-| Linux | `Requiem-linux-x64.tar.gz`'s downloads beyond its `.sha256`'s | updates (the same tarball, after its `.sha256`) |
+| Linux | `Requiem-linux-x64.AppImage`'s and `.tar.gz`'s downloads beyond their `.sha256`'s | updates (the same file, after its `.sha256`) |
 
 Linux's is a little low: updates download the same tarball people do, but always
 fetch its checksum first, so the checksum's downloads are taken off. Anyone who
