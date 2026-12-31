@@ -7,14 +7,14 @@ GitHub counts every download of every file in a release, and that's the only
 record there is: the releases are downloaded straight from GitHub. Most of those downloads aren't people getting Requiem, though. On
 Windows, every update check (at launch, then every half hour) fetches each
 recent release's releases.win.json, and an update fetches a .nupkg. On macOS
-and Linux, an update fetches the .zip or the tarball, after its .sha256. So
+and Linux, an update fetches the .zip, AppImage or tarball, after its .sha256. So
 only the files people install from are counted:
 
   Windows  Requiem-win-Setup.exe and Requiem-win-Portable.zip.
   macOS    Requiem-mac-arm64.dmg, and the .zip's downloads beyond its
            .sha256's: people who took the zip themselves.
-  Linux    Requiem-linux-x64.tar.gz's downloads beyond its .sha256's.
-           Updates download the same tarball, but always fetch its checksum
+  Linux    Requiem-linux-x64.AppImage's and .tar.gz's downloads beyond their
+           .sha256's. Updates download the same files, but always fetch the checksum
            first. Anyone who checks the checksum by hand is taken off too, so
            it's a little low.
 
@@ -53,7 +53,7 @@ def platform_of(name):
         return "windows"
     if name.endswith(".dmg") or name.startswith("Requiem-mac-") and name.endswith(".zip"):
         return "macos"
-    if name.startswith("Requiem-linux-") and name.endswith(".tar.gz"):
+    if name.startswith("Requiem-linux-") and name.endswith((".AppImage", ".tar.gz")):
         return "linux"
     return None
 
@@ -65,9 +65,9 @@ def installs(files):
         platform = platform_of(name)
         if platform is None:
             continue
-        # Updates fetch the macOS .zip and the Linux tarball, always after the
+        # Updates fetch the macOS .zip and the Linux files, always after the
         # file's .sha256: only the downloads beyond the checksum's are people's.
-        if platform != "windows" and name.endswith((".zip", ".tar.gz")):
+        if platform != "windows" and name.endswith((".zip", ".tar.gz", ".AppImage")):
             count = max(0, count - files.get(name + ".sha256", 0))
         n[platform] += count
     return n
@@ -430,7 +430,7 @@ Only the files people install from are counted:
 |---|---|---|
 | Windows | `Requiem-win-Setup.exe`, `Requiem-win-Portable.zip` | update checks (`releases.win.json`), updates (`.nupkg`) |
 | macOS | `Requiem-mac-arm64.dmg`, and the `.zip`'s downloads beyond its `.sha256`'s | updates (the `.zip` and its `.sha256`) |
-| Linux | `Requiem-linux-x64.tar.gz`'s downloads beyond its `.sha256`'s | updates (the same tarball, after its `.sha256`) |
+| Linux | `Requiem-linux-x64.AppImage`'s and `.tar.gz`'s downloads beyond their `.sha256`'s | updates (the same file, after its `.sha256`) |
 
 Linux's is a little low: updates download the same tarball people do, but always
 fetch its checksum first, so the checksum's downloads are taken off. Anyone who

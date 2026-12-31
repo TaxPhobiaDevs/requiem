@@ -37,7 +37,7 @@ pub fn integrate() {
         return;
     }
     let Some(home) = data_home() else { return };
-    let Ok(exe) = std::env::current_exe() else { return };
+    let Ok(exe) = crate::update_linux::program() else { return };
     let entry = DESKTOP_FILE.replace("Exec=requiem", &format!("Exec={}", quote_exec(&exe)));
     let desktop = home.join("applications").join(format!("{APP_ID}.desktop"));
     let mut wrote = write_if_changed(&desktop, entry.as_bytes());
