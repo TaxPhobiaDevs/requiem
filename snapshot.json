@@ -1,12 +1,12 @@
 {
- "time": "2026-12-31T03:50:33Z",
+ "time": "2027-01-01T03:59:03Z",
  "releases": {
   "v0.1.0": {
    "published": "2026-12-31T02:30:38Z",
    "files": {
     "assets.win.json": 1,
     "RELEASES": 1,
-    "releases.win.json": 3,
+    "releases.win.json": 36,
     "Requiem-0.1.0-full.nupkg": 1,
     "Requiem-linux-x64.AppImage": 2,
     "Requiem-linux-x64.AppImage.sha256": 2,
