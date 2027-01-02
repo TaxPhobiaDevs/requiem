@@ -1,12 +1,12 @@
 {
- "time": "2027-01-01T03:59:03Z",
+ "time": "2027-01-02T03:40:07Z",
  "releases": {
   "v0.1.0": {
    "published": "2026-12-31T02:30:38Z",
    "files": {
     "assets.win.json": 1,
     "RELEASES": 1,
-    "releases.win.json": 36,
+    "releases.win.json": 63,
     "Requiem-0.1.0-full.nupkg": 1,
     "Requiem-linux-x64.AppImage": 2,
     "Requiem-linux-x64.AppImage.sha256": 2,
@@ -18,7 +18,7 @@
     "Requiem-web-engine-linux-x64-156.0.26.tar.xz": 1,
     "Requiem-web-engine-linux-x64-156.0.26.tar.xz.sha256": 2,
     "Requiem-win-Portable.zip": 1,
-    "Requiem-win-Setup.exe": 3
+    "Requiem-win-Setup.exe": 4
    },
    "ids": {
     "assets.win.json": 975456070,

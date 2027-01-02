@@ -1,21 +1,21 @@
 # Download stats
 
-The numbers behind the downloads graph and badge of [Requiem](https://github.com/TaxPhobiaDevs/requiem).
-[`download-stats.yml`](https://github.com/TaxPhobiaDevs/requiem/blob/main/.github/workflows/download-stats.yml)
-adds each day's once a day, with [`scripts/download-stats.py`](https://github.com/TaxPhobiaDevs/requiem/blob/main/scripts/download-stats.py).
+The numbers behind the downloads graph and badge of [Tempo](https://github.com/TaxPhobiaDevs/tempo).
+[`download-stats.yml`](https://github.com/TaxPhobiaDevs/tempo/blob/main/.github/workflows/download-stats.yml)
+adds each day's once a day, with [`scripts/download-stats.py`](https://github.com/TaxPhobiaDevs/tempo/blob/main/scripts/download-stats.py).
 Nothing here is edited by hand.
 
 ## What counts as a download
 
 GitHub counts every download of every file in a release, and most of them aren't
-people getting Requiem: the app's update checks and updates download files too.
+people getting Tempo: the app's update checks and updates download files too.
 Only the files people install from are counted:
 
 | System | Counted | Not counted |
 |---|---|---|
-| Windows | `Requiem-win-Setup.exe`, `Requiem-win-Portable.zip` | update checks (`releases.win.json`), updates (`.nupkg`) |
-| macOS | `Requiem-mac-arm64.dmg`, and the `.zip`'s downloads beyond its `.sha256`'s | updates (the `.zip` and its `.sha256`) |
-| Linux | `Requiem-linux-x64.AppImage`'s and `.tar.gz`'s downloads beyond their `.sha256`'s | updates (the same file, after its `.sha256`) |
+| Windows | `Tempo-win-Setup.exe`, `Tempo-win-Portable.zip` | update checks (`releases.win.json`), updates (`.nupkg`) |
+| macOS | `Tempo-mac-arm64.dmg`, and the `.zip`'s downloads beyond its `.sha256`'s | updates (the `.zip` and its `.sha256`) |
+| Linux | `Tempo-linux-x64.AppImage`'s and `.tar.gz`'s downloads beyond their `.sha256`'s | updates (the same file, after its `.sha256`) |
 
 Linux's is a little low: updates download the same tarball people do, but always
 fetch its checksum first, so the checksum's downloads are taken off. Anyone who
@@ -26,7 +26,7 @@ checks the checksum by hand is taken off too.
 - `downloads.csv`: a row a day. `windows`, `macos` and `linux` are the installs
   so far at the end of that day (today's at the last run).
   `windows_update_checks` is the update checks that day: about how many copies
-  of Requiem are running on Windows, times how often each checks. `estimated`
+  of Tempo are running on Windows, times how often each checks. `estimated`
   is 1 where the day's numbers are spread rather than counted. That's the days
   before daily counting began, spread over the days each release was the
   newest, and any days the workflow missed.
