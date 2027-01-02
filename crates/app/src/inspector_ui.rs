@@ -1093,7 +1093,7 @@ fn font_menu(ui: &mut egui::Ui, families: Option<&Vec<crate::fonts::Family>>, fo
             let own = f.name == crate::fonts::OWN;
             let on = if own { font.is_empty() || font.as_str() == crate::fonts::OWN } else { font.eq_ignore_ascii_case(&f.name) };
             let item = Item::new(f.name.clone()).check(on);
-            let item = if own { item.value("Requiem's") } else { item };
+            let item = if own { item.value("Tempo's") } else { item };
             if item.show(ui).clicked() {
                 *font = if own { String::new() } else { f.name.clone() };
             }
@@ -1105,7 +1105,7 @@ fn font_menu(ui: &mut egui::Ui, families: Option<&Vec<crate::fonts::Family>>, fo
 }
 
 /// Game capture's ⓘ, beside its switch on the Screen and Window sources.
-const GAME_CAPTURE_TIP: &str = "On, it's used only where it's needed: for games that Windows' own capture records as a frozen picture or without the cursor, such as osu! in fullscreen. Requiem records those from inside the game instead, with OBS Studio's game capture, which anti-cheat software lets in. Everything else is recorded as Windows shows it. Overlays from other apps (Steam's, Discord's, a chat window on top) aren't in what game capture records. It's never used on a game that doesn't allow it, like Counter-Strike 2, nor on one that runs as administrator while Requiem doesn't. Off: everything as Windows shows it.";
+const GAME_CAPTURE_TIP: &str = "On, it's used only where it's needed: for games that Windows' own capture records as a frozen picture or without the cursor, such as osu! in fullscreen. Tempo records those from inside the game instead, with OBS Studio's game capture, which anti-cheat software lets in. Everything else is recorded as Windows shows it. Overlays from other apps (Steam's, Discord's, a chat window on top) aren't in what game capture records. It's never used on a game that doesn't allow it, like Counter-Strike 2, nor on one that runs as administrator while Tempo doesn't. Off: everything as Windows shows it.";
 
 /// What a source with a Game capture switch records, for what its note
 /// says off records.

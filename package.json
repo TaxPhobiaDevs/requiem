@@ -1,5 +1,5 @@
 {
-  "name": "requiem-release",
+  "name": "tempo-release",
   "private": true,
   "description": "Release tooling only (semantic-release); the app is Rust.",
   "devDependencies": {

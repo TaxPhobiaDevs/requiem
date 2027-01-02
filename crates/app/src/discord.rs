@@ -1,4 +1,4 @@
-//! "Clipping osu! with Requiem" on your Discord profile while Requiem
+//! "Clipping osu! with Tempo" on your Discord profile while Tempo
 //! clips or records a game (unless turned off in Settings).
 //! Nothing without a game: clipping runs all day in the
 //! tray, and "Clipping" alone on a profile for hours says nothing (and is what
@@ -23,11 +23,11 @@ use discord_rich_presence::activity::{Activity, Assets, Timestamps};
 use discord_rich_presence::{DiscordIpc, DiscordIpcClient};
 use serde::{Deserialize, Serialize};
 
-/// Requiem's application in Discord's developer portal, none yet. To add it,
+/// Tempo's application in Discord's developer portal, none yet. To add it,
 /// create one with an art asset `logo` (`assets/discord-logo.png`) and put its
 /// id here; until then nothing connects and Settings doesn't show the switch.
 pub(crate) const CLIENT_ID: Option<&str> = None;
-/// Its art asset with the Requiem logo.
+/// Its art asset with the Tempo logo.
 const LOGO: &str = "logo";
 /// While wanted but not connected (Discord not running yet), try again this often.
 const RETRY_EVERY: Duration = Duration::from_secs(15);
@@ -142,13 +142,13 @@ fn run(rx: mpsc::Receiver<Option<Status>>, connected: Arc<AtomicBool>) {
 fn activity<'a>(status: &'a Status, icon: Option<&'a str>) -> Activity<'a> {
     let doing = if status.streaming { "Streaming" } else if status.recording { "Recording" } else { "Clipping" };
     // As Medal does it: the activity is named after the game ("osu! with
-    // Requiem") instead of the app, so it reads like the game itself.
+    // Tempo") instead of the app, so it reads like the game itself.
     let g = &status.game;
-    let (name, details) = (format!("{} with Requiem", g.name), format!("{doing} {} with Requiem", g.name));
+    let (name, details) = (format!("{} with Tempo", g.name), format!("{doing} {} with Tempo", g.name));
     let assets = match icon {
-        // The game's picture, with Requiem as the badge in its corner.
-        Some(icon) => Assets::new().large_image(icon).large_text(g.name.as_str()).small_image(LOGO).small_text("Requiem"),
-        None => Assets::new().large_image(LOGO).large_text("Requiem"),
+        // The game's picture, with Tempo as the badge in its corner.
+        Some(icon) => Assets::new().large_image(icon).large_text(g.name.as_str()).small_image(LOGO).small_text("Tempo"),
+        None => Assets::new().large_image(LOGO).large_text("Tempo"),
     };
     // In seconds: Discord takes milliseconds as seconds (whatever the crate
     // says), and a start that far ahead shows a timer stuck at 0:00.
@@ -315,7 +315,7 @@ pub fn icon_address(icon: &str) -> Option<String> {
 }
 
 fn games_cache() -> Option<PathBuf> {
-    dirs::cache_dir().map(|d| d.join("requiem").join("discord-games-6.json"))
+    dirs::cache_dir().map(|d| d.join("tempo").join("discord-games-6.json"))
 }
 
 /// Discord's games, from our cache while it's fresh, else downloaded (and cached).
@@ -492,7 +492,7 @@ mod tests {
         assert_eq!(resolve(java, ""), None);
     }
 
-    /// Downloads Discord's real list: `cargo test -p requiem discord -- --ignored`.
+    /// Downloads Discord's real list: `cargo test -p tempo discord -- --ignored`.
     #[test]
     #[ignore = "network"]
     fn finds_games_by_executable() {

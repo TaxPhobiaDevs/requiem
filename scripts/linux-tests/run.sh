@@ -31,12 +31,12 @@ fi
 
 for t in "${tests[@]}"; do
     m=$(machine "$t")
-    docker build -q -t "requiem-test-$m" -f "$here/$m.Dockerfile" "$here" >/dev/null || { echo "couldn't build the $m machine"; exit 1; }
+    docker build -q -t "tempo-test-$m" -f "$here/$m.Dockerfile" "$here" >/dev/null || { echo "couldn't build the $m machine"; exit 1; }
     echo "=== $t (on $m)"
     # Builds go to a volume per machine, so each test doesn't rebuild everything.
     docker run --rm \
         -v "$root":/src -v "$out":/out -v "$here/$t.sh":/test.sh \
-        -v "requiem-test-target-$m":/target -v "requiem-test-cargo":/root/.cargo/registry \
+        -v "tempo-test-target-$m":/target -v "tempo-test-cargo":/root/.cargo/registry \
         -e CARGO_TARGET_DIR=/target -e GRANT=1 -e TRAY=1 \
-        "requiem-test-$m" bash /test.sh 2>&1 | grep -vE 'pw\.conf|conf\.c|PipeWire: Creation failed'
+        "tempo-test-$m" bash /test.sh 2>&1 | grep -vE 'pw\.conf|conf\.c|PipeWire: Creation failed'
 done

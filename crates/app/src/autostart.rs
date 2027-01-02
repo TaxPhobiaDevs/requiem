@@ -1,4 +1,4 @@
-//! Starting Requiem with the computer: the user's startup list on Windows
+//! Starting Tempo with the computer: the user's startup list on Windows
 //! (the registry's Run key, no admin needed), a login item (LaunchAgent) on
 //! macOS, an autostart entry on Linux. It starts in the tray (`--background`),
 //! or with its window open if Settings' Start in the tray is off: that's read
@@ -27,7 +27,7 @@ pub fn label() -> &'static str {
     }
 }
 
-/// Whether Requiem starts with the computer now.
+/// Whether Tempo starts with the computer now.
 pub fn is_on() -> bool {
     imp::is_on()
 }
@@ -52,13 +52,13 @@ fn not_installed(exe: &std::path::Path) -> Option<&'static str> {
         return Some("only the installed app can start with the computer");
     }
     if cfg!(target_os = "macos") && (exe.starts_with("/Volumes") || exe.components().any(|c| c.as_os_str() == "AppTranslocation")) {
-        return Some("move Requiem to Applications first");
+        return Some("move Tempo to Applications first");
     }
     None
 }
 
 /// A new install's first launch (see `RecordSettings::autostart_pending`):
-/// Requiem starts with the computer from now on, in the tray, as a clipper
+/// Tempo starts with the computer from now on, in the tray, as a clipper
 /// only saves what happens while it runs. It's the one time the entry changes
 /// without the switch being flipped, besides uninstalling on Windows (the
 /// installer's hook, in `main`, takes it away). Not on a Linux desktop without a
@@ -89,7 +89,7 @@ mod imp {
     use windows::core::HSTRING;
 
     const KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
-    const NAME: &str = "Requiem";
+    const NAME: &str = "Tempo";
 
     pub fn is_on() -> bool {
         let (key, name) = (HSTRING::from(KEY), HSTRING::from(NAME));
@@ -115,7 +115,7 @@ mod imp {
 #[cfg(target_os = "macos")]
 mod imp {
     fn plist() -> Option<std::path::PathBuf> {
-        Some(dirs::home_dir()?.join("Library").join("LaunchAgents").join("com.requiem.app.plist"))
+        Some(dirs::home_dir()?.join("Library").join("LaunchAgents").join("com.tempo.app.plist"))
     }
 
     pub fn is_on() -> bool {
@@ -131,7 +131,7 @@ mod imp {
             };
         }
         let xml = format!(
-            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict>\n<key>Label</key><string>com.requiem.app</string>\n<key>ProgramArguments</key><array><string>{}</string><string>{}</string></array>\n<key>RunAtLoad</key><true/>\n</dict></plist>\n",
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict>\n<key>Label</key><string>com.tempo.app</string>\n<key>ProgramArguments</key><array><string>{}</string><string>{}</string></array>\n<key>RunAtLoad</key><true/>\n</dict></plist>\n",
             exe.display(),
             super::BACKGROUND
         );
@@ -143,7 +143,7 @@ mod imp {
 #[cfg(not(any(windows, target_os = "macos")))]
 mod imp {
     fn entry() -> Option<std::path::PathBuf> {
-        Some(dirs::config_dir()?.join("autostart").join("requiem.desktop"))
+        Some(dirs::config_dir()?.join("autostart").join("tempo.desktop"))
     }
 
     pub fn is_on() -> bool {
@@ -161,7 +161,7 @@ mod imp {
         // KDE gives its screencast and window list to the first entry it finds
         // whose Exec is us, so this one asks for them too, like the app's own.
         let desktop = format!(
-            "[Desktop Entry]\nType=Application\nName=Requiem\nExec=\"{}\" {}\nX-GNOME-Autostart-enabled=true\nX-KDE-Wayland-Interfaces=zkde_screencast_unstable_v1,org_kde_plasma_window_management\n",
+            "[Desktop Entry]\nType=Application\nName=Tempo\nExec=\"{}\" {}\nX-GNOME-Autostart-enabled=true\nX-KDE-Wayland-Interfaces=zkde_screencast_unstable_v1,org_kde_plasma_window_management\n",
             exe.display(),
             super::BACKGROUND
         );
@@ -179,13 +179,13 @@ mod tests {
     /// own, nor a Mac app opened from its disk image or from Downloads.
     #[test]
     fn only_the_installed_app_starts_with_the_computer() {
-        assert!(not_installed(Path::new("/home/me/requiem/target/release/requiem")).is_some());
-        assert!(not_installed(Path::new(r"C:\Users\me\AppData\Local\Requiem\current\requiem.exe")).is_none());
-        assert!(not_installed(Path::new("/Applications/Requiem.app/Contents/MacOS/requiem")).is_none());
-        assert!(not_installed(Path::new("/home/me/Apps/Requiem/requiem")).is_none());
+        assert!(not_installed(Path::new("/home/me/tempo/target/release/tempo")).is_some());
+        assert!(not_installed(Path::new(r"C:\Users\me\AppData\Local\Tempo\current\tempo.exe")).is_none());
+        assert!(not_installed(Path::new("/Applications/Tempo.app/Contents/MacOS/tempo")).is_none());
+        assert!(not_installed(Path::new("/home/me/Apps/Tempo/tempo")).is_none());
         let mac = cfg!(target_os = "macos");
-        assert_eq!(not_installed(Path::new("/Volumes/Requiem/Requiem.app/Contents/MacOS/requiem")).is_some(), mac);
-        let downloaded = "/private/var/folders/x1/abc/T/AppTranslocation/0F1E/d/Requiem.app/Contents/MacOS/requiem";
+        assert_eq!(not_installed(Path::new("/Volumes/Tempo/Tempo.app/Contents/MacOS/tempo")).is_some(), mac);
+        let downloaded = "/private/var/folders/x1/abc/T/AppTranslocation/0F1E/d/Tempo.app/Contents/MacOS/tempo";
         assert_eq!(not_installed(Path::new(downloaded)).is_some(), mac);
     }
 }

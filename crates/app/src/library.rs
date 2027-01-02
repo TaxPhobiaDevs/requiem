@@ -236,9 +236,9 @@ pub(crate) enum Action {
     Drop(Vec<PathBuf>, DropOn),
     Share(PathBuf, ShareChoice),
     /// Write these clips, with their edits, markers and collections, to a
-    /// `.requiem` file (for another library).
+    /// `.tempo` file (for another library).
     Export(Vec<PathBuf>),
-    /// Ask for `.requiem` files and import their clips.
+    /// Ask for `.tempo` files and import their clips.
     Import,
     Rename(PathBuf),
     Open(PathBuf),
@@ -814,7 +814,7 @@ pub(crate) enum ShareChoice {
     Sheet(Pos2),
     Reveal,
     Mp3,
-    /// To a `.requiem` file, with its edit, markers and collections.
+    /// To a `.tempo` file, with its edit, markers and collections.
     Export,
 }
 
@@ -981,7 +981,7 @@ mod tests {
     }
 }
 
-/// The days folded away in the library, kept in its `.requiem` folder so
+/// The days folded away in the library, kept in its `.tempo` folder so
 /// they stay folded next time. A new day starts open.
 pub(crate) struct FoldedDays {
     lib: PathBuf,
@@ -1072,7 +1072,7 @@ mod scale_tests {
     use std::time::{Instant, SystemTime};
 
     /// What the library does every frame, timed on a big library:
-    /// `cargo test -p requiem library_frame_cost -- --ignored --nocapture`.
+    /// `cargo test -p tempo library_frame_cost -- --ignored --nocapture`.
     #[test]
     #[ignore]
     fn library_frame_cost() {

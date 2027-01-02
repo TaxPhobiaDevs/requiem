@@ -20,18 +20,18 @@ spec.loader.exec_module(stats)
 # A release's files, each with its download count.
 V080 = {
     "assets.win.json": 1,
-    "Requiem-0.7.0-full.nupkg": 2,
-    "Requiem-0.8.0-delta.nupkg": 353,
-    "Requiem-0.8.0-full.nupkg": 9,
-    "Requiem-linux-x64.tar.gz": 35,
-    "Requiem-linux-x64.tar.gz.sha256": 16,
-    "Requiem-mac-arm64.dmg": 47,
-    "Requiem-mac-arm64.zip": 12,
-    "Requiem-mac-arm64.zip.sha256": 11,
-    "Requiem-web-engine-linux-x64-156.0.26.tar.xz": 3,
-    "Requiem-web-engine-linux-x64-156.0.26.tar.xz.sha256": 2,
-    "Requiem-win-Portable.zip": 5,
-    "Requiem-win-Setup.exe": 186,
+    "Tempo-0.7.0-full.nupkg": 2,
+    "Tempo-0.8.0-delta.nupkg": 353,
+    "Tempo-0.8.0-full.nupkg": 9,
+    "Tempo-linux-x64.tar.gz": 35,
+    "Tempo-linux-x64.tar.gz.sha256": 16,
+    "Tempo-mac-arm64.dmg": 47,
+    "Tempo-mac-arm64.zip": 12,
+    "Tempo-mac-arm64.zip.sha256": 11,
+    "Tempo-web-engine-linux-x64-156.0.26.tar.xz": 3,
+    "Tempo-web-engine-linux-x64-156.0.26.tar.xz.sha256": 2,
+    "Tempo-win-Portable.zip": 5,
+    "Tempo-win-Setup.exe": 186,
     "RELEASES": 2,
     "releases.win.json": 33262,
 }
@@ -52,39 +52,39 @@ class WhatCounts(unittest.TestCase):
         self.assertEqual(stats.installs(V080), {"windows": 191, "macos": 48, "linux": 19})
 
     def test_more_checksums_than_downloads_isnt_below_zero(self):
-        files = {"Requiem-mac-arm64.zip": 1, "Requiem-mac-arm64.zip.sha256": 2}
+        files = {"Tempo-mac-arm64.zip": 1, "Tempo-mac-arm64.zip.sha256": 2}
         self.assertEqual(stats.installs(files)["macos"], 0)
 
     def test_every_file_of_a_release_is_known(self):
         self.assertEqual([n for n in V080 if stats.platform_of(n) is None and not stats.left_out(n)], [])
-        self.assertFalse(stats.left_out("Requiem-linux-x64.AppImage"))
-        files = {"Requiem-linux-x64.AppImage": 5, "Requiem-linux-x64.AppImage.sha256": 2}
+        self.assertFalse(stats.left_out("Tempo-linux-x64.AppImage"))
+        files = {"Tempo-linux-x64.AppImage": 5, "Tempo-linux-x64.AppImage.sha256": 2}
         self.assertEqual(stats.installs(files)["linux"], 3)
 
 
 class Merge(unittest.TestCase):
     def test_a_deleted_release_keeps_its_downloads(self):
-        before = stats.merge({}, {"v1": release("2026-10-01T00:00:00Z", {"Requiem-win-Setup.exe": 10})})
+        before = stats.merge({}, {"v1": release("2026-10-01T00:00:00Z", {"Tempo-win-Setup.exe": 10})})
         merged = stats.merge(before, {})
         self.assertTrue(merged["v1"]["gone"])
         self.assertEqual(stats.totals(merged)["windows"], 10)
 
     def test_a_file_uploaded_again_carries_what_it_had(self):
-        before = stats.merge({}, {"v1": release("2026-10-01T00:00:00Z", {"Requiem-win-Setup.exe": 10}, {"Requiem-win-Setup.exe": 1})})
+        before = stats.merge({}, {"v1": release("2026-10-01T00:00:00Z", {"Tempo-win-Setup.exe": 10}, {"Tempo-win-Setup.exe": 1})})
         # GitHub's count starts over: 4 since, under a new id.
-        merged = stats.merge(before, {"v1": release("2026-10-01T00:00:00Z", {"Requiem-win-Setup.exe": 4}, {"Requiem-win-Setup.exe": 2})})
-        self.assertEqual(merged["v1"]["files"]["Requiem-win-Setup.exe"], 14)
+        merged = stats.merge(before, {"v1": release("2026-10-01T00:00:00Z", {"Tempo-win-Setup.exe": 4}, {"Tempo-win-Setup.exe": 2})})
+        self.assertEqual(merged["v1"]["files"]["Tempo-win-Setup.exe"], 14)
         # And again: the 14 are carried, not just the first 10.
-        again = stats.merge(merged, {"v1": release("2026-10-01T00:00:00Z", {"Requiem-win-Setup.exe": 1}, {"Requiem-win-Setup.exe": 3})})
-        self.assertEqual(again["v1"]["files"]["Requiem-win-Setup.exe"], 15)
+        again = stats.merge(merged, {"v1": release("2026-10-01T00:00:00Z", {"Tempo-win-Setup.exe": 1}, {"Tempo-win-Setup.exe": 3})})
+        self.assertEqual(again["v1"]["files"]["Tempo-win-Setup.exe"], 15)
         # Later counts add to it.
-        later = stats.merge(again, {"v1": release("2026-10-01T00:00:00Z", {"Requiem-win-Setup.exe": 6}, {"Requiem-win-Setup.exe": 3})})
-        self.assertEqual(later["v1"]["files"]["Requiem-win-Setup.exe"], 20)
+        later = stats.merge(again, {"v1": release("2026-10-01T00:00:00Z", {"Tempo-win-Setup.exe": 6}, {"Tempo-win-Setup.exe": 3})})
+        self.assertEqual(later["v1"]["files"]["Tempo-win-Setup.exe"], 20)
 
     def test_a_file_taken_out_keeps_its_downloads(self):
-        files = {"Requiem-win-Setup.exe": 10, "Requiem-mac-arm64.dmg": 5}
+        files = {"Tempo-win-Setup.exe": 10, "Tempo-mac-arm64.dmg": 5}
         before = stats.merge({}, {"v1": release("2026-10-01T00:00:00Z", files)})
-        merged = stats.merge(before, {"v1": release("2026-10-01T00:00:00Z", {"Requiem-win-Setup.exe": 11})})
+        merged = stats.merge(before, {"v1": release("2026-10-01T00:00:00Z", {"Tempo-win-Setup.exe": 11})})
         self.assertEqual(stats.totals(merged), {"windows": 11, "macos": 5, "linux": 0})
 
     def test_update_checks_are_the_most_any_feed_grew(self):
@@ -103,8 +103,8 @@ class Merge(unittest.TestCase):
 
 class Days(unittest.TestCase):
     RELEASES = {
-        "v1": release("2026-10-01T12:00:00Z", {"Requiem-win-Setup.exe": 10, "Requiem-linux-x64.tar.gz": 4, "releases.win.json": 900}),
-        "v2": release("2026-10-03T00:00:00Z", {"Requiem-win-Setup.exe": 30, "releases.win.json": 500}),
+        "v1": release("2026-10-01T12:00:00Z", {"Tempo-win-Setup.exe": 10, "Tempo-linux-x64.tar.gz": 4, "releases.win.json": 900}),
+        "v2": release("2026-10-03T00:00:00Z", {"Tempo-win-Setup.exe": 30, "releases.win.json": 500}),
     }
 
     def test_backfill_spreads_each_release_over_its_days(self):
@@ -138,7 +138,7 @@ class Days(unittest.TestCase):
             folder = Path(folder)
             stats.update(folder, self.RELEASES, at("2026-10-05T12:00:00"))
             later = {tag: {**r, "files": dict(r["files"])} for tag, r in self.RELEASES.items()}
-            later["v2"]["files"]["Requiem-win-Setup.exe"] += 1500
+            later["v2"]["files"]["Tempo-win-Setup.exe"] += 1500
             later["v1"]["files"]["releases.win.json"] += 70
             later["v2"]["files"]["releases.win.json"] += 70
             counts = stats.update(folder, later, at("2026-10-06T12:00:00"))

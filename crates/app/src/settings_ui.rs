@@ -117,7 +117,7 @@ impl Filter {
 /// it's on this system at all).
 fn group_matches(name: &str, f: &Filter) -> bool {
     match name {
-        "Clipping" => f.shows(&["clip length", "replay buffer duration", "start clipping when requiem opens", "auto start", "memory"]) || f.shows(STEAM_WORDS),
+        "Clipping" => f.shows(&["clip length", "replay buffer duration", "start clipping when tempo opens", "auto start", "memory"]) || f.shows(STEAM_WORDS),
         "Video" => f.shows(RESOLUTION_WORDS) || f.shows(SHAPE_WORDS),
         "Motion" => f.shows(FPS_WORDS) || capture::frame_blending() && f.shows(BLEND_WORDS),
         "File" => f.shows(CODEC_WORDS) || f.shows(QUALITY_WORDS) || f.shows(ENCODER_WORDS) || f.shows(FORMAT_WORDS),
@@ -380,8 +380,8 @@ impl App {
                     self.length_field(ui);
                 });
             }
-            if f.shows(&["start clipping when requiem opens", "auto start"]) {
-                l.row(Row::new("Start clipping when Requiem opens"), |ui| ui_kit::switch(ui, &mut self.settings.auto_start_buffer));
+            if f.shows(&["start clipping when tempo opens", "auto start"]) {
+                l.row(Row::new("Start clipping when Tempo opens"), |ui| ui_kit::switch(ui, &mut self.settings.auto_start_buffer));
             }
             if f.shows(STEAM_WORDS) {
                 l.row(Row::new("Pause while Steam records").tip("Pause while Steam records", STEAM_TIP).note(self.steam_note()), |ui| ui_kit::switch(ui, &mut self.settings.pause_for_steam));
@@ -1036,7 +1036,7 @@ impl App {
         }
     }
 
-    /// macOS: what Requiem needs macOS to allow, whether it's allowed,
+    /// macOS: what Tempo needs macOS to allow, whether it's allowed,
     /// and a way to allow what isn't. Nothing here nags: a permission left
     /// off only shows as off when someone looks.
     #[cfg(target_os = "macos")]
@@ -1108,7 +1108,7 @@ impl App {
         let mut listen_to = None;
         ui_kit::list(ui, "voice", |l| {
             if f.shows(&["save by voice", "speech", "command", "voice", "listen to", "microphone"]) {
-                l.row(Row::new("Save by voice").tip("Save by voice", "While clipping, say the phrase to save a clip. While recording, say it to mark the moment. Listening happens on this computer, for this phrase only. It isn't taken while Requiem plays a clip, which may say it.").note(note), |ui| ui_kit::switch(ui, &mut self.settings.voice_clip));
+                l.row(Row::new("Save by voice").tip("Save by voice", "While clipping, say the phrase to save a clip. While recording, say it to mark the moment. Listening happens on this computer, for this phrase only. It isn't taken while Tempo plays a clip, which may say it.").note(note), |ui| ui_kit::switch(ui, &mut self.settings.voice_clip));
                 l.well("voice_well", voice_on && !mics.is_empty(), |l| {
                     let name = mics.iter().find(|m| heard.as_ref() == Some(&m.0)).map(|m| m.1.clone()).unwrap_or_default();
                     let tip = "The microphone the command is heard through: the one you speak into. One that also hears what the computer plays (an audio interface's playback, or speakers without headphones) hears clips and games say it too.";
@@ -1191,11 +1191,11 @@ impl App {
                 let note = match (self.settings.run_as_admin, elevated) {
                     _ if turning.is_some() => "Waiting for you to allow it in Windows' prompt",
                     (true, true) => "Running as administrator",
-                    (true, false) => "Starts as administrator the next time Requiem starts",
+                    (true, false) => "Starts as administrator the next time Tempo starts",
                     (false, true) => "Running as administrator now: it was started that way",
                     (false, false) => "",
                 };
-                let tip = "A game that runs as administrator keeps its keys and its picture from programs that don't: Requiem's shortcuts don't work while it's in front, and game capture can't get into it. As administrator, they do. Windows asks once to allow it, and again to turn it off; Requiem then starts this way by itself. While it runs as administrator, files can't be dropped into it from other programs.";
+                let tip = "A game that runs as administrator keeps its keys and its picture from programs that don't: Tempo's shortcuts don't work while it's in front, and game capture can't get into it. As administrator, they do. Windows asks once to allow it, and again to turn it off; Tempo then starts this way by itself. While it runs as administrator, files can't be dropped into it from other programs.";
                 let mut on = turning.unwrap_or(self.settings.run_as_admin);
                 let (r, _) = l.row(Row::new("Run as administrator").tip("Run as administrator", tip).note(note), |ui| ui_kit::switch(ui, &mut on));
                 if r.changed() && turning.is_none() {
@@ -1231,7 +1231,7 @@ impl App {
                     (true, true) if self.presence.connected() => "Showing on Discord",
                     (true, true) => "Discord isn't running",
                 };
-                let tip = "While Requiem clips a game, your Discord profile shows “Clipping osu! with Requiem”. Needs Discord running.";
+                let tip = "While Tempo clips a game, your Discord profile shows “Clipping osu! with Tempo”. Needs Discord running.";
                 l.row(Row::new("Discord activity").tip("Discord activity", tip).note(note), |ui| ui_kit::switch(ui, &mut self.settings.discord_presence));
             }
         });
@@ -1284,13 +1284,13 @@ impl App {
             Status::Checking => "Checking for updates…".to_owned(),
             Status::Downloading(p) => format!("Downloading an update… {p}%"),
             Status::UpToDate => "You have the latest version.".to_owned(),
-            Status::Ready(v) => format!("Version {v} is ready and installs when you quit Requiem."),
+            Status::Ready(v) => format!("Version {v} is ready and installs when you quit Tempo."),
             Status::Failed(e) => e.clone(),
         };
         let idle = self.rec_state.idle();
         ui_kit::list(ui, "about", |l| {
             if f.shows(&["update", "version", "what's new"]) {
-                let title = format!("Requiem {}", self.updater.version());
+                let title = format!("Tempo {}", self.updater.version());
                 l.row(Row::new(&title).note(line.clone()), |ui| {
                     if Btn::ghost("What's new").small().show(ui).clicked() {
                         self.open_whats_new(ui.ctx());
@@ -1669,7 +1669,7 @@ impl App {
                 ui.set_width(width);
                 let p = theme::pal(ui);
                 let t = self.settings.game_titles.clone();
-                ui.add(egui::Label::new(theme::text("Clips get named after what happened in the game, for games that tell Requiem. Clips where nothing happened keep their time.", theme::T_BODY, W::Regular).color(p.text2)).wrap());
+                ui.add(egui::Label::new(theme::text("Clips get named after what happened in the game, for games that tell Tempo. Clips where nothing happened keep their time.", theme::T_BODY, W::Regular).color(p.text2)).wrap());
                 ui.add_space(18.0);
                 ui.label(theme::text("Your clips will be called", theme::T_BODY, W::Semibold).color(p.text2));
                 ui.add_space(6.0);
@@ -2024,7 +2024,7 @@ const ENCODER_WORDS: &[&str] = &["encoder", "hardware", "software", "gpu"];
 const FORMAT_WORDS: &[&str] = &["file format", "mp4", "mov", "container"];
 /// What finds Pause while Steam records in the search.
 const STEAM_WORDS: &[&str] = &["pause while steam records", "steam", "game recording", "background recording"];
-const STEAM_TIP: &str = "While Steam's own Game Recording is recording a game, Requiem stops clipping, so the game isn't recorded twice. When Steam stops, clipping starts again, if it was on. Start clipping yourself to clip anyway: it stays on until Steam's next recording. Recording and going live aren't paused.";
+const STEAM_TIP: &str = "While Steam's own Game Recording is recording a game, Tempo stops clipping, so the game isn't recorded twice. When Steam stops, clipping starts again, if it was on. Start clipping yourself to clip anyway: it stays on until Steam's next recording. Recording and going live aren't paused.";
 
 /// The screen capture setting shows: Windows, where there's a choice.
 const SCREEN_CAPTURE: bool = cfg!(target_os = "windows");
@@ -2053,7 +2053,7 @@ fn screen_capture_note(choice: settings::ScreenCapture, apps: bool, in_use: Opti
         Auto => "Uses Windows Graphics Capture here",
         Duplication => "No yellow border. Can't record a display on another graphics card",
         Wgc if auto_duplicates => "Windows 10 shows a yellow border around your screen with it",
-        Wgc => "Requiem's usual way here",
+        Wgc => "Tempo's usual way here",
     };
     (note.into(), false)
 }

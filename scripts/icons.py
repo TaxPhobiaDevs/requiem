@@ -2,7 +2,7 @@
 # requires-python = ">=3.10"
 # dependencies = ["resvg-py==0.6.0", "pillow==13.0.0"]
 # ///
-"""Make Requiem's icons from the mark's SVGs. Run it with scripts/icons.sh.
+"""Make Tempo's icons from the mark's SVGs. Run it with scripts/icons.sh.
 
 The mark is one path, `mark`: a spark cut out of a cut-cornered frame.
 glyph.svg is the mark; glyph-16, glyph-20 and glyph-24 are the same drawn on the
@@ -23,7 +23,7 @@ never scales one (that made them blurred):
   Shown as a template image, which macOS tints; while capturing the app colours
   it (tray_badge.rs).
 - macOS's app icon: icon-mac.svg, the mark on Apple's plate, icon-1024.png and
-  requiem.icns from it.
+  tempo.icns from it.
 - The empty library page (glyph.png): 512 px in the middle of a 768 canvas,
   tinted by the theme.
 - Discord's art asset (discord-logo.png): the plate, edge to edge.
@@ -200,7 +200,7 @@ def main() -> None:
     mac = mac_svg()
     write("icon-mac.svg", mac.encode())
     write("icon-1024.png", png(mac, 1024))
-    write("requiem.icns", icns(mac))
+    write("tempo.icns", icns(mac))
     write("discord-logo.png", plated(1024, edge=0, rounded=0))
     print("icons made")
 

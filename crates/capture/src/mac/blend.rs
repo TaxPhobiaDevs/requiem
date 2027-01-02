@@ -1315,7 +1315,7 @@ struct Steps {
 }
 
 /// Where frames wait, logged for every 5 s in which frames were skipped
-/// (every 5 s at `debug`: `REQUIEM_ENCODE_LOG=1`), as on Windows, so a log from a
+/// (every 5 s at `debug`: `TEMPO_ENCODE_LOG=1`), as on Windows, so a log from a
 /// Mac that can't keep up says what it's short of: how late frames were made
 /// and how long making one took, and which of its steps the slowest one's
 /// time went to; how long after a blended frame was closed the graphics card

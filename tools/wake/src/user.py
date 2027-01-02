@@ -63,4 +63,4 @@ if __name__ == "__main__":
     if len(sys.argv) > 1:
         main(sys.argv[1])
     else:  # the app's folder
-        main(os.path.join(os.environ["LOCALAPPDATA"], "requiem", "voice-samples"))
+        main(os.path.join(os.environ["LOCALAPPDATA"], "tempo", "voice-samples"))

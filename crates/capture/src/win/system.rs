@@ -59,11 +59,11 @@ pub(crate) fn com_init() {
 /// ("Audio", "Capture": tasks Windows defines): it's woken on time even
 /// while a game keeps every core busy. For threads that mostly sleep: a
 /// thread that doesn't is held back by the scheduler. Lasts as long as the
-/// thread. `REQUIEM_NO_MMCSS=1` leaves threads as they are. A failure is
+/// thread. `TEMPO_NO_MMCSS=1` leaves threads as they are. A failure is
 /// logged (the logger never waits: this is called from the threads that
 /// can't, audio's and the frame pacer).
 pub(crate) fn multimedia_thread(task: &str) {
-    if std::env::var_os("REQUIEM_NO_MMCSS").is_some() {
+    if std::env::var_os("TEMPO_NO_MMCSS").is_some() {
         return;
     }
     let mut index = 0u32;
@@ -726,7 +726,7 @@ pub fn foreground_exe() -> Option<String> {
 }
 
 /// Processes as apps: by executable, named by their file description, without
-/// shell processes (or Requiem itself, unless `with_own`), sorted by name.
+/// shell processes (or Tempo itself, unless `with_own`), sorted by name.
 fn apps_of(mut pids: Vec<u32>, with_own: bool) -> Vec<Device> {
     let own = std::process::id();
     if with_own {
@@ -1125,7 +1125,7 @@ pub(crate) fn runs_elevated(pid: u32) -> Option<bool> {
     elevated
 }
 
-/// Whether Requiem itself runs as administrator.
+/// Whether Tempo itself runs as administrator.
 pub(crate) fn elevated() -> bool {
     static OWN: OnceLock<bool> = OnceLock::new();
     *OWN.get_or_init(|| token_elevated(unsafe { GetCurrentProcess() }).unwrap_or(false))
@@ -1378,7 +1378,7 @@ mod tests {
     #[test]
     fn a_shut_process_is_still_found() {
         use std::os::windows::io::AsRawHandle;
-        // As Requiem runs: without the right to open any process, which
+        // As Tempo runs: without the right to open any process, which
         // CI's runner gives the tests (and nothing can be shut out from).
         turn_off_debug_privilege();
         let system = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());

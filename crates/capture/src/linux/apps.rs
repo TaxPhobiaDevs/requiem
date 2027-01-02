@@ -57,8 +57,8 @@ enum Source {
 fn source() -> Option<Source> {
     static SOURCE: std::sync::OnceLock<Option<Source>> = std::sync::OnceLock::new();
     *SOURCE.get_or_init(|| {
-        // `REQUIEM_APPS_X11`: the X server's windows even on KDE (to try them).
-        let x11_first = std::env::var_os("REQUIEM_APPS_X11").is_some();
+        // `TEMPO_APPS_X11`: the X server's windows even on KDE (to try them).
+        let x11_first = std::env::var_os("TEMPO_APPS_X11").is_some();
         if x11_first && x11_windows::available() {
             Some(Source::X11)
         } else if kwin::available() && kwin_windows::following() {

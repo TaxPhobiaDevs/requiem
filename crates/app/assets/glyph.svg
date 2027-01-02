@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 64 64" fill="#fff">
-  <!-- Requiem's mark: a spark cut out of a frame with two corners cut and two
+  <!-- Tempo's mark: a spark cut out of a frame with two corners cut and two
        rounded, the moment worth keeping. One path, only M L H V C Z (topbar.rs
        reads it). All the icons are made from it by scripts/icons.sh. -->
   <path id="mark" fill-rule="evenodd" d="M24 4H46C54 4 60 10 60 18V40L40 60H18C10 60 4 54 4 46V24Z M39 14L26 27L14 30L26 36L25 50L38 37L50 34L38 28Z"/>

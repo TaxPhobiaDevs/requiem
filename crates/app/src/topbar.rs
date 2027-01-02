@@ -5,7 +5,7 @@
 //! Left to right:
 //! - **The mark**, over the rail. Its arc takes the colour of what runs.
 //! - **The game now**: its icon and name, and what's happening. A click
-//!   chooses another, or the screen, or leaves it to Requiem (`games.rs`).
+//!   chooses another, or the screen, or leaves it to Tempo (`games.rs`).
 //! - What the capture or an update has to say, when there's something.
 //! - **The recorder**: a stop for each thing that runs, Record, the one
 //!   thing you'd do now (Save clip while clipping), and the rest under its ∨.
@@ -579,12 +579,12 @@ impl App {
         rect
     }
 
-    /// What can be captured: whatever Requiem finds, a game that's open, or
+    /// What can be captured: whatever Tempo finds, a game that's open, or
     /// the screen. For this session only.
     fn game_menu(&mut self, ui: &mut egui::Ui) {
         let pick = self.games.pick();
         let mut chosen = None;
-        let auto = "Requiem finds the game you're playing, and captures what the Sources page says";
+        let auto = "Tempo finds the game you're playing, and captures what the Sources page says";
         if Item::new("Auto").icon(icon::CROSSHAIR_SIMPLE).chosen(pick == Pick::Auto).tip(auto).show(ui).clicked() {
             chosen = Some(Pick::Auto);
         }

@@ -39,10 +39,10 @@ impl Status {
     /// The tray's tooltip.
     pub fn tooltip(self) -> &'static str {
         match self {
-            Self::Idle => "Requiem: not capturing",
-            Self::Clipping => "Requiem: clipping (replay buffer on)",
-            Self::Recording => "Requiem: recording",
-            Self::Streaming => "Requiem: streaming",
+            Self::Idle => "Tempo: not capturing",
+            Self::Clipping => "Tempo: clipping (replay buffer on)",
+            Self::Recording => "Tempo: recording",
+            Self::Streaming => "Tempo: streaming",
         }
     }
 }

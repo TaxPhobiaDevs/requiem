@@ -75,10 +75,10 @@ pub(crate) use present_warmup::PresentWarmup;
 pub fn init(state: Option<&RenderState>, ctx: &egui::Context) {
     let Some(s) = state else { return };
     let _ = RENDER.set(s.clone());
-    // `REQUIEM_DEV_PREVIEW_COPY=1`: the live preview through memory, as where
+    // `TEMPO_DEV_PREVIEW_COPY=1`: the live preview through memory, as where
     // its frames can't be shared, to compare the two.
     #[cfg(windows)]
-    if std::env::var_os("REQUIEM_DEV_PREVIEW_COPY").is_none() {
+    if std::env::var_os("TEMPO_DEV_PREVIEW_COPY").is_none() {
         capture::preview::share_frames_on(share_luid());
     }
     let (s, ctx) = (s.clone(), ctx.clone());
@@ -1062,7 +1062,7 @@ mod tests {
     /// The two passes draw what the one pass did (the shader before them,
     /// worked through on the CPU), shrunk, at 1:1 and enlarged, RGBA and
     /// NV12: within a level, the 16-bit rows' rounding.
-    /// `cargo test -p requiem two_passes -- --ignored --nocapture`
+    /// `cargo test -p tempo two_passes -- --ignored --nocapture`
     #[test]
     #[ignore = "needs a graphics card"]
     fn two_passes_match_one() {
@@ -1122,7 +1122,7 @@ mod tests {
     }
 
     /// A live preview frame (a ScreenCaptureKit buffer) opens as textures.
-    /// `cargo test -p requiem sck_preview -- --ignored --nocapture`
+    /// `cargo test -p tempo sck_preview -- --ignored --nocapture`
     #[cfg(target_os = "macos")]
     #[test]
     #[ignore]
@@ -1153,13 +1153,13 @@ mod tests {
 
     /// A decoded NV12 frame drawn by the real filter matches ffmpeg's
     /// conversion of the same frame: at 1:1 and shrunk (Lanczos both).
-    /// `REQUIEM_TEST_CLIP=<mp4> cargo test -p requiem nv12 -- --ignored --nocapture`
+    /// `TEMPO_TEST_CLIP=<mp4> cargo test -p tempo nv12 -- --ignored --nocapture`
     #[cfg(target_os = "macos")]
     #[test]
     #[ignore]
     fn nv12_matches_ffmpeg() {
         use capture::decode::{Decoder, Output};
-        let clip = std::path::PathBuf::from(std::env::var("REQUIEM_TEST_CLIP").expect("REQUIEM_TEST_CLIP"));
+        let clip = std::path::PathBuf::from(std::env::var("TEMPO_TEST_CLIP").expect("TEMPO_TEST_CLIP"));
         let frame: u64 = 600;
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor { backends: wgpu::Backends::METAL, ..wgpu::InstanceDescriptor::new_without_display_handle() });
         let adapter = pollster::block_on(instance.request_adapter(&Default::default())).expect("adapter");
@@ -1195,7 +1195,7 @@ mod tests {
 
     /// A frame ffmpeg decoded to NV12, uploaded and drawn by the real filter,
     /// matches ffmpeg's own conversion of it: at 1:1 and shrunk (Lanczos both).
-    /// `cargo test -p requiem uploaded -- --ignored --nocapture`
+    /// `cargo test -p tempo uploaded -- --ignored --nocapture`
     #[test]
     #[ignore = "needs a graphics card"]
     fn uploaded_nv12_matches_ffmpeg() {
@@ -1245,10 +1245,10 @@ mod tests {
     /// into textures as the player does and drawn by the real filter,
     /// matches ffmpeg's own conversion of it: at 1:1 and shrunk (Lanczos
     /// both). A height that isn't a whole number of macroblocks (1080).
-    /// `cargo test -p requiem card_frame -- --ignored --nocapture`
+    /// `cargo test -p tempo card_frame -- --ignored --nocapture`
     #[cfg(target_os = "linux")]
     #[test]
-    #[ignore = "needs a card that decodes (REQUIEM_DECODE=vaapi for VA-API)"]
+    #[ignore = "needs a card that decodes (TEMPO_DECODE=vaapi for VA-API)"]
     fn card_frame_matches_ffmpeg() {
         let dir = std::env::temp_dir().join(format!("hc-card-frame-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -1360,7 +1360,7 @@ mod tests {
 
     /// A red frame lights the stage red; a cut to blue fades rather than
     /// flips; drawn big, the light is smooth (no step between neighbours).
-    /// `cargo test -p requiem stage_light -- --ignored --nocapture`
+    /// `cargo test -p tempo stage_light -- --ignored --nocapture`
     #[test]
     #[ignore = "needs a graphics card"]
     fn stage_light() {
@@ -1392,7 +1392,7 @@ mod tests {
 
     /// What the light costs next to drawing the frame itself: a 2560×1440
     /// NV12 frame, each timed over many runs on the GPU.
-    /// `cargo test -p requiem stage_light_cost -- --ignored --nocapture`
+    /// `cargo test -p tempo stage_light_cost -- --ignored --nocapture`
     #[test]
     #[ignore = "needs a graphics card"]
     fn stage_light_cost() {

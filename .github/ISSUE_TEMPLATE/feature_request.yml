@@ -1,5 +1,5 @@
 name: Feature request
-description: An idea for something Requiem could do.
+description: An idea for something Tempo could do.
 labels: [enhancement]
 body:
   - type: textarea

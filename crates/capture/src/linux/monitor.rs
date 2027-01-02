@@ -80,8 +80,8 @@ fn run(device: &str, channel: Arc<Channel>, latency_us: Arc<AtomicU32>, ready: &
             *pw::keys::MEDIA_TYPE => "Audio",
             *pw::keys::MEDIA_CATEGORY => category,
             *pw::keys::MEDIA_ROLE => "Production",
-            *pw::keys::APP_NAME => "Requiem",
-            *pw::keys::NODE_DESCRIPTION => "Requiem: Listen",
+            *pw::keys::APP_NAME => "Tempo",
+            *pw::keys::NODE_DESCRIPTION => "Tempo: Listen",
             *pw::keys::NODE_LATENCY => format!("{QUANTUM}/{RATE}"),
         }
     };
@@ -89,7 +89,7 @@ fn run(device: &str, channel: Arc<Channel>, latency_us: Arc<AtomicU32>, ready: &
     // The mic, as it's recorded: Mono and noise removal (a frame, 10 ms, later).
     let mut input_props = props("Capture");
     input_props.insert("target.object", device);
-    let input = pw::stream::StreamRc::new(core.clone(), "requiem-listen-in", input_props)?;
+    let input = pw::stream::StreamRc::new(core.clone(), "tempo-listen-in", input_props)?;
     let mut sides = crate::mixer::Mono::new(channel.mono_flag());
     let mut denoise = crate::mixer::Denoise::new(channel.denoise_mode());
     let mut frames = Vec::new();
@@ -116,7 +116,7 @@ fn run(device: &str, channel: Arc<Channel>, latency_us: Arc<AtomicU32>, ready: &
         .register()?;
 
     // To the default output, at the source's volume.
-    let output = pw::stream::StreamRc::new(core.clone(), "requiem-listen-out", props("Playback"))?;
+    let output = pw::stream::StreamRc::new(core.clone(), "tempo-listen-out", props("Playback"))?;
     let mut last = 0.0f32;
     let mut smooth = 0.0f32;
     let q = queue.clone();

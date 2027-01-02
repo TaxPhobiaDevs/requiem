@@ -24,8 +24,8 @@ use std::process::Command;
 use anyhow::{Context, Result, bail};
 use sha2::{Digest, Sha256};
 
-const TARBALL: &str = "Requiem-linux-x64.tar.gz";
-const APPIMAGE: &str = "Requiem-linux-x64.AppImage";
+const TARBALL: &str = "Tempo-linux-x64.tar.gz";
+const APPIMAGE: &str = "Tempo-linux-x64.AppImage";
 
 /// The AppImage this copy runs from, if it runs from one.
 fn appimage() -> Option<PathBuf> {
@@ -39,7 +39,7 @@ fn appimage_of(exe: &Path, appimage: PathBuf, appdir: &Path) -> Option<PathBuf> 
     (!appdir.as_os_str().is_empty() && exe.starts_with(appdir)).then_some(appimage)
 }
 
-/// What starts Requiem again, for the desktop's and autostart entries: an
+/// What starts Tempo again, for the desktop's and autostart entries: an
 /// AppImage's own binary is in a mount that's gone once it quits, so there
 /// it's the AppImage.
 pub fn program() -> std::io::Result<PathBuf> {
@@ -59,7 +59,7 @@ pub fn install_path() -> Option<PathBuf> {
         return None;
     }
     // A release folder has the desktop entry beside the binary.
-    if !dir.join("io.github.taxphobiadevs.Requiem.desktop").is_file() {
+    if !dir.join("io.github.taxphobiadevs.Tempo.desktop").is_file() {
         return None;
     }
     Some(dir)
@@ -67,7 +67,7 @@ pub fn install_path() -> Option<PathBuf> {
 
 /// Where an update to `install` is downloaded, beside it.
 fn staging(install: &Path) -> Option<PathBuf> {
-    let name = if install.is_file() { ".requiem-appimage-update" } else { ".requiem-update" };
+    let name = if install.is_file() { ".tempo-appimage-update" } else { ".tempo-update" };
     Some(install.parent()?.join(name))
 }
 
@@ -75,7 +75,7 @@ fn staging(install: &Path) -> Option<PathBuf> {
 /// downloaded) can be written: not when it's somewhere like /opt.
 pub fn writable(install: &Path) -> bool {
     let probe = |d: &Path| {
-        let f = d.join(format!(".requiem-write-test-{}", std::process::id()));
+        let f = d.join(format!(".tempo-write-test-{}", std::process::id()));
         let ok = std::fs::write(&f, b"").is_ok();
         let _ = std::fs::remove_file(&f);
         ok
@@ -119,13 +119,13 @@ pub fn download(release: &Release, install: &Path, mut progress: impl FnMut(u8))
     let _ = std::fs::remove_dir_all(&staging);
     std::fs::create_dir_all(&staging).context("can't write next to the app")?;
 
-    let expected = ureq::get(&release.checksum).header("User-Agent", "Requiem-updater").call()?.body_mut().read_to_string()?;
+    let expected = ureq::get(&release.checksum).header("User-Agent", "Tempo-updater").call()?.body_mut().read_to_string()?;
     let expected = expected.split_whitespace().next().unwrap_or_default().to_ascii_lowercase();
     if expected.len() != 64 {
         bail!("the release's checksum file is malformed");
     }
 
-    let mut response = ureq::get(&release.download).header("User-Agent", "Requiem-updater").call()?;
+    let mut response = ureq::get(&release.download).header("User-Agent", "Tempo-updater").call()?;
     let total = response.headers().get("content-length").and_then(|v| v.to_str().ok()?.parse::<u64>().ok());
     let mut body = response.body_mut().with_config().limit(1 << 30).reader();
     let file_path = staging.join("download");
@@ -172,11 +172,11 @@ pub fn download(release: &Release, install: &Path, mut progress: impl FnMut(u8))
         bail!("couldn't unpack the update");
     }
     let _ = std::fs::remove_file(&file_path);
-    if !partial.join("Requiem-linux-x64").join("requiem").is_file() {
+    if !partial.join("Tempo-linux-x64").join("tempo").is_file() {
         bail!("the update doesn't contain the app");
     }
-    let unpacked = staging.join("Requiem-linux-x64");
-    std::fs::rename(partial.join("Requiem-linux-x64"), &unpacked)?;
+    let unpacked = staging.join("Tempo-linux-x64");
+    std::fs::rename(partial.join("Tempo-linux-x64"), &unpacked)?;
     let _ = std::fs::remove_dir(&partial);
     Ok(unpacked)
 }
@@ -190,8 +190,8 @@ pub fn pending(install: &Path) -> Option<(PathBuf, String)> {
         let ready = Some(staging.join(APPIMAGE)).filter(|p| p.is_file())?;
         (ready, std::fs::read_to_string(staging.join("version")).ok()?)
     } else {
-        let unpacked = staging.join("Requiem-linux-x64");
-        if !unpacked.join("requiem").is_file() {
+        let unpacked = staging.join("Tempo-linux-x64");
+        if !unpacked.join("tempo").is_file() {
             return None;
         }
         let readme = std::fs::read_to_string(unpacked.join("README.txt")).ok()?;
@@ -233,7 +233,7 @@ pub fn apply(ready: &Path, install: &Path, restart: bool) -> Result<()> {
         let _ = std::fs::remove_dir_all(staging);
     }
     if restart {
-        let program = if appimage { install.to_owned() } else { install.join("requiem") };
+        let program = if appimage { install.to_owned() } else { install.join("tempo") };
         // With the arguments we were started with (`--background` from autostart).
         Command::new(program).args(std::env::args_os().skip(1)).spawn().context("couldn't start the new version")?;
     }
@@ -270,19 +270,19 @@ mod tests {
 
     #[test]
     fn appimage_needs_its_own_mount() {
-        let image = PathBuf::from("/home/me/Requiem.AppImage");
+        let image = PathBuf::from("/home/me/Tempo.AppImage");
         let mount = Path::new("/tmp/.mount_Requie1");
-        assert_eq!(appimage_of(&mount.join("usr/bin/requiem"), image.clone(), mount), Some(image.clone()));
-        assert_eq!(appimage_of(Path::new("/home/me/Requiem/requiem"), image.clone(), mount), None);
-        assert_eq!(appimage_of(Path::new("/home/me/Requiem/requiem"), image, Path::new("")), None);
+        assert_eq!(appimage_of(&mount.join("usr/bin/tempo"), image.clone(), mount), Some(image.clone()));
+        assert_eq!(appimage_of(Path::new("/home/me/Tempo/tempo"), image.clone(), mount), None);
+        assert_eq!(appimage_of(Path::new("/home/me/Tempo/tempo"), image, Path::new("")), None);
     }
 
     #[test]
     fn update_replaces_the_appimage() {
-        let root = std::env::temp_dir().join(format!("requiem-appimage-test-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("tempo-appimage-test-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         // Renamed by its owner: the update keeps that name.
-        let image = root.join("Requiem.AppImage");
+        let image = root.join("Tempo.AppImage");
         std::fs::write(&image, "old").unwrap();
         let staging = staging(&image).unwrap();
         std::fs::create_dir_all(&staging).unwrap();
@@ -299,21 +299,21 @@ mod tests {
     #[test]
     fn update_replaces_files_in_place() {
         let root = std::env::temp_dir().join(format!("hc-update-test-{}", std::process::id()));
-        let (old, new) = (root.join("app"), root.join(".requiem-update").join("Requiem-linux-x64"));
+        let (old, new) = (root.join("app"), root.join(".tempo-update").join("Tempo-linux-x64"));
         std::fs::create_dir_all(old.join("lib")).unwrap();
         std::fs::create_dir_all(new.join("lib")).unwrap();
-        std::fs::write(old.join("requiem"), "old").unwrap();
+        std::fs::write(old.join("tempo"), "old").unwrap();
         std::fs::write(old.join("lib/a.so"), "old").unwrap();
         std::fs::write(old.join("mine.txt"), "kept").unwrap();
-        std::fs::write(new.join("requiem"), "new").unwrap();
+        std::fs::write(new.join("tempo"), "new").unwrap();
         std::fs::write(new.join("lib/a.so"), "new").unwrap();
         std::fs::write(new.join("lib/b.so"), "new").unwrap();
         apply(&new, &old, false).unwrap();
-        assert_eq!(std::fs::read_to_string(old.join("requiem")).unwrap(), "new");
+        assert_eq!(std::fs::read_to_string(old.join("tempo")).unwrap(), "new");
         assert_eq!(std::fs::read_to_string(old.join("lib/a.so")).unwrap(), "new");
         assert_eq!(std::fs::read_to_string(old.join("lib/b.so")).unwrap(), "new");
         assert_eq!(std::fs::read_to_string(old.join("mine.txt")).unwrap(), "kept");
-        assert!(!root.join(".requiem-update").exists());
+        assert!(!root.join(".tempo-update").exists());
         let _ = std::fs::remove_dir_all(&root);
     }
 }

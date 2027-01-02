@@ -926,7 +926,7 @@ mod tests {
             fps: 60,
             audio_titles: vec!["Mix".into(), "Mic".into()],
             audio_bitrate: 192_000,
-            comment: "requiem:mix=1".into(),
+            comment: "tempo:mix=1".into(),
             mov,
             reorder: 0,
         }
@@ -1104,7 +1104,7 @@ mod tests {
         let moov = &bytes[moov.1..moov.1 + moov.2];
         let text = String::from_utf8_lossy(moov);
         assert!(text.contains("Video\0") && text.contains("Mix\0") && text.contains("Mic\0"));
-        assert!(text.contains("requiem:mix=1"));
+        assert!(text.contains("tempo:mix=1"));
         assert!(text.contains("elst"), "audio starting late gets an empty edit");
     }
 
