@@ -2,7 +2,7 @@
 
 The source code of Tempo is free software under the GNU GPL (see
 [LICENSE](LICENSE)). The name "Tempo" for this app and the Tempo icon (the
-mark of a fermata standing as an r) are not part of that license: they identify
+mark of an hourglass in liquid metal) are not part of that license: they identify
 the official builds published at
 https://github.com/TaxPhobiaDevs/tempo.
 

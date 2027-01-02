@@ -4,19 +4,19 @@
 # ///
 """Make Tempo's icons from the mark's SVGs. Run it with scripts/icons.sh.
 
-The mark is one path, `mark`: a spark cut out of a cut-cornered frame.
+The mark is one path, `mark`: an hourglass of liquid metal.
 glyph.svg is the mark; glyph-16, glyph-20 and glyph-24 are the same drawn on the
 pixels of those sizes.
 
 What's made from them, each at the pixel size it's shown at, so the system
 never scales one (that made them blurred):
 - The tray on Windows and Linux (tray/STATE-N.png): the mark alone, everything
-  round it and its spark transparent. Idle, white for a dark taskbar (glyph),
-  near black for a light one (glyph-light), and a warm grey where the bar's
+  round it transparent. Idle, white for a dark taskbar (glyph),
+  near black for a light one (glyph-light), and a grey where the bar's
   colour can't be known, Linux's (glyph-any); while capturing, in the state's
   colour: between theme.rs's dark and light ones, so it reads on both bars.
 - The app icon (glyph-icon/N.png): the window's, and those of Linux's icon
-  theme. The mark in peach on a plum plate. PNG, not SVG: the small sizes have
+  theme. The mark in chrome on a near-black plate. PNG, not SVG: the small sizes have
   drawings of their own.
 - icon.ico, for Windows: the same.
 - macOS's menu bar (tray-mac.png): the mark alone, 36 px with 2 px clear.
@@ -39,13 +39,17 @@ from PIL import Image
 
 ASSETS = Path(__file__).resolve().parent.parent / "crates/app/assets"
 WHITE = "#ffffff"
-PEACH = "#ffc6aa"
-# The plate's plum, lighter at the top.
-PLATE = ("#3e2832", "#241920")
+# The plate, lighter at the top.
+PLATE = ("#25272b", "#0c0d0f")
+# Polished chrome, from the mark's top left: the sharp step in the middle is
+# the horizon a mirror shows.
+CHROME = ((0, "#ffffff"), (0.28, "#cfd5de"), (0.49, "#5d6674"), (0.52, "#eef2f7"), (0.78, "#9aa2b1"), (1, "#f7f9fc"))
+# The same without the step, which only smudges a small icon.
+SILVER = ((0, "#ffffff"), (1, "#b4bcc9"))
 STATES = {
     "glyph": WHITE,
     "glyph-light": "#1f1f1f",
-    "glyph-any": "#9a8580",
+    "glyph-any": "#868b94",
     "clipping": "#1DB874",
     "recording": "#F0443F",
     "streaming": "#9B5CF6",
@@ -95,9 +99,32 @@ def alone(size: int, colour: str) -> bytes:
     return png(canvas(size, body), size)
 
 
-def gradient() -> str:
-    top, bottom = PLATE
-    return f'<defs><linearGradient id="plate" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="{top}"/><stop offset="1" stop-color="{bottom}"/></linearGradient></defs>'
+def linear(name: str, stops, ends: str) -> str:
+    inner = "".join(f'<stop offset="{at}" stop-color="{colour}"/>' for at, colour in stops)
+    return f'<linearGradient id="{name}" {ends}>{inner}</linearGradient>'
+
+
+def defs(metal=CHROME) -> str:
+    """The plate's gradient, the mark's metal, and the light on its edges."""
+    plate = linear("plate", zip((0, 1), PLATE), 'x1="0" y1="0" x2="0" y2="1"')
+    # In the mark's own units.
+    metal = linear("metal", metal, 'gradientUnits="userSpaceOnUse" x1="14" y1="10" x2="54" y2="62"')
+    bevel = (
+        '<filter id="bevel" x="-20%" y="-20%" width="140%" height="140%">'
+        '<feGaussianBlur in="SourceAlpha" stdDeviation="0.9" result="blur"/>'
+        '<feSpecularLighting in="blur" surfaceScale="2.6" specularConstant="0.75" specularExponent="24" lighting-color="#fff" result="light">'
+        '<feDistantLight azimuth="235" elevation="42"/></feSpecularLighting>'
+        '<feComposite in="light" in2="SourceAlpha" operator="in" result="lit"/>'
+        '<feComposite in="SourceGraphic" in2="lit" operator="arithmetic" k2="1" k3="1"/></filter>'
+    )
+    return f"<defs>{plate}{metal}{bevel}</defs>"
+
+
+def metal_mark(at: float, scale: float, relief: bool) -> str:
+    """The mark in metal, with its shadow and lit edges if `relief`."""
+    shadow = f'<path d="{BIG}" transform="translate(0 1.4)" fill="#000" opacity="0.45"/>' if relief else ""
+    lit = ' filter="url(#bevel)"' if relief else ""
+    return f'<g transform="translate({at:.3f} {at:.3f}) scale({scale:.5f})">{shadow}<path fill="url(#metal)"{lit} d="{BIG}"/></g>'
 
 
 def plated(size: int, edge: int | None = None, rounded: float = 0.225) -> bytes:
@@ -110,34 +137,27 @@ def plated(size: int, edge: int | None = None, rounded: float = 0.225) -> bytes:
     if size >= 48 and rounded:
         line = size / 64
         inner = side - line
-        plate += f'<rect x="{edge + line / 2}" y="{edge + line / 2}" width="{inner}" height="{inner}" rx="{side * rounded - line / 2}" fill="none" stroke="{PEACH}" stroke-opacity="0.23" stroke-width="{line}"/>'
+        plate += f'<rect x="{edge + line / 2}" y="{edge + line / 2}" width="{inner}" height="{inner}" rx="{side * rounded - line / 2}" fill="none" stroke="{WHITE}" stroke-opacity="0.14" stroke-width="{line}"/>'
     # Small, the mark needs all the room there is.
-    margin = size * (0.12 if size <= 32 else 0.2)
-    return png(canvas(size, gradient() + plate + fitted(size, margin, PEACH)), size)
+    margin = size * (0.12 if size <= 32 else 0.18)
+    scale = (size - 2 * margin) / SPAN
+    mark = metal_mark(margin - START * scale, scale, size >= 48)
+    return png(canvas(size, defs(CHROME if size >= 48 else SILVER) + plate + mark), size)
 
 
 def mac_svg() -> str:
-    # 500 of the plate's 824.
-    scale = 500 / SPAN
+    # 540 of the plate's 824.
+    scale = 540 / SPAN
     x = 512 - 32 * scale
-    top, bottom = PLATE
+    shadow = '<filter id="shadow" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="10" stdDeviation="10" flood-color="#000" flood-opacity="0.3"/></filter>'
     return f"""<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
   <!-- Made by scripts/icons.sh from glyph.svg: change that one.
        Apple's icon grid: an 824 plate, 100 in, corners of 185.4, a soft shadow. -->
-  <defs>
-    <linearGradient id="plate" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="{top}"/>
-      <stop offset="1" stop-color="{bottom}"/>
-    </linearGradient>
-    <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%">
-      <feDropShadow dx="0" dy="10" stdDeviation="10" flood-color="#000" flood-opacity="0.3"/>
-    </filter>
-  </defs>
+  {defs()}
+  <defs>{shadow}</defs>
   <rect x="100" y="100" width="824" height="824" rx="185.4" fill="url(#plate)" filter="url(#shadow)"/>
-  <rect x="106" y="106" width="812" height="812" rx="179.4" fill="none" stroke="{PEACH}" stroke-opacity="0.23" stroke-width="12"/>
-  <g transform="translate({x:.3f} {x:.3f}) scale({scale:.5f})">
-    <path id="mark" fill="{PEACH}" fill-rule="evenodd" d="{BIG}"/>
-  </g>
+  <rect x="106" y="106" width="812" height="812" rx="179.4" fill="none" stroke="{WHITE}" stroke-opacity="0.14" stroke-width="12"/>
+  {metal_mark(x, scale, True)}
 </svg>
 """
 

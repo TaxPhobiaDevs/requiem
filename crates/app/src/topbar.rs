@@ -3,7 +3,7 @@
 //! with the rail: the page sits in the two of them.
 //!
 //! Left to right:
-//! - **The mark**, over the rail. Its arc takes the colour of what runs.
+//! - **The mark**, over the rail. It takes the colour of what runs.
 //! - **The game now**: its icon and name, and what's happening. A click
 //!   chooses another, or the screen, or leaves it to Tempo (`games.rs`).
 //! - What the capture or an update has to say, when there's something.
@@ -198,7 +198,7 @@ impl Mark {
     }
 }
 
-/// The mark's outlines (the frame, and the spark cut out of it), in
+/// The mark's outlines, in
 /// pixels, for a mark `px` a side.
 fn mark_shape(px: usize) -> Vec<Vec<Pos2>> {
     let size = px as f32;
@@ -1370,14 +1370,14 @@ mod tests {
         assert!(!fit(414.0, Needs { notes: 100.0, ..n }).notes);
     }
 
-    /// The mark is read whole: two corners cut, two rounded, the spark a hole.
+    /// The mark is read whole: two drops joined at a narrow waist.
     #[test]
     fn mark_drawn() {
         for px in [24, 30, 36, 48] {
             let drawn = coverage(&mark_shape(px), px);
             let at = |x: f32, y: f32| drawn[(y * px as f32) as usize * px + (x * px as f32) as usize];
-            assert_eq!((at(0.25, 0.75), at(0.75, 0.25), at(0.1, 0.1)), (255, 255, 0), "{px}");
-            assert_eq!(at(0.5, 0.5), 0, "{px}: the spark is filled");
+            assert_eq!((at(0.5, 0.2), at(0.5, 0.5), at(0.5, 0.8)), (255, 255, 255), "{px}");
+            assert_eq!((at(0.2, 0.5), at(0.8, 0.5), at(0.05, 0.05)), (0, 0, 0), "{px}: no waist");
         }
     }
 
