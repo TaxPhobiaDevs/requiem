@@ -209,7 +209,7 @@ pub(crate) struct SourcesView {
     pub(crate) editing: Option<crate::inspector_ui::Editing>,
 }
 
-/// Dev aid: `REQUIEM_OPEN_SOURCES` names whose settings are open
+/// Dev aid: `TEMPO_OPEN_SOURCES` names whose settings are open
 /// (`screen`, `webcam`: the first one, `page`: the first web page, `mix`,
 /// `video`) or the crop's page (`crop`).
 pub(crate) fn open_dev(app: &mut App, names: &str) {
@@ -374,7 +374,7 @@ impl App {
     }
     pub(crate) fn sources_page(&mut self, ui: &mut egui::Ui) {
         let now = Instant::now();
-        let profile = log::log_enabled!(target: "requiem::perf::sources", log::Level::Trace);
+        let profile = log::log_enabled!(target: "tempo::perf::sources", log::Level::Trace);
         // Opening the page: start the meters from silence. Their last state is
         // stale, and the peak held since the last read could be from minutes ago
         // (meters keep collecting while a recording runs).
@@ -428,7 +428,7 @@ impl App {
         let mut under = child(ui, egui::Rect::from_min_max(places.preview.min, page.max - egui::vec2(PAD, 0.0)));
         crate::ui_kit::arrive(&mut under, |ui| self.scene_editor(ui, &places, aspect, (frame.as_deref(), preview_aspect), now, dt));
         if let Some(ready) = preview_ready {
-            log::trace!(target: "requiem::perf::sources", "preview and meter preparation {} us, Sources layout through editor {} us", (ready - now).as_micros(), ready.elapsed().as_micros());
+            log::trace!(target: "tempo::perf::sources", "preview and meter preparation {} us, Sources layout through editor {} us", (ready - now).as_micros(), ready.elapsed().as_micros());
         }
         if let Some(scenes) = places.scenes {
             self.sources_panel(&mut child(ui, egui::Rect::from_min_max(scenes.min + egui::vec2(0.0, top), scenes.max)));
@@ -1842,7 +1842,7 @@ impl App {
                     }
                 }
                 SourceKind::Output { .. } => {
-                    let note = "Requiem's own sounds on it are recorded too: the clip-saved sound, a clip you play, a microphone you listen to";
+                    let note = "Tempo's own sounds on it are recorded too: the clip-saved sound, a clip you play, a microphone you listen to";
                     let (a, _) = l.row(Row::new("Device").note(note), |ui| match &mut self.settings.audio_sources[i].kind {
                         SourceKind::Output { device } => device_picker(ui, device, &audio.outputs, audio.default_output.as_deref(), picker_locked.is_some()),
                         _ => None,
@@ -2640,7 +2640,7 @@ impl App {
             ui.set_min_height(GROUP_ROW_H);
             ui.spacing_mut().item_spacing.x = 6.0;
             ui.label(theme::text("Show “Tabbed out” when you leave it", theme::T_BODY, W::Regular).color(pal.text));
-            crate::ui_kit::info(ui, "Tabbed out", "When the game you were in stops showing (most games minimize when you alt-tab), or none of yours is open, clips show the Requiem logo with “Tabbed out”. Off: they keep the game's last picture, or show black when none is open. A window that's still on screen keeps being recorded either way.");
+            crate::ui_kit::info(ui, "Tabbed out", "When the game you were in stops showing (most games minimize when you alt-tab), or none of yours is open, clips show the Tempo logo with “Tabbed out”. Off: they keep the game's last picture, or show black when none is open. A window that's still on screen keeps being recorded either way.");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 crate::ui_kit::switch(ui, &mut away);
             });
@@ -2650,7 +2650,7 @@ impl App {
             ui.set_min_height(GROUP_ROW_H);
             ui.spacing_mut().item_spacing.x = 6.0;
             ui.label(theme::text("Record the whole time a game is open", theme::T_BODY, W::Regular).color(pal.text));
-            crate::ui_kit::info(ui, "Whole sessions", "When a game or app on this list opens, Requiem records until it closes, then saves the recording. Clipping waits meanwhile, and starts again after. While it records, Save clip marks the moment in the recording. Stop the recording yourself and it waits until the game opens again.");
+            crate::ui_kit::info(ui, "Whole sessions", "When a game or app on this list opens, Tempo records until it closes, then saves the recording. Clipping waits meanwhile, and starts again after. While it records, Save clip marks the moment in the recording. Stop the recording yourself and it waits until the game opens again.");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 crate::ui_kit::switch(ui, &mut self.settings.record_sessions);
             });

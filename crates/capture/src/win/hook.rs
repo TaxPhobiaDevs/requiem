@@ -136,9 +136,9 @@ pub(crate) fn plan(exe: &str, window: HWND, settings: &crate::GameHook) -> (Plan
     if !available() {
         return (Plan::Wgc, "the hook's files aren't there; a build of your own gets them with scripts/fetch-game-hook.ps1".into());
     }
-    // For testing: `REQUIEM_FORCE_HOOK=<exe>[,…]` hooks those whatever they are.
-    if std::env::var("REQUIEM_FORCE_HOOK").is_ok_and(|v| v.split(',').any(|e| e.eq_ignore_ascii_case(exe))) {
-        return (Plan::Hook, "forced (REQUIEM_FORCE_HOOK)".into());
+    // For testing: `TEMPO_FORCE_HOOK=<exe>[,…]` hooks those whatever they are.
+    if std::env::var("TEMPO_FORCE_HOOK").is_ok_and(|v| v.split(',').any(|e| e.eq_ignore_ascii_case(exe))) {
+        return (Plan::Hook, "forced (TEMPO_FORCE_HOOK)".into());
     }
     if !settings.auto {
         return (Plan::Wgc, "game capture is off".into());
@@ -156,7 +156,7 @@ pub(crate) fn plan(exe: &str, window: HWND, settings: &crate::GameHook) -> (Plan
     }
     // Windows keeps a program's hooks out of programs running above it.
     if super::system::runs_elevated(pid) == Some(true) && !super::system::elevated() {
-        return (blocked(crate::HookBlocked::Administrator), "it runs as administrator, and Requiem doesn't".into());
+        return (blocked(crate::HookBlocked::Administrator), "it runs as administrator, and Tempo doesn't".into());
     }
     if needed {
         return (Plan::Hook, "a game that needs it".into());
@@ -710,7 +710,7 @@ fn keep_pace(info: *mut HookInfo, interval: u64) {
 /// The number of the picture the hook copies the game's into, once it has
 /// one: it goes up each time the hook starts over. Told by the hook's info,
 /// not its "ready" signal: only one capturer gets that, and with another one
-/// capturing the game too (OBS, or another Requiem), this one waited for a
+/// capturing the game too (OBS, or another Tempo), this one waited for a
 /// picture that never came, and the recording stayed frozen (issue #11).
 fn picture_number(info: *const HookInfo) -> Option<u32> {
     // Written by the hook, in the game's process, at any time.

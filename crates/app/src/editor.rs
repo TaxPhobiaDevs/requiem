@@ -725,10 +725,10 @@ impl Ready {
             if export.clicked() {
                 self.export_open = !self.export_open;
             }
-            // Dev aid: `REQUIEM_OPEN_EXPORT=1` opens it at launch.
+            // Dev aid: `TEMPO_OPEN_EXPORT=1` opens it at launch.
             if !self.export_shown {
                 self.export_shown = true;
-                self.export_open |= std::env::var_os("REQUIEM_OPEN_EXPORT").is_some();
+                self.export_open |= std::env::var_os("TEMPO_OPEN_EXPORT").is_some();
             }
             export_button = Some(export);
         });

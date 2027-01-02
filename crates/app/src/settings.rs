@@ -1688,7 +1688,7 @@ impl GameTitles {
     }
 }
 
-/// Persisted to `<config_dir>/requiem/settings.json`. `#[serde(default)]` lets
+/// Persisted to `<config_dir>/tempo/settings.json`. `#[serde(default)]` lets
 /// older files load after new fields are added.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -1842,7 +1842,7 @@ pub struct RecordSettings {
     pub theme: Theme,
     /// Times of day in 12 hours or 24, or as the system has them.
     pub clock: Clock,
-    /// Closing the window keeps Requiem running in the tray (where
+    /// Closing the window keeps Tempo running in the tray (where
     /// there is one) instead of quitting.
     pub close_to_tray: bool,
     /// Started with the computer, it waits in the tray (where there is
@@ -1966,7 +1966,7 @@ impl Default for RecordSettings {
             pause_for_steam: false,
             auto_update: true,
             // On to begin with: friends see what you clip, and where to get
-            // Requiem. Settings saved before keep theirs (off).
+            // Tempo. Settings saved before keep theirs (off).
             discord_presence: true,
             stream: StreamCfg::default(),
             voice_clip: false,
@@ -2022,7 +2022,7 @@ pub struct SaveSound {
     pub sound: String,
     /// 0..=1, applied on a curve (see `sound::gain`).
     pub volume: f32,
-    /// Sounds you've added, copied into Requiem's own folder.
+    /// Sounds you've added, copied into Tempo's own folder.
     pub custom: Vec<CustomSound>,
     /// Recorded like any other app's sound (in what's recorded after it).
     pub recorded: bool,
@@ -2313,27 +2313,27 @@ pub fn fps_choices(hz: Option<u32>) -> Vec<u32> {
 /// encoder takes 1080p at up to ~540 fps (2 ms a frame, one at a time).
 pub const MAX_FPS: u32 = 600;
 
-/// `~/Movies/requiem` on macOS, the platform video dir elsewhere, falling back
+/// `~/Movies/tempo` on macOS, the platform video dir elsewhere, falling back
 /// to the current dir if none is known.
 pub fn default_output_dir() -> PathBuf {
     dirs::video_dir()
         .or_else(dirs::home_dir)
         .unwrap_or_else(|| PathBuf::from("."))
-        .join("requiem")
+        .join("tempo")
 }
 
 fn settings_path() -> Option<PathBuf> {
-    dirs::config_dir().map(|d| d.join("requiem").join("settings.json"))
+    dirs::config_dir().map(|d| d.join("tempo").join("settings.json"))
 }
 
-/// Dev aid: `REQUIEM_SETTINGS=<file>` loads the settings from that file
+/// Dev aid: `TEMPO_SETTINGS=<file>` loads the settings from that file
 /// instead (to check a setup without touching the real one; dev-hook
 /// launches never save).
 fn load_path() -> Option<PathBuf> {
-    std::env::var_os("REQUIEM_SETTINGS").map(PathBuf::from).or_else(settings_path)
+    std::env::var_os("TEMPO_SETTINGS").map(PathBuf::from).or_else(settings_path)
 }
 
-/// Requiem's first launch here: no settings saved where they would be,
+/// Tempo's first launch here: no settings saved where they would be,
 /// and no clips folder where clips go (`clips`: with no settings, the
 /// default one). Older versions saved settings only once one was changed,
 /// but made that folder as soon as clipping started, so one that kept every
@@ -3716,7 +3716,7 @@ mod new_install_tests {
         let dir = std::env::temp_dir().join(format!("hc-new-install-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let (settings, clips) = (dir.join("settings.json"), dir.join("requiem"));
+        let (settings, clips) = (dir.join("settings.json"), dir.join("tempo"));
         assert!(new_install(Some(&settings), &clips));
         assert!(!new_install(None, &clips), "nowhere to keep settings, so no telling");
         std::fs::create_dir_all(&clips).unwrap();

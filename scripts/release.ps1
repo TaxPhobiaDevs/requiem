@@ -1,6 +1,6 @@
 # Builds the Windows release into Releases/: the app with a pinned ffmpeg and
 # OBS Studio's game capture hook next to it, packed by Velopack into an
-# installer (Requiem-win-Setup.exe), a portable zip, and the full + delta
+# installer (Tempo-win-Setup.exe), a portable zip, and the full + delta
 # packages the installed app updates from.
 #
 # The release workflow runs this with the version semantic-release picked, and
@@ -15,7 +15,7 @@ $PSNativeCommandUseErrorActionPreference = $true
 
 $root = Split-Path $PSScriptRoot
 Set-Location $root
-$repo = 'https://github.com/TaxPhobiaDevs/requiem'
+$repo = 'https://github.com/TaxPhobiaDevs/tempo'
 
 # The editor, thumbnails and probing run ffmpeg; shipping it means nothing else
 # to install. Pinned, so an update only carries it when this changes.
@@ -34,12 +34,12 @@ $cargo = Get-Content Cargo.toml -Raw
 $lock = Get-Content Cargo.lock -Raw
 ($cargo -replace '(?m)^version = "[^"]*"', "version = `"$Version`"") | Set-Content Cargo.toml -NoNewline
 try {
-    cargo build --release -p requiem
+    cargo build --release -p tempo
 } finally {
     Set-Content Cargo.toml $cargo -NoNewline
     Set-Content Cargo.lock $lock -NoNewline
 }
-Copy-Item target\release\requiem.exe $stage
+Copy-Item target\release\tempo.exe $stage
 
 $zip = Join-Path $work "ffmpeg-$ffmpegVersion.zip"
 if (-not (Test-Path $zip) -or (Get-FileHash $zip -Algorithm SHA256).Hash -ne $ffmpegSha256) {
@@ -69,12 +69,12 @@ if ($env:GITHUB_TOKEN) {
 }
 
 vpk pack `
-    --packId Requiem `
+    --packId Tempo `
     --packVersion $Version `
     --packDir $stage `
-    --mainExe requiem.exe `
+    --mainExe tempo.exe `
     --runtime win-x64 `
-    --packTitle Requiem `
+    --packTitle Tempo `
     --packAuthors TaxPhobiaDevs `
     --icon crates\app\assets\icon.ico `
     --outputDir $out

@@ -767,7 +767,7 @@ pub enum VideoSource {
 /// is OBS Studio's own, loaded into the game the way OBS loads it, which is
 /// what anti-cheat software knows and lets in. It's never used on a game
 /// that doesn't allow it, nor on one it can't get into: one that runs as
-/// administrator while Requiem doesn't, keeps other programs out of its
+/// administrator while Tempo doesn't, keeps other programs out of its
 /// process, or kept the hook out each time it was tried (see
 /// [`HookBlocked`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -802,7 +802,7 @@ pub enum HookBlocked {
     /// The game doesn't allow it: Counter-Strike 2 (its Trusted Mode can
     /// disconnect you from the match for it), Roblox, Destiny 2.
     NotAllowed,
-    /// It runs as administrator, and Requiem doesn't.
+    /// It runs as administrator, and Tempo doesn't.
     Administrator,
     /// It keeps other programs out of its process, or kept the hook out each
     /// time it was tried: anti-cheat, by its name where it can be told.
@@ -840,7 +840,7 @@ pub fn window_game_capture_now(app: &str) -> Option<GameCaptureNow> {
 /// How a whole display is captured on Windows. Windows Graphics Capture draws
 /// a yellow border around the display on Windows 10 (Windows 11 lets us turn
 /// it off); Desktop Duplication draws none, but can only capture a display on
-/// the graphics card Requiem uses. Games and apps are always recorded with
+/// the graphics card Tempo uses. Games and apps are always recorded with
 /// Windows Graphics Capture (or the game capture hook): Desktop Duplication
 /// only captures whole displays.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -1081,8 +1081,8 @@ pub fn foreground_exe() -> Option<String> {
     }
 }
 
-/// Whether the app in focus keeps Requiem's shortcuts from it: on Windows,
-/// one that runs as administrator while Requiem doesn't. Elsewhere, never.
+/// Whether the app in focus keeps Tempo's shortcuts from it: on Windows,
+/// one that runs as administrator while Tempo doesn't. Elsewhere, never.
 pub fn front_keeps_keys(pid: u32) -> bool {
     #[cfg(target_os = "windows")]
     {
@@ -2176,6 +2176,6 @@ mod app_icon_tests {
         assert_eq!(px.len(), 32 * 32 * 4);
         assert!(px.chunks_exact(4).any(|p| p[3] == 255), "some of it is opaque");
         assert!(px.chunks_exact(4).filter(|p| p[3] > 0).count() > 200, "it covers most of the square");
-        assert!(super::app_icon("no.such.app.requiem", 32).is_none());
+        assert!(super::app_icon("no.such.app.tempo", 32).is_none());
     }
 }

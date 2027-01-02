@@ -4,7 +4,7 @@
 //! sources), `app:<bundle id or exe>`. Append `@mix`, `@track` to limit where it
 //! goes (default both). Env: REPLAY=1, SECS=n, EXT=mov, HEIGHT=n (0 = native),
 //! FPS=n, BLEND=n (looks per frame), SOFT=1 (blended softly), SHAPE=16:9[:fill|fit|stretch] (fill unless said), SOFTWARE=1, LIST=1 (list the inputs), SWITCH_MIC=<device> (the first source, a mic, switches to it halfway), SCREEN=<id>, METHOD=dupl|wgc (how the screen is captured, Windows), WEBCAM=<id|1>, WEBCAM_FORMAT=WxH, APP=<exe>[,<exe>…] (record those apps' windows,
-//! following focus), HOOK=0 (never the game capture hook), REQUIEM_FORCE_HOOK=<exe>[,…]
+//! following focus), HOOK=0 (never the game capture hook), TEMPO_FORCE_HOOK=<exe>[,…]
 //! (always, for testing).
 use capture::sources::{AudioSource, SourceKind};
 use capture::{EncodeSettings, Mode, mixer::LiveAudio};

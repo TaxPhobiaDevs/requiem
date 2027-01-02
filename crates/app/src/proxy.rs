@@ -330,7 +330,7 @@ fn start(ctx: &egui::Context, b: &Arc<Build>) {
     #[cfg(hw_decode)]
     let can_hw = (capture::av1_decode_available()
         || !media::probe(&b.source).is_ok_and(|info| info.codec == media::VideoCodec::Av1))
-        && std::env::var_os("REQUIEM_NO_HW_DECODE").is_none();
+        && std::env::var_os("TEMPO_NO_HW_DECODE").is_none();
     #[cfg(hw_decode)]
     if can_hw && hw::build(ctx, b) {
         return;
@@ -352,7 +352,7 @@ fn start(ctx: &egui::Context, b: &Arc<Build>) {
 /// Whether `info` should use the proxy path instead of in-process decoding.
 pub fn needs_proxy(info: &media::ClipInfo) -> bool {
     !cfg!(hw_decode)
-        || std::env::var_os("REQUIEM_NO_HW_DECODE").is_some()
+        || std::env::var_os("TEMPO_NO_HW_DECODE").is_some()
         || (info.codec == media::VideoCodec::Av1 && !capture::av1_decode_available())
 }
 
@@ -851,7 +851,7 @@ mod cache {
     const FOOTER: u64 = 24;
 
     pub fn dir() -> PathBuf {
-        dirs::cache_dir().unwrap_or_else(std::env::temp_dir).join("requiem").join("proxy")
+        dirs::cache_dir().unwrap_or_else(std::env::temp_dir).join("tempo").join("proxy")
     }
 
     pub fn key(source: &Path, fps: f64, total: usize) -> Option<u64> {
@@ -873,7 +873,7 @@ mod cache {
         let name = format!("{}-{}", std::process::id(), n);
         match kept {
             Some(p) => p.with_extension(format!("{name}.partial")),
-            None => std::env::temp_dir().join(format!("requiem-proxy-{name}.partial")),
+            None => std::env::temp_dir().join(format!("tempo-proxy-{name}.partial")),
         }
     }
 
@@ -980,7 +980,7 @@ mod cache {
 
         #[test]
         fn kept_proxies_read_back() {
-            let kept = std::env::temp_dir().join(format!("requiem-proxy-test-{}.proxy", std::process::id()));
+            let kept = std::env::temp_dir().join(format!("tempo-proxy-test-{}.proxy", std::process::id()));
             let data = Data::create(partial_path(Some(&kept))).unwrap();
             let a = data.append(&[1, 1, 1]).unwrap();
             let b = data.append(&[2, 2]).unwrap();
@@ -1086,7 +1086,7 @@ mod tests {
 
 #[cfg(test)]
 mod speed {
-    /// `cargo test --release -p requiem proxy_jpeg_speed -- --ignored --nocapture`
+    /// `cargo test --release -p tempo proxy_jpeg_speed -- --ignored --nocapture`
     #[test]
     #[ignore]
     fn proxy_jpeg_speed() {
@@ -1113,7 +1113,7 @@ mod speed {
 #[cfg(test)]
 mod formats {
     /// JPEG vs PNG vs raw for a proxy frame: `PROXY_FRAME=<640x360 rgba file>
-    /// cargo test --release -p requiem proxy_formats -- --ignored --nocapture`
+    /// cargo test --release -p tempo proxy_formats -- --ignored --nocapture`
     #[test]
     #[ignore]
     fn proxy_formats() {
@@ -1147,7 +1147,7 @@ mod formats {
 #[cfg(test)]
 mod quality {
     /// Size and colour error of proxy JPEGs: `PROXY_DIR=<dir with f640/f960/f1280.raw>
-    /// cargo test --release -p requiem proxy_quality -- --ignored --nocapture`
+    /// cargo test --release -p tempo proxy_quality -- --ignored --nocapture`
     #[test]
     #[ignore]
     fn proxy_quality() {

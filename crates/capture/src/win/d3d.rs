@@ -121,7 +121,7 @@ impl Drop for ContextLock {
 /// instead of within a frame, the encoder's frames all waited on it, and up to
 /// 190 frames in 5 s were skipped. What we ask for is a few percent of the
 /// GPU; the game gives that up either way, now without our frames waiting.
-/// OBS does the same. `REQUIEM_NO_GPU_PRIORITY=1` leaves it as it was.
+/// OBS does the same. `TEMPO_NO_GPU_PRIORITY=1` leaves it as it was.
 ///
 /// Only a capture's: the class is the whole process's, so it's raised while a
 /// capture's device lives and goes back to normal once the last one's gone
@@ -130,7 +130,7 @@ impl Drop for ContextLock {
 /// ones decoding for the player, scrubbing, thumbnails and exports, which
 /// came first too.
 fn raise_gpu_priority(device: &ID3D11Device) -> Option<Arc<Raised>> {
-    let raise = !std::env::var_os("REQUIEM_NO_GPU_PRIORITY").is_some_and(|v| v != "0");
+    let raise = !std::env::var_os("TEMPO_NO_GPU_PRIORITY").is_some_and(|v| v != "0");
     static SAID: std::sync::Once = std::sync::Once::new();
     SAID.call_once(|| log::info!("{}", gpu_line(device, raise)));
     if !raise {
@@ -187,7 +187,7 @@ fn gpu_line(device: &ID3D11Device, raised: bool) -> String {
         };
         format!("; stops drawing between {graphics}, compute between {compute}")
     });
-    let priority = if raised { "a capture's GPU priority raised" } else { "GPU priority left as it is (REQUIEM_NO_GPU_PRIORITY)" };
+    let priority = if raised { "a capture's GPU priority raised" } else { "GPU priority left as it is (TEMPO_NO_GPU_PRIORITY)" };
     format!("graphics card: {name} ({hags}{preemption}); {priority}")
 }
 
@@ -1060,10 +1060,10 @@ impl Capture {
         let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(&winrt_device, format, 2, size)?;
         let session = pool.CreateCaptureSession(item)?;
         // The cursor is drawn by us (see `Overlay`), not by Windows.
-        // `REQUIEM_CURSOR_CAPTURE=1` has Windows draw it, as it used to.
+        // `TEMPO_CURSOR_CAPTURE=1` has Windows draw it, as it used to.
         // Before Windows 10 2004 it can't be left out: Windows draws it then,
         // and a second one isn't drawn over it.
-        let by_windows = std::env::var_os("REQUIEM_CURSOR_CAPTURE").is_some_and(|v| v == "1");
+        let by_windows = std::env::var_os("TEMPO_CURSOR_CAPTURE").is_some_and(|v| v == "1");
         let by_windows = session.SetIsCursorCaptureEnabled(by_windows).is_err() || by_windows;
         let overlay = if by_windows || matches!(of, Of::Page(_)) { None } else { Some(Arc::new(Mutex::new(Overlay::new(gpu, latest, of)?))) };
         let overlay2 = overlay.clone();
@@ -1192,8 +1192,8 @@ impl Capture {
                 log::warn!("windows' capture: couldn't copy a frame: {e:#}");
             }
             if matches!(copied, Ok(true)) {
-                // How many frames arrive each second (`REQUIEM_LOG=win::d3d=debug`,
-                // or `REQUIEM_WGC_LOG=1`).
+                // How many frames arrive each second (`TEMPO_LOG=win::d3d=debug`,
+                // or `TEMPO_WGC_LOG=1`).
                 static LOG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
                 if *LOG.get_or_init(|| log::log_enabled!(log::Level::Debug)) {
                     let mut c = counted2.lock().unwrap();
@@ -2074,7 +2074,7 @@ mod priority_tests {
     /// it's back to normal. A device for decoding never raises it.
     #[test]
     fn gpu_priority_follows_captures() {
-        if std::env::var_os("REQUIEM_NO_GPU_PRIORITY").is_some() {
+        if std::env::var_os("TEMPO_NO_GPU_PRIORITY").is_some() {
             return;
         }
         let Ok(decoder) = Gpu::new() else {

@@ -9,7 +9,7 @@
 //! On Linux there's no installer: the AppImage, or the release tarball
 //! unpacked anywhere the user can write to, updates itself the same way
 //! (`crate::update_linux`). On macOS the app in Applications is replaced by
-//! the release's, once it's checked to be signed with Requiem's
+//! the release's, once it's checked to be signed with Tempo's
 //! certificate, or only what's inside it when the account can't write to
 //! Applications (`crate::update_mac`).
 //!
@@ -60,7 +60,7 @@ impl Release {
 pub(crate) fn releases(count: usize) -> anyhow::Result<Vec<Release>> {
     use anyhow::Context as _;
     let response = ureq::get(&capture::releases_url(count))
-        .header("User-Agent", "Requiem-updater")
+        .header("User-Agent", "Tempo-updater")
         .header("Accept", "application/vnd.github+json")
         .call();
     let mut response = match response {

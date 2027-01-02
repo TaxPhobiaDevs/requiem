@@ -43,7 +43,7 @@ use crate::{Crop, Framing, ScreenPlacement};
 pub(crate) fn render_video(job: &Job, dest: &Path, progress: &dyn Fn(f32)) -> Result<bool> {
     // AV1 by NVIDIA's encoder; not to fit a size, which ffmpeg's encoders
     // keep under with a ceiling, as x264 does H.264's. ffmpeg makes the rest.
-    let only = std::env::var("REQUIEM_ENCODER").ok();
+    let only = std::env::var("TEMPO_ENCODER").ok();
     if job.codec == crate::VideoCodec::Av1 && (job.fit || only.is_some_and(|o| o != "nvenc") || !super::nvenc::av1_works()) {
         return Ok(false);
     }
@@ -54,7 +54,7 @@ pub(crate) fn render_video(job: &Job, dest: &Path, progress: &dyn Fn(f32)) -> Re
     // On the card where it can (the CPU free: ~11 ms a 1440p frame
     // there, every core busy), into our device's memory, which the frames
     // are read from where they are.
-    let on_card = Card::background().filter(|_| std::env::var_os("REQUIEM_CPU_DECODE").is_none()).and_then(|c| Decoder::open_card(job.source, &c).ok());
+    let on_card = Card::background().filter(|_| std::env::var_os("TEMPO_CPU_DECODE").is_none()).and_then(|c| Decoder::open_card(job.source, &c).ok());
     let Some(mut decoder) = on_card.or_else(|| Decoder::open_threads(job.source, Output::Screen, decode_threads()).ok()) else { return Ok(false) };
     log::info!("export: decoding with {}", decoder.way());
     decoder.set_fps(job.fps);
@@ -685,7 +685,7 @@ impl Encoder {
             };
         }
         if !job.fit {
-            let only = std::env::var("REQUIEM_ENCODER").ok();
+            let only = std::env::var("TEMPO_ENCODER").ok();
             let wanted = |name: &str| only.as_deref().is_none_or(|o| o == name);
             if wanted("nvenc") {
                 let wr = writer(3);

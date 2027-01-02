@@ -39,7 +39,7 @@ impl CallbackTrait for PresentWarmup {
         // eframe runs paint only after acquiring a surface image. Counting
         // UI passes instead would include frames that never reach Present.
         match self.0.remaining.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1)) {
-            Ok(1) => log::debug!(target: "requiem::perf", "AMD startup presents complete after {WARMUP_FRAMES} drawn frames"),
+            Ok(1) => log::debug!(target: "tempo::perf", "AMD startup presents complete after {WARMUP_FRAMES} drawn frames"),
             Ok(_) => self.0.ctx.request_repaint(),
             Err(_) => {}
         }

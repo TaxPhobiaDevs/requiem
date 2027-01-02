@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 use crate::portal_shortcuts::APP_ID;
 
-const DESKTOP_FILE: &str = include_str!("../assets/io.github.taxphobiadevs.Requiem.desktop");
+const DESKTOP_FILE: &str = include_str!("../assets/io.github.taxphobiadevs.Tempo.desktop");
 /// The app icon without the room macOS leaves around it, at each size of the
 /// icon theme's (made by scripts/icons.sh). PNGs, not an SVG: KDE draws an
 /// SVG icon with Qt, scaled from one drawing, and the small sizes have their
@@ -38,7 +38,7 @@ pub fn integrate() {
     }
     let Some(home) = data_home() else { return };
     let Ok(exe) = crate::update_linux::program() else { return };
-    let entry = DESKTOP_FILE.replace("Exec=requiem", &format!("Exec={}", quote_exec(&exe)));
+    let entry = DESKTOP_FILE.replace("Exec=tempo", &format!("Exec={}", quote_exec(&exe)));
     let desktop = home.join("applications").join(format!("{APP_ID}.desktop"));
     let mut wrote = write_if_changed(&desktop, entry.as_bytes());
     for (size, png) in ICONS {
@@ -49,7 +49,7 @@ pub fn integrate() {
     let old = home.join("icons/hicolor/scalable/apps").join(format!("{APP_ID}.svg"));
     wrote |= std::fs::remove_file(old).is_ok();
     if wrote {
-        log::info!("added Requiem to the desktop's apps ({})", desktop.display());
+        log::info!("added Tempo to the desktop's apps ({})", desktop.display());
     }
 }
 
@@ -91,8 +91,8 @@ mod tests {
 
     #[test]
     fn exec_paths_are_quoted_when_needed() {
-        assert_eq!(quote_exec(Path::new("/opt/requiem/requiem")), "/opt/requiem/requiem");
-        assert_eq!(quote_exec(Path::new("/home/a b/requiem")), "\"/home/a b/requiem\"");
+        assert_eq!(quote_exec(Path::new("/opt/tempo/tempo")), "/opt/tempo/tempo");
+        assert_eq!(quote_exec(Path::new("/home/a b/tempo")), "\"/home/a b/tempo\"");
         assert_eq!(quote_exec(Path::new("/x/$y")), "\"/x/\\\\$y\"");
     }
 }

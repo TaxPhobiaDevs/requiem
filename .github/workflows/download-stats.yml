@@ -1,4 +1,4 @@
-# Download stats: once a day, counts Requiem's downloads from the releases'
+# Download stats: once a day, counts Tempo's downloads from the releases'
 # download counts and redraws the download graph and badge. Only the files
 # people install from are counted, not update checks or updates
 # (scripts/download-stats.py says which and why).

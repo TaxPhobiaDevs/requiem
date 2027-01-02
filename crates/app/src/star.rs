@@ -1,8 +1,8 @@
-//! Asking for a star on GitHub, the free way to help Requiem: a card at
-//! the top of the library, once Requiem has been used for real.
+//! Asking for a star on GitHub, the free way to help Tempo: a card at
+//! the top of the library, once Tempo has been used for real.
 //!
 //! - **When**: ten clips or screenshots saved here, and a week since this
-//!   Requiem first ran. Saves are counted as they're made: imported clips
+//!   Tempo first ran. Saves are counted as they're made: imported clips
 //!   get our names and keep their dates, so the library can't tell a week
 //!   of use from an afternoon's import.
 //! - **Where**: above the clips, scrolling away with them. It's there when
@@ -26,7 +26,7 @@ use crate::ui_kit::{self, Btn, Kind};
 
 /// Clips and screenshots saved before it's asked.
 const SAVES: u32 = 10;
-/// Days after Requiem first ran here.
+/// Days after Tempo first ran here.
 const AFTER_DAYS: u64 = 7;
 /// The days it's seen on before it goes by itself.
 const SEEN_DAYS: u32 = 3;
@@ -37,10 +37,10 @@ const GAP: f32 = 6.0;
 /// under them.
 const MIN_WORDS: f32 = 280.0;
 
-const TITLE: &str = "Like Requiem? Give it a star";
+const TITLE: &str = "Like Tempo? Give it a star";
 const WHY: &str = "Stars on GitHub help other people find it, and all it takes is a free account.";
 /// After ×: where starring stays.
-const CLOSED: &str = "You can star Requiem from Feedback any time";
+const CLOSED: &str = "You can star Tempo from Feedback any time";
 /// GitHub's mark in the button, this many points wide: the size of an icon
 /// beside its words.
 const MARK_W: f32 = 16.0;
@@ -59,7 +59,7 @@ static INVERTOCAT: &[u8] = include_bytes!("../assets/github-invertocat.png");
 pub struct Ask {
     /// Clips and screenshots saved here, counted up to [`SAVES`].
     pub saved: u32,
-    /// The day Requiem first ran here (this version or a later one), as
+    /// The day Tempo first ran here (this version or a later one), as
     /// `YYYY-MM-DD`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub since: Option<String>,
@@ -72,7 +72,7 @@ pub struct Ask {
 }
 
 impl Ask {
-    /// Requiem runs today: the first time, it's counted from today.
+    /// Tempo runs today: the first time, it's counted from today.
     pub fn running(&mut self, today: NaiveDate) {
         if day(self.since.as_deref()).is_none() {
             self.since = Some(stamp(today));
@@ -103,7 +103,7 @@ impl Ask {
         }
     }
 
-    /// Due today, whatever was counted (`REQUIEM_OPEN_STAR`).
+    /// Due today, whatever was counted (`TEMPO_OPEN_STAR`).
     pub fn due_now(today: NaiveDate) -> Self {
         let since = today.checked_sub_days(chrono::Days::new(AFTER_DAYS)).unwrap_or(today);
         Self { saved: SAVES, since: Some(stamp(since)), ..Self::default() }
@@ -250,7 +250,7 @@ fn invertocat_pixels(w: u32, dark: bool) -> image::RgbaImage {
 pub(crate) fn card(ui: &mut egui::Ui) -> Option<Answer> {
     let p = theme::pal(ui);
     let (mark, mark_size) = invertocat(ui.ctx(), MARK_W, p.dark);
-    let star = || Btn::normal("Star on GitHub").with_image(mark, mark_size).tip("Opens Requiem on GitHub, where Star is at the top right");
+    let star = || Btn::normal("Star on GitHub").with_image(mark, mark_size).tip("Opens Tempo on GitHub, where Star is at the top right");
     let close = || Btn::icon(Kind::Ghost, icon::X).tip("Close");
     let mut answer = None;
     let shown = egui::Frame::new().fill(p.raise).corner_radius(ui_kit::CARD_RADIUS).inner_margin(egui::Margin::symmetric(16, 14)).show(ui, |ui| {

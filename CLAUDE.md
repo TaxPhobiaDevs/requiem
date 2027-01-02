@@ -1,8 +1,8 @@
-# Working on Requiem
+# Working on Tempo
 
 ## Platforms
 
-Requiem is made for Windows, macOS and Linux, and every feature is meant for
+Tempo is made for Windows, macOS and Linux, and every feature is meant for
 all three. Whichever machine you're working on, the other two count as much.
 
 - **Plan all three before you start.** Say how the feature works on each: what
@@ -47,7 +47,7 @@ rather than inventing a new kind of input. In short:
 - Free text (a name, a search) is the only place letters are typed.
 
 `clippy.toml` turns away egui's own `DragValue`, `Slider` and bare `TextEdit`
-in the app. Run `cargo clippy -p requiem` after UI changes; a box that really
+in the app. Run `cargo clippy -p tempo` after UI changes; a box that really
 is for free text says so with `#[allow(clippy::disallowed_methods)]` and why.
 
 ## Logging
@@ -57,10 +57,10 @@ at the top of `crates/capture/src/logging.rs`: read it before adding or
 changing a log line. In short:
 
 - `error!`: a failure the person notices or loses. `warn!`: something worked
-  around, or that may explain a problem later. `info!`: what Requiem does
+  around, or that may explain a problem later. `info!`: what Tempo does
   and why, one line per thing that happens, never one a frame. `debug!` and
   `trace!`: for looking into one thing, written only when asked for
-  (`REQUIEM_LOG=debug`, or by place: `REQUIEM_LOG=win::hook=debug`).
+  (`TEMPO_LOG=debug`, or by place: `TEMPO_LOG=win::hook=debug`).
 - Enough to act on without the code: the values that decided it, the whole
   error (`{e:#}`), units. Never a stream key, a token, an overlay's address
   (`logging::site`) or a window title; the home folder is written as `~`.
@@ -69,5 +69,5 @@ changing a log line. In short:
   as a summary now and then (`rates.rs`).
 
 clippy turns away `eprintln!` and `println!` outside tests. A log from an
-issue is `requiem.log`, and `requiem.previous.log` to `-4` for the
+issue is `tempo.log`, and `tempo.previous.log` to `-4` for the
 sessions before.

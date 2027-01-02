@@ -656,7 +656,7 @@ fn metadata(m: &Meta) -> Vec<u8> {
             ("stereo", Amf::Bool(true)),
         ]);
     }
-    fields.push(("encoder", Amf::Str("Requiem".into())));
+    fields.push(("encoder", Amf::Str("Tempo".into())));
     rtmp::put_ecma(&mut b, &fields);
     b
 }

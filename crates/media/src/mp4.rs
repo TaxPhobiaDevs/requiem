@@ -48,7 +48,7 @@ pub(crate) struct Track {
 pub(crate) struct Movie {
     pub seconds: f64,
     pub tracks: Vec<Track>,
-    /// The file's comment (ours: `requiem:mix=…`).
+    /// The file's comment (ours: `tempo:mix=…`).
     pub comment: Option<String>,
 }
 

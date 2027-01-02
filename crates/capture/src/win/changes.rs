@@ -151,7 +151,7 @@ pub(crate) struct Changes {
     last_new: f64,
     /// How long without a new picture before the cursor moving counts as one.
     quiet: f64,
-    /// `REQUIEM_HOOK_LOG=1`: looks, new pictures, comparisons dropped unread,
+    /// `TEMPO_HOOK_LOG=1`: looks, new pictures, comparisons dropped unread,
     /// looks skipped for a full ring, and the most that were waiting, since
     /// `counted.0`.
     counted: (std::time::Instant, u32, u32, u32, u32, usize),
@@ -307,8 +307,8 @@ impl Changes {
         self.next = (i + 1) % self.ring.len();
     }
 
-    /// Every 5 s: how the looks went (`debug`: `REQUIEM_LOG=win::changes=debug`
-    /// or `REQUIEM_HOOK_LOG=1`), and, always, how many weren't made
+    /// Every 5 s: how the looks went (`debug`: `TEMPO_LOG=win::changes=debug`
+    /// or `TEMPO_HOOK_LOG=1`), and, always, how many weren't made
     /// because the graphics card was behind.
     fn say(&mut self) {
         let secs = self.counted.0.elapsed().as_secs_f64();

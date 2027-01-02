@@ -1,4 +1,4 @@
-//! Requiem: a fast, no-nonsense clip recorder.
+//! Tempo: a fast, no-nonsense clip recorder.
 //!
 //! The app opens on your clips. A slim capture bar on top always shows what's
 //! happening (buffer armed, recording, idle) and holds the one or two buttons that
@@ -63,6 +63,7 @@ mod kwin_window;
 #[cfg(target_os = "linux")]
 mod linux_desktop;
 mod meter;
+mod migrate;
 mod moments;
 mod nav;
 mod picture;
@@ -144,23 +145,23 @@ fn main() -> eframe::Result<()> {
     }
     // Everything logged from here on is timed and kept (see
     // `capture::logging`): to the terminal, and once it's started, the log
-    // file. `REQUIEM_LOG` can ask for more.
-    capture::logging::start(std::env::var("REQUIEM_LOG").ok().as_deref());
+    // file. `TEMPO_LOG` can ask for more.
+    capture::logging::start(std::env::var("TEMPO_LOG").ok().as_deref());
     // A development test instance (opened on a page or clip by a dev hook)
     // runs beside the real one, and leaves its single-instance lock, its log
     // and its kept files alone.
     let test_instance = std::env::vars_os().any(|(k, _)| {
         let k = k.to_string_lossy();
-        ["REQUIEM_OPEN_", "REQUIEM_DEMO_", "REQUIEM_LIBRARY", "REQUIEM_SETTINGS"].iter().any(|p| k.starts_with(p))
+        ["TEMPO_OPEN_", "TEMPO_DEMO_", "TEMPO_LIBRARY", "TEMPO_SETTINGS"].iter().any(|p| k.starts_with(p))
     });
     // An installed app has no console: what it logs goes to its log file
-    // (`REQUIEM_LOG` does the same in a development build, or a test
-    // instance, to check it). Not yet while another Requiem runs: a log
+    // (`TEMPO_LOG` does the same in a development build, or a test
+    // instance, to check it). Not yet while another Tempo runs: a log
     // starting moves the one before aside, and a second launch (which only
-    // shows that one) left it logging to `requiem.previous.log`, with the
+    // shows that one) left it logging to `tempo.previous.log`, with the
     // second launch's few lines as the log. Once this one is sure to run.
     let log_later = {
-        let logs = (cfg!(not(debug_assertions)) && !test_instance) || std::env::var_os("REQUIEM_LOG").is_some();
+        let logs = (cfg!(not(debug_assertions)) && !test_instance) || std::env::var_os("TEMPO_LOG").is_some();
         let later = logs && !test_instance && tray::another_running();
         if logs && !later {
             logfile::start(test_instance);
@@ -178,7 +179,7 @@ fn main() -> eframe::Result<()> {
         .set_auto_apply_on_startup(false)
         .on_before_uninstall_fast_callback(|_| {
             if let Err(e) = autostart::set(false) {
-                log::warn!("couldn't take Requiem off the startup list: {e}");
+                log::warn!("couldn't take Tempo off the startup list: {e}");
             }
         })
         .run();
@@ -191,6 +192,10 @@ fn main() -> eframe::Result<()> {
     if update_mac::apply_pending_at_launch() {
         capture::logging::flush();
         return Ok(());
+    }
+    // Before anything reads the settings or writes beside them.
+    if !test_instance {
+        migrate::from_requiem();
     }
     // Run as administrator (Windows): started any other way, it starts the
     // task that runs it so, and leaves it to that one (if it can't, it
@@ -216,7 +221,7 @@ fn main() -> eframe::Result<()> {
             std::thread::sleep(Duration::from_millis(100));
         }
     }
-    // One Requiem at a time: another launch shows the running one and
+    // One Tempo at a time: another launch shows the running one and
     // exits, and a build of your own takes over from it. (Not for
     // development test instances, which run beside it.)
     let instance = if test_instance {
@@ -257,8 +262,8 @@ fn main() -> eframe::Result<()> {
     // file before exiting, since destructors don't run on a signal.
     let _ = ctrlc::set_handler(quit_now);
 
-    // Dev aid: `REQUIEM_WINDOW=WxH` opens at that size, to check layouts.
-    let size = std::env::var("REQUIEM_WINDOW")
+    // Dev aid: `TEMPO_WINDOW=WxH` opens at that size, to check layouts.
+    let size = std::env::var("TEMPO_WINDOW")
         .ok()
         .and_then(|s| s.split_once('x').and_then(|(w, h)| Some([w.parse().ok()?, h.parse().ok()?])))
         .unwrap_or([1040.0, 700.0]);
@@ -269,7 +274,7 @@ fn main() -> eframe::Result<()> {
         .with_active(!(background && cfg!(windows)))
         .with_inner_size(size)
         .with_min_inner_size([560.0, 420.0])
-        .with_title("Requiem")
+        .with_title("Tempo")
         .with_icon(app_icon());
     // The top bar stands in for the system's title bar (`topbar.rs`). macOS:
     // the window's content runs under its traffic lights. (Windows keeps the
@@ -300,9 +305,9 @@ fn main() -> eframe::Result<()> {
         ..Default::default()
     };
 
-    log::debug!(target: "requiem::perf::launch", "entering eframe window and renderer setup");
+    log::debug!(target: "tempo::perf::launch", "entering eframe window and renderer setup");
     let result = eframe::run_native(
-        "Requiem",
+        "Tempo",
         options,
         Box::new(move |cc| {
             // Started with the computer, the window goes straight to the
@@ -325,10 +330,10 @@ fn main() -> eframe::Result<()> {
                     }
                     let driver = [a.driver.as_str(), a.driver_info.as_str()].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(" ");
                     let driver = if driver.is_empty() { String::new() } else { format!(", driver {driver}") };
-                    log::info!(target: "requiem::system", "the window draws with {} ({:?}, {:?}{driver})", a.name, a.backend, a.device_type);
+                    log::info!(target: "tempo::system", "the window draws with {} ({:?}, {:?}{driver})", a.name, a.backend, a.device_type);
                     feedback::note_gpu(a.name);
                 }
-                None => log::warn!(target: "requiem::system", "the window draws without a graphics card: video can't be shown on it"),
+                None => log::warn!(target: "tempo::system", "the window draws without a graphics card: video can't be shown on it"),
             }
             // Before the window shows, so its caption is never seen.
             #[cfg(windows)]
@@ -336,9 +341,9 @@ fn main() -> eframe::Result<()> {
             #[cfg(target_os = "macos")]
             shell::centre_window_buttons(cc);
             ui_kit::apply(&cc.egui_ctx);
-            log::debug!(target: "requiem::perf", "starting App::new");
+            log::debug!(target: "tempo::perf", "starting App::new");
             let app = App::new(cc.egui_ctx.clone(), instance, background, settings);
-            log::debug!(target: "requiem::perf", "finished App::new");
+            log::debug!(target: "tempo::perf", "finished App::new");
             #[cfg(windows)]
             let app = App { present_warmup, ..app };
             Ok(Box::new(app))
@@ -353,7 +358,7 @@ fn main() -> eframe::Result<()> {
         let text = format!("{e:?}");
         if let Some(lib) = text.split(|c: char| c.is_whitespace() || c == '(' || c == ':').find(|w| w.starts_with("lib") && w.contains(".so")) {
             log::error!(
-                "Requiem can't open its window: {lib} is missing. Install your distro's package for it \
+                "Tempo can't open its window: {lib} is missing. Install your distro's package for it \
                  (libXcursor, libXrandr, libXi, libxkbcommon-x11 and Vulkan or OpenGL drivers are needed on X11)."
             );
         }
@@ -365,7 +370,7 @@ fn main() -> eframe::Result<()> {
     if let Err(e) = &result {
         log::error!("the window ended with an error: {e}");
     }
-    log::info!("Requiem quit");
+    log::info!("Tempo quit");
     capture::logging::flush();
     result
 }
@@ -373,7 +378,7 @@ fn main() -> eframe::Result<()> {
 /// The renderer's setup. On Windows, D3D12, so decoded video frames can be
 /// shared with it straight from the GPU (`gpu_frames.rs`); wgpu's default
 /// pick could be Vulkan, which can't open them as simply. Elsewhere wgpu's
-/// pick. `REQUIEM_WGPU_BACKEND` (e.g. "vulkan", "gl") overrides it, to
+/// pick. `TEMPO_WGPU_BACKEND` (e.g. "vulkan", "gl") overrides it, to
 /// compare (or on Linux, where a GPU without a Vulkan driver gets Mesa's
 /// software one, "gl" draws on the GPU instead).
 fn wgpu_options() -> eframe::egui_wgpu::WgpuConfiguration {
@@ -393,17 +398,17 @@ fn wgpu_options() -> eframe::egui_wgpu::WgpuConfiguration {
         default(status)
     });
     if let eframe::egui_wgpu::WgpuSetup::CreateNew(new) = &mut options.wgpu_setup {
-        match std::env::var("REQUIEM_WGPU_BACKEND") {
+        match std::env::var("TEMPO_WGPU_BACKEND") {
             Ok(b) => new.instance_descriptor.backends = eframe::wgpu::Backends::from_comma_list(&b),
             Err(_) if cfg!(windows) => new.instance_descriptor.backends = eframe::wgpu::Backends::DX12,
             Err(_) => {}
         }
         // A development build would have the GPU driver check every call
-        // (wgpu's default): only with REQUIEM_DEBUG_GPU, as without
+        // (wgpu's default): only with TEMPO_DEBUG_GPU, as without
         // someone looking at what it finds (logged as wgpu's warnings and
         // errors, which are always kept), the checks just cost 170-190 MB
         // of memory. (`WGPU_VALIDATION=1` still turns them on.)
-        if std::env::var_os("REQUIEM_DEBUG_GPU").is_none() {
+        if std::env::var_os("TEMPO_DEBUG_GPU").is_none() {
             // The check on indirect draws, on in a release build too, compiles
             // compute shaders as the device is made: nothing here (egui, its
             // renderer, our passes) draws indirectly. Names on every resource
@@ -508,13 +513,13 @@ fn push_live_audio(live_audio: &capture::mixer::LiveAudio, settings: &settings::
     }
 }
 
-/// Launched through a dev hook (`REQUIEM_OPEN_*`, `_DEMO_*`, `_LIBRARY`,
+/// Launched through a dev hook (`TEMPO_OPEN_*`, `_DEMO_*`, `_LIBRARY`,
 /// `_SETTINGS`): a test instance beside the real one, which leaves the
 /// user's things alone (settings, backups).
 pub(crate) fn test_instance() -> bool {
     std::env::vars_os().any(|(k, _)| {
         let k = k.to_string_lossy();
-        ["REQUIEM_OPEN_", "REQUIEM_DEMO_", "REQUIEM_LIBRARY", "REQUIEM_SETTINGS"].iter().any(|p| k.starts_with(p))
+        ["TEMPO_OPEN_", "TEMPO_DEMO_", "TEMPO_LIBRARY", "TEMPO_SETTINGS"].iter().any(|p| k.starts_with(p))
     })
 }
 
@@ -538,7 +543,7 @@ pub(crate) fn quit_now() {
 }
 
 /// The app icon (`assets/icon-mac.svg` rendered to PNG), shown in the Dock and taskbar
-/// while running. Release bundles use `assets/requiem.icns` instead. On
+/// while running. Release bundles use `assets/tempo.icns` instead. On
 /// Windows and Linux, where icons fill their square, one without the room
 /// macOS leaves around the plate: with it, it looked small.
 pub(crate) fn app_icon() -> egui::IconData {
@@ -865,7 +870,7 @@ struct App {
     pub(crate) library_filter: library::Filter,
     /// And whether clips, screenshots or both.
     pub(crate) library_kind: library::ShowKind,
-    /// Your own groups of clips, in the library's `.requiem`.
+    /// Your own groups of clips, in the library's `.tempo`.
     pub(crate) collections: collections::Collections,
     pub(crate) collection_dialog: Option<library::CollectionDialog>,
     /// Where the mouse's back/forward buttons go.
@@ -873,7 +878,7 @@ struct App {
     /// Games' icons.
     pub(crate) web_images: web_images::WebImages,
     pub(crate) updater: update::Updater,
-    /// A demo being recorded (`REQUIEM_DEMO_SCRIPT`), see `demo.rs`.
+    /// A demo being recorded (`TEMPO_DEMO_SCRIPT`), see `demo.rs`.
     demo: Option<demo::Demo>,
     pub(crate) presence: discord::Presence,
     /// Saves a clip as Save clip is pressed, frames or not.
@@ -907,8 +912,8 @@ impl App {
         // egui keeps the window's frame in step (on Wayland, drawn by winit).
         ctx.set_theme(settings.theme.preference());
         clock::set(settings.clock);
-        // Dev aid: `REQUIEM_THEME=light|dark` for this launch only.
-        match std::env::var("REQUIEM_THEME").as_deref() {
+        // Dev aid: `TEMPO_THEME=light|dark` for this launch only.
+        match std::env::var("TEMPO_THEME").as_deref() {
             Ok("light") => ctx.set_theme(egui::ThemePreference::Light),
             Ok("dark") => ctx.set_theme(egui::ThemePreference::Dark),
             _ => {}
@@ -926,7 +931,7 @@ impl App {
         collections.reconnect(&clips);
         // Assets of clips deleted in Finder go to the Bin.
         store::sweep_orphans(&settings.output_dir, &clips);
-        log::debug!(target: "requiem::perf::launch", "finished reading the library and its collections ({} clips)", clips.len());
+        log::debug!(target: "tempo::perf::launch", "finished reading the library and its collections ({} clips)", clips.len());
         let live_audio = capture::mixer::LiveAudio::new();
         let service = CaptureService::new(live_audio.clone(), ctx.clone());
         let games = games::Tracker::new(ctx.clone());
@@ -1137,25 +1142,25 @@ impl App {
         // (see `star`).
         let today = chrono::Local::now().date_naive();
         app.settings.star.running(today);
-        // Dev aid: `REQUIEM_OPEN_STAR=1` opens with the star card due, to
-        // check it (and, like every `REQUIEM_OPEN_*`, never saves).
-        if std::env::var_os("REQUIEM_OPEN_STAR").is_some() {
+        // Dev aid: `TEMPO_OPEN_STAR=1` opens with the star card due, to
+        // check it (and, like every `TEMPO_OPEN_*`, never saves).
+        if std::env::var_os("TEMPO_OPEN_STAR").is_some() {
             app.settings.star = star::Ask::due_now(today);
         }
-        // Dev aid: `REQUIEM_OPEN_EDITOR=<clip>` opens the editor at launch, so the
+        // Dev aid: `TEMPO_OPEN_EDITOR=<clip>` opens the editor at launch, so the
         // editor can be checked without clicking through the library.
-        if let Some(clip) = std::env::var_os("REQUIEM_OPEN_EDITOR") {
+        if let Some(clip) = std::env::var_os("TEMPO_OPEN_EDITOR") {
             app.settings.auto_start_buffer = false;
             app.open_editor(PathBuf::from(clip));
         }
-        if let Some(clip) = std::env::var_os("REQUIEM_OPEN_VIEWER") {
+        if let Some(clip) = std::env::var_os("TEMPO_OPEN_VIEWER") {
             app.settings.auto_start_buffer = false;
             app.open_viewer(PathBuf::from(clip));
         }
-        // Dev aid: `REQUIEM_DEMO_RENDER=<clip>` shows the library with a save
+        // Dev aid: `TEMPO_DEMO_RENDER=<clip>` shows the library with a save
         // in progress (that clip's edit + a "save as new"), to check the progress UI.
-        // Point REQUIEM_LIBRARY at a scratch folder holding a copy of the clip.
-        if let Some(dir) = std::env::var_os("REQUIEM_LIBRARY") {
+        // Point TEMPO_LIBRARY at a scratch folder holding a copy of the clip.
+        if let Some(dir) = std::env::var_os("TEMPO_LIBRARY") {
             app.settings.auto_start_buffer = false;
             app.settings.output_dir = PathBuf::from(dir);
             // A demo's deletes are for good: the copy it runs on goes away
@@ -1163,7 +1168,7 @@ impl App {
             app.settings.delete_permanently = demo::on();
             app.refresh_clips();
         }
-        if let Some(clip) = std::env::var_os("REQUIEM_DEMO_RENDER").map(PathBuf::from) {
+        if let Some(clip) = std::env::var_os("TEMPO_DEMO_RENDER").map(PathBuf::from) {
             let target = store::EditTarget::of(&clip);
             if let Ok(info) = media::probe(&target.source) {
                 let mut edit = media::Edit::new(&info);
@@ -1173,62 +1178,62 @@ impl App {
                 app.start_render(target, info, edit, Some("Demo highlight".into()), None);
             }
         }
-        // `REQUIEM_DEMO_COLLECTION=<name>` shows a collection; `…_NEW` adds
+        // `TEMPO_DEMO_COLLECTION=<name>` shows a collection; `…_NEW` adds
         // the "New collection" dialog.
-        if let Some(name) = std::env::var("REQUIEM_DEMO_COLLECTION").ok() {
+        if let Some(name) = std::env::var("TEMPO_DEMO_COLLECTION").ok() {
             if let Some(c) = app.collections.list().iter().find(|c| c.name == name) {
                 app.library_filter = library::Filter::Collection(c.id.clone());
             }
-            if std::env::var_os("REQUIEM_DEMO_COLLECTION_NEW").is_some() {
+            if std::env::var_os("TEMPO_DEMO_COLLECTION_NEW").is_some() {
                 let first = app.clips.first().map(|c| c.path.clone()).into_iter().collect();
                 app.new_collection_with(first);
             }
         }
-        // `REQUIEM_DEV_BUFFER_QUIT=<secs>`: start the replay buffer, quit
+        // `TEMPO_DEV_BUFFER_QUIT=<secs>`: start the replay buffer, quit
         // after that long (to check quitting while capturing).
-        if std::env::var_os("REQUIEM_DEV_BUFFER_QUIT").is_some() {
+        if std::env::var_os("TEMPO_DEV_BUFFER_QUIT").is_some() {
             app.start_replay_buffer();
         }
-        // `REQUIEM_DEMO_SAVING=<clip>` shows the player waiting for its edit.
-        if let Some(clip) = std::env::var_os("REQUIEM_DEMO_SAVING").map(PathBuf::from) {
+        // `TEMPO_DEMO_SAVING=<clip>` shows the player waiting for its edit.
+        if let Some(clip) = std::env::var_os("TEMPO_DEMO_SAVING").map(PathBuf::from) {
             app.viewer = Some(viewer::Viewer::saving(&clip, None));
             app.page = Page::View;
         }
-        // `REQUIEM_DEMO_DELETE=<clip>` asks to delete it (nothing is deleted
+        // `TEMPO_DEMO_DELETE=<clip>` asks to delete it (nothing is deleted
         // unless the dialog is answered).
-        if let Some(clip) = std::env::var_os("REQUIEM_DEMO_DELETE").map(PathBuf::from) {
+        if let Some(clip) = std::env::var_os("TEMPO_DEMO_DELETE").map(PathBuf::from) {
             app.confirm_delete = Some(vec![clip]);
         }
-        // `REQUIEM_DEMO_FREE_UP=<clips>` (separated as in PATH) asks how to free up their
+        // `TEMPO_DEMO_FREE_UP=<clips>` (separated as in PATH) asks how to free up their
         // originals' space (nothing changes unless the dialog is answered).
-        if let Some(clips) = std::env::var_os("REQUIEM_DEMO_FREE_UP") {
+        if let Some(clips) = std::env::var_os("TEMPO_DEMO_FREE_UP") {
             let paths: Vec<PathBuf> = std::env::split_paths(&clips).collect();
             app.ask_free_up(&paths);
         }
-        if let Some(clip) = std::env::var_os("REQUIEM_DEMO_RENAME").map(PathBuf::from) {
+        if let Some(clip) = std::env::var_os("TEMPO_DEMO_RENAME").map(PathBuf::from) {
             app.rename_clip(clip);
         }
-        // `REQUIEM_DEMO_PREBUILD=<clip>` builds its scrub frames in the
+        // `TEMPO_DEMO_PREBUILD=<clip>` builds its scrub frames in the
         // background at launch, as after saving it.
-        if let Some(clip) = std::env::var_os("REQUIEM_DEMO_PREBUILD").map(PathBuf::from) {
+        if let Some(clip) = std::env::var_os("TEMPO_DEMO_PREBUILD").map(PathBuf::from) {
             proxy::prebuild(&app.ctx(), &clip);
         }
-        // `REQUIEM_OPEN_SOURCES=1` opens on the Sources page; naming
+        // `TEMPO_OPEN_SOURCES=1` opens on the Sources page; naming
         // sources (`=screen,webcam`, `window`: the first window layer's) opens their cards too, `crop` the crop's page.
-        let open_sources = std::env::var_os("REQUIEM_OPEN_SOURCES").is_some();
-        if let Some(v) = std::env::var_os("REQUIEM_OPEN_SOURCES") {
+        let open_sources = std::env::var_os("TEMPO_OPEN_SOURCES").is_some();
+        if let Some(v) = std::env::var_os("TEMPO_OPEN_SOURCES") {
             app.page = Page::Sources;
             sources_ui::open_dev(&mut app, &v.to_string_lossy());
         }
-        // `REQUIEM_OPEN_VOICE_REVIEW=1` opens the voice samples review.
-        let open_review = app.voice.is_some() && std::env::var_os("REQUIEM_OPEN_VOICE_REVIEW").is_some();
+        // `TEMPO_OPEN_VOICE_REVIEW=1` opens the voice samples review.
+        let open_review = app.voice.is_some() && std::env::var_os("TEMPO_OPEN_VOICE_REVIEW").is_some();
         if open_review {
             app.open_voice_review();
         }
-        // `REQUIEM_OPEN_SETTINGS=1` opens on Settings; `=video` (any
+        // `TEMPO_OPEN_SETTINGS=1` opens on Settings; `=video` (any
         // pane's name) on that pane; `=names` on the Clips pane's
         // Clip names page, any other value searches for it.
-        if let Some(v) = std::env::var_os("REQUIEM_OPEN_SETTINGS") {
+        if let Some(v) = std::env::var_os("TEMPO_OPEN_SETTINGS") {
             app.page = Page::Settings;
             match v.to_string_lossy().as_ref() {
                 "1" | "" => {}
@@ -1677,7 +1682,7 @@ impl eframe::App for App {
         #[cfg(target_os = "macos")]
         shell::keep_window_buttons(frame);
         let ctx = ui.ctx().clone();
-        log::trace!(target: "requiem::perf", "UI frame {} repaint causes: {:?}", ctx.cumulative_frame_nr(), ctx.repaint_causes());
+        log::trace!(target: "tempo::perf", "UI frame {} repaint causes: {:?}", ctx.cumulative_frame_nr(), ctx.repaint_causes());
         let mut laps = Laps::start();
         // Debug log: playing a clip, a long wait between one UI update
         // starting and the next (the update itself is timed by `laps`; this
@@ -1918,26 +1923,26 @@ impl eframe::App for App {
     /// in the tray): shortcuts, voice, capture events, saves, and once a
     /// second the library, the game, Discord and the settings.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        // `REQUIEM_LOG=requiem::perf=trace`: this against the whole frame. What's
+        // `TEMPO_LOG=tempo::perf=trace`: this against the whole frame. What's
         // left beside `ui` is egui's: shapes to triangles, uploads, the draw.
-        let began = log::log_enabled!(target: "requiem::perf", log::Level::Trace).then(Instant::now);
+        let began = log::log_enabled!(target: "tempo::perf", log::Level::Trace).then(Instant::now);
         // From the first frame, so the press that starts a drag out is heard.
         #[cfg(target_os = "linux")]
         crate::wayland_drag::prepare(_frame);
         static LAUNCHED: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
         let launched = *LAUNCHED.get_or_init(Instant::now);
-        if let Some(secs) = std::env::var("REQUIEM_DEV_BUFFER_QUIT").ok().and_then(|s| s.parse::<f64>().ok())
+        if let Some(secs) = std::env::var("TEMPO_DEV_BUFFER_QUIT").ok().and_then(|s| s.parse::<f64>().ok())
             && !self.quitting
             && launched.elapsed().as_secs_f64() > secs
         {
             log::info!("dev: quitting");
             self.quit(ctx);
         }
-        // `REQUIEM_DEV_SAVE=<secs>`: save a clip once, that long after
-        // opening (with the replay buffer running, as `REQUIEM_DEV_BUFFER_QUIT`
+        // `TEMPO_DEV_SAVE=<secs>`: save a clip once, that long after
+        // opening (with the replay buffer running, as `TEMPO_DEV_BUFFER_QUIT`
         // starts it), to check what's recorded without a key press.
         static SAVED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-        if let Some(secs) = std::env::var("REQUIEM_DEV_SAVE").ok().and_then(|s| s.parse::<f64>().ok())
+        if let Some(secs) = std::env::var("TEMPO_DEV_SAVE").ok().and_then(|s| s.parse::<f64>().ok())
             && launched.elapsed().as_secs_f64() > secs
             && self.rec_state.clipping
             && !SAVED.swap(true, std::sync::atomic::Ordering::Relaxed)
@@ -1945,25 +1950,25 @@ impl eframe::App for App {
             log::info!("dev: saving a clip");
             self.save_clip();
         }
-        // `REQUIEM_DEV_CAMERA_PANEL`: open on Sources with the camera panel
+        // `TEMPO_DEV_CAMERA_PANEL`: open on Sources with the camera panel
         // (to look at it without clicking there); `=crop`, the webcam's crop page.
         static CAMERA_PANEL: std::sync::Once = std::sync::Once::new();
-        if std::env::var_os("REQUIEM_DEV_CAMERA_PANEL").is_some()
+        if std::env::var_os("TEMPO_DEV_CAMERA_PANEL").is_some()
             && let Some(w) = self.settings.first_webcam()
         {
             let id = w.id.clone();
             CAMERA_PANEL.call_once(|| {
                 self.page = Page::Sources;
-                if std::env::var("REQUIEM_DEV_CAMERA_PANEL").is_ok_and(|v| v == "crop") {
+                if std::env::var("TEMPO_DEV_CAMERA_PANEL").is_ok_and(|v| v == "crop") {
                     self.webcam_view.crop = Some(crate::webcam_ui::CameraPanel::cropping(&id));
                 } else {
                     self.camera_panel = Some(crate::webcam_ui::CameraPanel::open(&id));
                 }
             });
         }
-        // `REQUIEM_DEV_PAGES=<secs>`: go round Clips, Sources and Settings,
-        // one every so many seconds (with `REQUIEM_DEV_LAPS` to time it).
-        if let Some(every) = std::env::var("REQUIEM_DEV_PAGES").ok().and_then(|s| s.parse::<f64>().ok()) {
+        // `TEMPO_DEV_PAGES=<secs>`: go round Clips, Sources and Settings,
+        // one every so many seconds (with `TEMPO_DEV_LAPS` to time it).
+        if let Some(every) = std::env::var("TEMPO_DEV_PAGES").ok().and_then(|s| s.parse::<f64>().ok()) {
             static STEP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
             let step = (launched.elapsed().as_secs_f64() / every) as u64;
             if STEP.swap(step, std::sync::atomic::Ordering::Relaxed) != step && step > 0 {
@@ -1971,9 +1976,9 @@ impl eframe::App for App {
                 log::info!("dev: to {:?}", self.page);
             }
         }
-        // `REQUIEM_DEV_SCREENSHOT=<secs>`: take a screenshot every so many
+        // `TEMPO_DEV_SCREENSHOT=<secs>`: take a screenshot every so many
         // seconds, as its shortcut does (to check them without a key press).
-        if let Some(every) = std::env::var("REQUIEM_DEV_SCREENSHOT").ok().and_then(|s| s.parse::<f64>().ok()) {
+        if let Some(every) = std::env::var("TEMPO_DEV_SCREENSHOT").ok().and_then(|s| s.parse::<f64>().ok()) {
             static STEP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
             let step = (launched.elapsed().as_secs_f64() / every) as u64;
             if STEP.swap(step, std::sync::atomic::Ordering::Relaxed) != step && step > 0 {
@@ -1983,11 +1988,11 @@ impl eframe::App for App {
                 }
             }
         }
-        // `REQUIEM_DEV_SWITCH=<secs>` (with the above): switch between the
+        // `TEMPO_DEV_SWITCH=<secs>` (with the above): switch between the
         // whole screen and games and apps every so many seconds while
         // clipping, and save a clip a second before quitting (to check
         // switching mid-clip).
-        if let Some(every) = std::env::var("REQUIEM_DEV_SWITCH").ok().and_then(|s| s.parse::<f64>().ok())
+        if let Some(every) = std::env::var("TEMPO_DEV_SWITCH").ok().and_then(|s| s.parse::<f64>().ok())
             && self.rec_state.clipping
         {
             static STEP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -1997,18 +2002,18 @@ impl eframe::App for App {
                 log::info!("dev: switching to {}", if apps { "the whole screen" } else { "games and apps" });
                 self.settings.capture = if apps { settings::CaptureTarget::Screen } else { settings::CaptureTarget::Apps { apps: vec![settings::CaptureApp { id: "com.apple.Terminal".into(), name: "Terminal".into() }], away_screen: true } };
             }
-            let quit_at = std::env::var("REQUIEM_DEV_BUFFER_QUIT").ok().and_then(|s| s.parse::<f64>().ok()).unwrap_or(f64::MAX);
+            let quit_at = std::env::var("TEMPO_DEV_BUFFER_QUIT").ok().and_then(|s| s.parse::<f64>().ok()).unwrap_or(f64::MAX);
             static SAVED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
             if launched.elapsed().as_secs_f64() > quit_at - 1.5 && !SAVED.swap(true, std::sync::atomic::Ordering::Relaxed) {
                 log::info!("dev: saving a clip");
                 self.save_clip();
             }
         }
-        // `REQUIEM_DEV_SCENES=<secs>`: show the next scene every so many
+        // `TEMPO_DEV_SCENES=<secs>`: show the next scene every so many
         // seconds while capturing (to check switching live: each switch is
         // said here, and no camera should open again). With
-        // `REQUIEM_SETTINGS=<file>` it saves nothing.
-        if let Some(every) = std::env::var("REQUIEM_DEV_SCENES").ok().and_then(|s| s.parse::<f64>().ok())
+        // `TEMPO_SETTINGS=<file>` it saves nothing.
+        if let Some(every) = std::env::var("TEMPO_DEV_SCENES").ok().and_then(|s| s.parse::<f64>().ok())
             && !self.rec_state.idle()
             && self.settings.scenes.len() > 1
         {
@@ -2048,7 +2053,7 @@ impl eframe::App for App {
         self.keep_open(ctx);
         self.schedule_poll(ctx);
         if let Some(began) = began {
-            log::trace!(target: "requiem::perf", "logic took {:.3} ms; the frame before, all of it, {:.3} ms of CPU", began.elapsed().as_secs_f64() * 1000.0, _frame.info().cpu_usage.unwrap_or(0.0) * 1000.0);
+            log::trace!(target: "tempo::perf", "logic took {:.3} ms; the frame before, all of it, {:.3} ms of CPU", began.elapsed().as_secs_f64() * 1000.0, _frame.info().cpu_usage.unwrap_or(0.0) * 1000.0);
         }
     }
 
@@ -2078,7 +2083,7 @@ impl App {
         #[cfg(windows)]
         if !active && !self.poll_after_input {
             static DEV_TICKS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-            if !*DEV_TICKS.get_or_init(|| ["PAGES", "SCREENSHOT", "SCENES", "SWITCH", "CAMERA_PANEL", "BUFFER_QUIT"].iter().any(|name| std::env::var_os(format!("REQUIEM_DEV_{name}")).is_some())) {
+            if !*DEV_TICKS.get_or_init(|| ["PAGES", "SCREENSHOT", "SCENES", "SWITCH", "CAMERA_PANEL", "BUFFER_QUIT"].iter().any(|name| std::env::var_os(format!("TEMPO_DEV_{name}")).is_some())) {
                 if let Some(left) = self.next_limit_check() {
                     ui_kit::repaint_after(ctx, left);
                 }
@@ -2509,7 +2514,7 @@ impl App {
         let (mut keep, mut quit, mut cancel) = (false, false, false);
         let modal = ui_kit::dialog(ctx, "close_dialog", 420.0, |ui| {
             let place = if cfg!(target_os = "macos") { "menu bar" } else { "tray" };
-            ui_kit::dialog_title(ui, "Keep Requiem running?");
+            ui_kit::dialog_title(ui, "Keep Tempo running?");
             ui_kit::dialog_text(ui, &format!("In the {place}, clipping and shortcuts keep working, so you can still save clips. You can change this in Settings."));
             ui_kit::dialog_buttons(ui, |ui| {
                 keep = ui.add(ui_kit::button("Keep running", true)).clicked();
@@ -2649,15 +2654,15 @@ impl App {
         Some(topbar::Note { id: "blending", text, color: p.text3, tip, opens: None })
     }
 
-    /// A game that runs as administrator kept every shortcut from Requiem
-    /// while it was in front: said once Requiem's window is looked at,
+    /// A game that runs as administrator kept every shortcut from Tempo
+    /// while it was in front: said once Tempo's window is looked at,
     /// with the way round (Settings' Run as administrator).
     fn tell_keys_kept(&mut self) {
         if self.in_tray || !self.ctx().input(|i| i.viewport().focused == Some(true)) {
             return;
         }
         let Some(game) = self.games.take_keeping_keys() else { return };
-        let words = format!("{game} runs as administrator, so your shortcuts couldn't reach Requiem while it was in front");
+        let words = format!("{game} runs as administrator, so your shortcuts couldn't reach Tempo while it was in front");
         self.toast_action(egui_phosphor::regular::KEYBOARD, words, "Settings", shell::ToastAction::Settings(settings_ui::Pane::App));
     }
 
@@ -2721,7 +2726,7 @@ impl App {
         let update::Status::Ready(version) = self.updater.status() else {
             return None;
         };
-        let tip = format!("Requiem {version} is ready: see what's new, and restart into it now, or it installs when you quit.");
+        let tip = format!("Tempo {version} is ready: see what's new, and restart into it now, or it installs when you quit.");
         let arrow = egui_phosphor::regular::ARROW_CIRCLE_UP;
         let button = if compact { ui_kit::Btn::icon(ui_kit::Kind::Ghost, arrow) } else { ui_kit::Btn::ghost("Update ready").with_icon(arrow) };
         Some(button.tip(tip))
@@ -2733,7 +2738,7 @@ impl App {
         matches!(self.ffmpeg_problem.get(), Some(Some(_))) || screen
     }
 
-    /// Above the library: what stops Requiem from clipping, if anything
+    /// Above the library: what stops Tempo from clipping, if anything
     /// (ffmpeg missing; on macOS, Screen Recording not allowed).
     fn permission_banner(&mut self, ui: &mut egui::Ui) {
         if let Some(Some(problem)) = self.ffmpeg_problem.get() {
@@ -3481,7 +3486,7 @@ impl App {
         self.settings.pause_for_steam && self.persist_settings && self.demo.is_none()
     }
 
-    /// Start clipping as "Start clipping when Requiem opens" does: now,
+    /// Start clipping as "Start clipping when Tempo opens" does: now,
     /// unless Steam is recording a game and Pause while Steam records is
     /// on, then once Steam is done.
     pub(crate) fn start_clipping_at_launch(&mut self) {
@@ -3494,7 +3499,7 @@ impl App {
                 return;
             }
         }
-        log::info!("clipping starts as Requiem opens (Start clipping when Requiem opens)");
+        log::info!("clipping starts as Tempo opens (Start clipping when Tempo opens)");
         self.start_replay_buffer();
     }
 
@@ -3735,8 +3740,8 @@ impl Laps {
 
     fn report(self) {
         let total = self.start.elapsed();
-        // `REQUIEM_DEV_LAPS=<ms>`: log every update at least that slow.
-        let slow = std::env::var("REQUIEM_DEV_LAPS").ok().and_then(|s| s.parse::<u64>().ok()).map_or(Self::SLOW, Duration::from_millis);
+        // `TEMPO_DEV_LAPS=<ms>`: log every update at least that slow.
+        let slow = std::env::var("TEMPO_DEV_LAPS").ok().and_then(|s| s.parse::<u64>().ok()).map_or(Self::SLOW, Duration::from_millis);
         if total < slow {
             return;
         }

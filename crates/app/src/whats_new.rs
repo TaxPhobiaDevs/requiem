@@ -190,13 +190,13 @@ fn contents(ui: &mut egui::Ui, v: &View, reading: &mut Reading) -> Option<Presse
     let several = releases.len() > 1;
     match v.ready {
         Some(ready) => {
-            ui_kit::dialog_title(ui, &format!("Requiem {ready} is ready"));
+            ui_kit::dialog_title(ui, &format!("Tempo {ready} is ready"));
             let brings = if several { format!("You have {}, so this brings {} updates at once.", v.current, releases.len()) } else { format!("You have {}.", v.current) };
             ui_kit::dialog_text(ui, &format!("{brings} It installs when you quit, or restart into it now."));
         }
         None => {
             ui_kit::dialog_title(ui, "What's new");
-            ui_kit::dialog_text(ui, &format!("You have Requiem {}.", v.current));
+            ui_kit::dialog_text(ui, &format!("You have Tempo {}.", v.current));
         }
     }
     // The versions: which one is being read, and a way to each.

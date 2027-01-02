@@ -39,10 +39,10 @@ impl Status {
     /// The tray's tooltip.
     pub fn tooltip(self) -> &'static str {
         match self {
-            Self::Idle => "Requiem: not capturing",
-            Self::Clipping => "Requiem: clipping (replay buffer on)",
-            Self::Recording => "Requiem: recording",
-            Self::Streaming => "Requiem: streaming",
+            Self::Idle => "Tempo: not capturing",
+            Self::Clipping => "Tempo: clipping (replay buffer on)",
+            Self::Recording => "Tempo: recording",
+            Self::Streaming => "Tempo: streaming",
         }
     }
 }
@@ -115,7 +115,7 @@ mod tests {
     fn state_images_are_there() {
         for light in [false, true] {
             let idle = match () {
-                _ if cfg!(target_os = "linux") => [0x9A, 0x85, 0x80],
+                _ if cfg!(target_os = "linux") => [0x86, 0x8B, 0x94],
                 _ if light => [0x1F, 0x1F, 0x1F],
                 _ => [0xFF, 0xFF, 0xFF],
             };

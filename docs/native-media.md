@@ -60,7 +60,7 @@ time. At the same bitrate the picture's a little better (35.5 dB against
 
 Measured on the Linux desktop (i7-8700K, RTX 4060 Ti) under Windows 11,
 1440p clips made by ffmpeg (`testsrc2`), test builds, against ffmpeg 9.0.2
-(the version the app ships), with the installed Requiem recording a replay
+(the version the app ships), with the installed Tempo recording a replay
 buffer meanwhile; runs alternated, card and ffmpeg. CPU in % of one core.
 
 | | ffmpeg | Now |
@@ -145,18 +145,18 @@ says what passed. Its log's `export:` lines say which way each export went.
 
 On Windows, `export_times` counts the CPU of the test and the ffmpegs it
 starts with a job object (Windows counts no child's time to its parent),
-and `REQUIEM_ENCODER=x264` leaves the card's encoder out (`mf`, or
+and `TEMPO_ENCODER=x264` leaves the card's encoder out (`mf`, or
 nothing, keeps it).
 
 On macOS, compare with the ffmpeg the app ships: Homebrew's has no `zscale`,
 so its blends mix pixel values, not light. A release build leaves it in
-`target/release-package/dmg/Requiem.app/Contents/MacOS`; put that first on
+`target/release-package/dmg/Tempo.app/Contents/MacOS`; put that first on
 `PATH`. And time release builds: in a debug build VideoToolbox's first
 decoder takes ~0.6 s to start (60 ms in release, 3 ms after).
 
-Switches for comparing paths: `REQUIEM_EXPORT_FFMPEG=1` (exports by
-ffmpeg), `REQUIEM_ENCODER`, `REQUIEM_DECODE`, `REQUIEM_CPU_DECODE=1`,
-`REQUIEM_FFPROBE=1`, `REQUIEM_SCRUB_ENGINE=0`.
+Switches for comparing paths: `TEMPO_EXPORT_FFMPEG=1` (exports by
+ffmpeg), `TEMPO_ENCODER`, `TEMPO_DECODE`, `TEMPO_CPU_DECODE=1`,
+`TEMPO_FFPROBE=1`, `TEMPO_SCRUB_ENGINE=0`.
 
 ## Lessons from Linux
 

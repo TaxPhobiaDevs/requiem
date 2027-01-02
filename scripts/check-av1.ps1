@@ -63,15 +63,15 @@ if ($mediaOk) {
     Write-Host ($mediaFullOut.Split("`n") | Where-Object { $_ -match 'FAILED|failures:' -or $_ -match 'test result:' } | Out-String)
 }
 
-cargo test -p requiem legacy_settings_json_defaults_to_h264
+cargo test -p tempo legacy_settings_json_defaults_to_h264
 $s1 = ($LASTEXITCODE -eq 0)
-cargo test -p requiem settings_ui
+cargo test -p tempo settings_ui
 $s2 = ($LASTEXITCODE -eq 0)
-cargo test -p requiem export_ui
+cargo test -p tempo export_ui
 $s3 = ($LASTEXITCODE -eq 0)
-cargo test -p requiem free_up::tests
+cargo test -p tempo free_up::tests
 $s4 = ($LASTEXITCODE -eq 0)
-cargo test -p requiem video_form
+cargo test -p tempo video_form
 $s5 = ($LASTEXITCODE -eq 0)
 $appOk = ($s1 -and $s2 -and $s3 -and $s4 -and $s5)
 Record-Result 'Tier 1: app settings/export/free_up/video_form tests' $appOk 'AV1 UI + settings tests'

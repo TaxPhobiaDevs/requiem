@@ -141,7 +141,7 @@ impl Thumbs {
 
     /// Drop old pixels and textures after all cards and dialogs have drawn.
     pub fn finish_frame(&mut self, frame: u64) {
-        if log::log_enabled!(target: "requiem::perf::memory", log::Level::Debug)
+        if log::log_enabled!(target: "tempo::perf::memory", log::Level::Debug)
             && self.last_memory_report.is_none_or(|t| t.elapsed() >= Duration::from_secs(2))
         {
             self.last_memory_report = Some(Instant::now());
@@ -150,7 +150,7 @@ impl Thumbs {
             let textures = self.ctx.tex_manager();
             let thumbnail_bytes = textures.read().allocated().filter(|(_, t)| t.name.starts_with("thumb-")).map(|(_, t)| t.bytes_used()).sum::<usize>();
             log::debug!(
-                target: "requiem::perf::memory",
+                target: "tempo::perf::memory",
                 "thumbnail queues {} keys, staged {staged} B, tiny images {small} B, egui thumbnail textures {thumbnail_bytes} B, wgpu live and reserved bytes {:?}",
                 self.pending.len(), crate::gpu_frames::allocation_bytes()
             );
@@ -231,7 +231,7 @@ fn key(clip: &Clip) -> u64 {
 }
 
 fn cache_dir() -> PathBuf {
-    dirs::cache_dir().unwrap_or_else(std::env::temp_dir).join("requiem").join("thumbs")
+    dirs::cache_dir().unwrap_or_else(std::env::temp_dir).join("tempo").join("thumbs")
 }
 
 fn generate(key: u64, video: &Path) -> (Option<egui::ColorImage>, Option<Duration>) {
@@ -359,9 +359,9 @@ mod first_frame_tests {
     /// (each pixel the average of the area it covers), in a fraction of the
     /// time ffmpeg takes to make a thumbnail (its own, bicubic).
     #[test]
-    #[ignore = "needs a clip: REQUIEM_CLIP=<mp4> cargo test --release -p requiem first_frame -- --ignored --nocapture"]
+    #[ignore = "needs a clip: TEMPO_CLIP=<mp4> cargo test --release -p tempo first_frame -- --ignored --nocapture"]
     fn first_frame_is_ffmpegs() {
-        let clip = PathBuf::from(std::env::var("REQUIEM_CLIP").unwrap());
+        let clip = PathBuf::from(std::env::var("TEMPO_CLIP").unwrap());
         let t = Instant::now();
         let (w, h, ours, _) = first_frame(&clip).expect("decoded");
         let ours_ms = t.elapsed().as_secs_f64() * 1000.0;

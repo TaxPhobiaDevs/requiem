@@ -136,8 +136,8 @@ mod detector {
     /// After a clip is saved, the phrase isn't heard again for this long: one
     /// take, one clip (the next take can come 1.6 s later).
     const QUIET_AFTER: f64 = 1.2;
-    /// The phrase heard within this long of Requiem playing sound isn't
-    /// taken: it may be Requiem's own playback (the phrase lasts about a
+    /// The phrase heard within this long of Tempo playing sound isn't
+    /// taken: it may be Tempo's own playback (the phrase lasts about a
     /// second, and the speakers are heard a little after they're fed).
     const PLAYED_LATELY: f64 = 1.5;
     /// A snippet is kept for review when the classifier gets this sure without
@@ -185,7 +185,7 @@ mod detector {
                     }
                     Err(TryRecvError::Empty) => {
                         if l.step(m) {
-                            // Requiem's own playback, heard back through
+                            // Tempo's own playback, heard back through
                             // the microphone (a clip where it was said, or
                             // a "microphone" that's what the computer
                             // plays): saving would clip the clip, again
@@ -292,7 +292,7 @@ mod detector {
         peak: f32,
         best: f32,
         logged_at: f64,
-        /// `REQUIEM_VOICE_DUMP=<file.wav>`: everything heard, kept to
+        /// `TEMPO_VOICE_DUMP=<file.wav>`: everything heard, kept to
         /// replay through the tests (written when listening stops).
         dump: Option<(std::path::PathBuf, Vec<f32>)>,
         /// Whether to keep snippets to review; set by the app.
@@ -308,13 +308,13 @@ mod detector {
     }
 
     /// Every frame's confidence, to see why a take wasn't heard
-    /// (`REQUIEM_LOG=voice=trace`, or `REQUIEM_VOICE_TRACE=1`).
+    /// (`TEMPO_LOG=voice=trace`, or `TEMPO_VOICE_TRACE=1`).
     fn trace() -> bool {
         log::log_enabled!(log::Level::Trace)
     }
 
     /// The loudest sound and the surest frame every 2 s
-    /// (`REQUIEM_LOG=voice=debug`, or `REQUIEM_DEBUG_VOICE=1`).
+    /// (`TEMPO_LOG=voice=debug`, or `TEMPO_DEBUG_VOICE=1`).
     fn debug() -> bool {
         log::log_enabled!(log::Level::Debug)
     }
@@ -352,7 +352,7 @@ mod detector {
 
     impl Listening {
         pub(super) fn new(mic: String, sound: Receiver<Vec<f32>>) -> Self {
-            let dump = std::env::var_os("REQUIEM_VOICE_DUMP").map(|p| (std::path::PathBuf::from(p), Vec::new()));
+            let dump = std::env::var_os("TEMPO_VOICE_DUMP").map(|p| (std::path::PathBuf::from(p), Vec::new()));
             Self {
                 mic,
                 sound,
@@ -697,13 +697,13 @@ mod detector {
         }
 
         /// How often a long recording (many takes, some talk) triggers it, for
-        /// tuning: `REQUIEM_VOICE_SESSION=session.wav cargo test -- --ignored
+        /// tuning: `TEMPO_VOICE_SESSION=session.wav cargo test -- --ignored
         /// --nocapture counts_a_session` (16 or 48 kHz).
         #[test]
         #[ignore]
         fn counts_a_session() {
             let models = Models::load(crate::voice::PHRASE.expect("configure a phrase first").classifier).expect("load the model");
-            let file = std::env::var("REQUIEM_VOICE_SESSION").expect("REQUIEM_VOICE_SESSION");
+            let file = std::env::var("TEMPO_VOICE_SESSION").expect("TEMPO_VOICE_SESSION");
             let (samples, rate) = read(std::path::Path::new(&file));
             let t = std::time::Instant::now();
             let at = heard_in(&models, &samples, rate);
@@ -731,13 +731,13 @@ mod detector {
         }
 
         /// Recordings of real people saying the phrase, kept out of the repo:
-        /// `REQUIEM_VOICE_TAKES=a.wav;b.wav cargo test -- --ignored voice`
+        /// `TEMPO_VOICE_TAKES=a.wav;b.wav cargo test -- --ignored voice`
         /// (WAV, e.g. `ffmpeg -i take.mp3 -ac 1 -ar 16000 take.wav`).
         #[test]
         #[ignore]
         fn hears_real_takes() {
             let models = Models::load(crate::voice::PHRASE.expect("configure a phrase first").classifier).expect("load the model");
-            let takes = std::env::var("REQUIEM_VOICE_TAKES").expect("REQUIEM_VOICE_TAKES");
+            let takes = std::env::var("TEMPO_VOICE_TAKES").expect("TEMPO_VOICE_TAKES");
             for file in takes.split(';') {
                 let (samples, rate) = read(std::path::Path::new(file));
                 assert!(!heard_in(&models, &samples, rate).is_empty(), "not heard in {file}");

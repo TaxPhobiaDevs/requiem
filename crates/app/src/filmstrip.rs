@@ -49,7 +49,7 @@ impl Filmstrip {
 
     fn kind(ctx: &egui::Context, source: &Path, info: &ClipInfo) -> Kind {
         #[cfg(hw_decode)]
-        if std::env::var_os("REQUIEM_NO_HW_DECODE").is_none() {
+        if std::env::var_os("TEMPO_NO_HW_DECODE").is_none() {
             return Kind::Exact(exact::Exact::open(ctx, source, info));
         }
         let _ = info;
@@ -158,7 +158,7 @@ mod exact {
         fn open(path: &Path, width: u32, fps: f64) -> anyhow::Result<Self> {
             let mut d = Self { path: path.to_path_buf(), width, fps, card: None, cpu: None, cpu_failed: false };
             #[cfg(target_os = "linux")]
-            if std::env::var_os("REQUIEM_CPU_DECODE").is_none()
+            if std::env::var_os("TEMPO_CPU_DECODE").is_none()
                 && let Some(card) = capture::decode::Card::background()
             {
                 match Decoder::open_rgba_card(path, width, &card) {

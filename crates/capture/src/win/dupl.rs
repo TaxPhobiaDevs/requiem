@@ -116,7 +116,7 @@ struct Duplication {
 
 impl Duplication {
     fn open(gpu: &Gpu, monitor: HMONITOR) -> Result<Self> {
-        let output = output_for(gpu, monitor).context("the display isn't connected to the graphics card Requiem uses")?;
+        let output = output_for(gpu, monitor).context("the display isn't connected to the graphics card Tempo uses")?;
         let desc = unsafe { output.GetDesc() }?;
         // HDR is only told by the newer interfaces (Windows 10 1703 and later).
         let output6 = output.cast::<IDXGIOutput6>().ok();
@@ -301,7 +301,7 @@ impl Probe {
         let Some(turn) = Turn::take(monitor) else {
             return Ok(None);
         };
-        let output = output_for(gpu, monitor).ok_or("the display isn't on the graphics card Requiem uses")?;
+        let output = output_for(gpu, monitor).ok_or("the display isn't on the graphics card Tempo uses")?;
         let dupl = match probe_duplicate(gpu, &output) {
             Ok(d) => Some(d),
             Err(e) if [E_INVALIDARG, DXGI_ERROR_NOT_CURRENTLY_AVAILABLE, DXGI_ERROR_SESSION_DISCONNECTED].contains(&e.code()) => return Err(e.message()),
@@ -432,7 +432,7 @@ fn run(gpu: &Gpu, monitor: HMONITOR, latest: &Arc<Latest>, rate: CaptureRate, st
     // lasts, see `STEADY`).
     let mut said_lost = false;
     // Asks, new pictures, cursor-only updates, since `counted.0`, logged at
-    // `debug` (`REQUIEM_LOG=win::dupl=debug`, or `REQUIEM_DUPL_LOG=1`).
+    // `debug` (`TEMPO_LOG=win::dupl=debug`, or `TEMPO_DUPL_LOG=1`).
     let mut counted = (Instant::now(), 0u32, 0u32, 0u32);
     let log = log::log_enabled!(log::Level::Debug);
     while !stop.load(Ordering::Relaxed) {

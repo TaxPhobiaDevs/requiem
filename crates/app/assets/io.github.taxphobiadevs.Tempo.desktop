@@ -1,13 +1,13 @@
 [Desktop Entry]
 Type=Application
-Name=Requiem
+Name=Tempo
 GenericName=Clip Recorder
 Comment=Keep a replay buffer running and save clips with a hotkey
-Exec=requiem
-Icon=io.github.taxphobiadevs.Requiem
+Exec=tempo
+Icon=io.github.taxphobiadevs.Tempo
 Terminal=false
 Categories=AudioVideo;Video;Recorder;
 Keywords=clip;replay;record;screen;capture;game;
-StartupWMClass=io.github.taxphobiadevs.Requiem
+StartupWMClass=io.github.taxphobiadevs.Tempo
 SingleMainWindow=true
 X-KDE-Wayland-Interfaces=zkde_screencast_unstable_v1,org_kde_plasma_window_management
